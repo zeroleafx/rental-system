@@ -24,7 +24,7 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
     <section className="equipment-directory" aria-labelledby="equipment-heading">
       <div className="equipment-directory-heading">
         <h1 id="equipment-heading">租借器材一覽</h1>
-        {result.status === 'ready' && <p role="status">共 {result.items.length} 件上架器材</p>}
+        <p>依器材名稱或分類瀏覽，查看每日租金與器材詳情。</p>
       </div>
 
       {items.length > 0 && (
@@ -48,8 +48,10 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
           )}
         </div>
       )}
-      {items.length > 0 && hasFilters && (
-        <p className="catalog-result-count" role="status">找到 {filteredItems.length} 件器材</p>
+      {items.length > 0 && (
+        <p className="catalog-result-count" role="status">
+          {hasFilters ? `找到 ${filteredItems.length} 項器材` : `共 ${items.length} 項上架器材`}
+        </p>
       )}
 
       {result.status === 'loading' && (
@@ -76,11 +78,13 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
                 <div className="equipment-card-content">
                   <p className="equipment-category">{item.category}</p>
                   <h2 id={`equipment-name-${item.equipment_id}`}>{item.name}</h2>
-                  <p className="equipment-rate">
-                    <strong>NT${formatRate.format(item.daily_rate)}</strong>
-                    <span>／日</span>
-                  </p>
-                  <span className="equipment-card-action">查看詳情 <span aria-hidden="true">↗</span></span>
+                  <div className="equipment-card-footer">
+                    <p className="equipment-rate">
+                      <strong>NT$ {formatRate.format(item.daily_rate)}</strong>
+                      <span>／日</span>
+                    </p>
+                    <span className="equipment-card-action">查看詳情</span>
+                  </div>
                 </div>
               </a>
             </li>
