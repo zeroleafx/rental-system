@@ -1,5 +1,5 @@
 import React from 'react';
-import { EquipmentPhoto } from './EquipmentPhoto.jsx';
+import heroCamera from './photos/sony-a7-iv.jpg';
 import StoreInformation from './StoreInformation.jsx';
 
 export default function CustomerHome({ onPending }) {
@@ -14,7 +14,9 @@ export default function CustomerHome({ onPending }) {
           <a className="camera-hero-notes" href="#rental-information">查看門市資訊與租借須知</a>
         </div>
       </div>
-      <EquipmentPhoto name="Canon EOS R6" showCredit />
+      <figure className="equipment-photo">
+        <img src={heroCamera} alt="Sony A7 IV" fetchPriority="high" />
+      </figure>
     </section>
 
     <section id="services" className="services rental-services" aria-labelledby="rental-services-heading">
