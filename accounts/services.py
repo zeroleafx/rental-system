@@ -235,10 +235,9 @@ def _find_user_by_email(email):
     return None
 
 
-def create_user(username, email, password):
+def create_user(username, email, password, role="Customer"):
     """
-    建立新使用者。
-    一般註冊一律建立 Customer 身分。
+    建立新使用者。一般註冊建立 Customer；初始安裝流程可建立第一位 Owner。
     """
 
     username = username.strip()
@@ -247,6 +246,16 @@ def create_user(username, email, password):
     # 基本資料檢查
     if not username or not email or not password:
         raise ValueError("所有欄位都必須填寫")
+    if role not in ("Customer", "Owner"):
+        raise ValueError("無效的使用者角色")
+
+    if role == "Owner":
+        existing_users = get_records(get_worksheet("Users"))
+        if any(
+            str(user.get("role", "")).strip().casefold() == "owner"
+            for user in existing_users
+        ):
+            raise ValueError("Owner 帳號已存在")
 
     # 檢查 Email 是否重複
     if _find_user_by_email(email):
@@ -258,7 +267,7 @@ def create_user(username, email, password):
         "username": username,
         "email": email,
         "password_hash": make_password(password),
-        "role": "Customer",
+        "role": role,
         "is_active": True,
         "token_version": 0,
         "created_at": datetime.now(timezone.utc).isoformat()

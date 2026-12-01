@@ -4,6 +4,10 @@
 
 {% block content %}
 
+{% if is_owner %}
+<p><a href="{% url 'owner_dashboard' %}">&#x8FD4;&#x56DE; Owner &#x5F8C;&#x53F0;</a></p>
+{% endif %}
+
 <style>
     .user-table-container {
         width: 100%;

@@ -1,6 +1,13 @@
 
 import token
+import json
+import hashlib
+import os
+import secrets
+from pathlib import Path
+from urllib.parse import quote
 
+from django.conf import settings
 from django.shortcuts import render, redirect
 from django.views.decorators.http import require_http_methods
 from django.core.mail import send_mail
@@ -29,23 +36,220 @@ from accounts.services import (
     require_admin_permission,
 )
 from django.http import HttpResponseForbidden, HttpResponseBadRequest
+import gspread
+from google_sheets.client import (
+    _saved_config, get_google_client, get_spreadsheet, get_worksheet,
+)
+
+
+def _clear_google_sheets_caches():
+    get_google_client.cache_clear()
+    get_spreadsheet.cache_clear()
+    get_worksheet.cache_clear()
+
+
+class SpreadsheetSetupError(ValueError):
+    pass
+
+
+def _validate_spreadsheet_editor_access(client, spreadsheet_id):
+    """Check Drive's effective edit capability for this service account."""
+    response = client.http_client.session.get(
+        f"https://www.googleapis.com/drive/v3/files/{quote(spreadsheet_id, safe='')}",
+        params={"fields": "id,name,mimeType,capabilities(canEdit)"},
+        timeout=15,
+    )
+    if response.status_code == 404:
+        raise SpreadsheetSetupError(
+            "The spreadsheet was not found or is not shared with this service account."
+        )
+    if response.status_code in (401, 403):
+        raise SpreadsheetSetupError(
+            "The service account cannot inspect this spreadsheet's permissions. "
+            "Share it with the service account as an Editor."
+        )
+    response.raise_for_status()
+    file_info = response.json()
+
+    if file_info.get("mimeType") != "application/vnd.google-apps.spreadsheet":
+        raise SpreadsheetSetupError("The supplied ID is not a Google spreadsheet.")
+    if not file_info.get("capabilities", {}).get("canEdit", False):
+        raise SpreadsheetSetupError(
+            "The service account has no edit access. Share the spreadsheet with its "
+            "client_email and grant Editor access."
+        )
+
+
+def google_sheets_setup_view(request):
+    """One-time, token-protected setup for this server's Google connection."""
+    configured = False
+    try:
+        from google_sheets.client import _get_credentials_path, _get_spreadsheet_id
+        _get_credentials_path()
+        _get_spreadsheet_id()
+        configured = True
+    except (EnvironmentError, OSError, AttributeError):
+        pass
+    saved_config = _saved_config()
+    environment_token = os.getenv("ORDERSYS_SETUP_TOKEN", "")
+    if environment_token and hashlib.sha256(environment_token.encode()).hexdigest() != saved_config.get("setup_token_hash"):
+        setup_token = environment_token
+    else:
+        setup_token = ""
+    submitted_token = request.POST.get("setup_token", "")
+    setup_token_reused = bool(
+        submitted_token
+        and saved_config.get("setup_token_hash")
+        and hashlib.sha256(submitted_token.encode()).hexdigest()
+        == saved_config.get("setup_token_hash")
+    )
+    error = None
+    success = None
+
+    if request.method == "POST":
+        if configured:
+            return redirect("home")
+        if setup_token_reused or not setup_token:
+            error = "Setup token \u5c1a\u672a\u91cd\u8a2d\u3002\u8acb\u5148\u5728\u4f3a\u670d\u5668\u8a2d\u5b9a\u65b0\u7684 ORDERSYS_SETUP_TOKEN\uff0c\u7136\u5f8c\u91cd\u65b0\u555f\u52d5\u7db2\u7ad9\u3002"
+        elif not secrets.compare_digest(submitted_token, setup_token):
+            error = "Setup token \u8f38\u5165\u932f\u8aa4\uff0c\u8acb\u78ba\u8a8d\u8207\u4f3a\u670d\u5668\u76ee\u524d\u8a2d\u5b9a\u7684 token \u5b8c\u5168\u76f8\u540c\u3002"
+        else:
+            upload = request.FILES.get("service_account")
+            spreadsheet_id = request.POST.get("spreadsheet_id", "").strip()
+            if not upload or not spreadsheet_id:
+                error = "請選擇 service account JSON 並填入 Google Sheets ID。"
+            elif upload.size > 1024 * 1024:
+                error = "JSON 檔案不可大於 1 MB。"
+            else:
+                private_dir = Path(settings.BASE_DIR) / ".private"
+                private_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                credentials_path = private_dir / "service_account.json"
+                try:
+                    data = json.loads(upload.read().decode("utf-8"))
+                    if not isinstance(data, dict) or data.get("type") != "service_account":
+                        raise ValueError("這不是 Google service account JSON。")
+                    credentials_path.write_text(json.dumps(data), encoding="utf-8")
+                    try:
+                        client = gspread.service_account(filename=str(credentials_path))
+                        spreadsheet = client.open_by_key(spreadsheet_id)
+                        _validate_spreadsheet_editor_access(client, spreadsheet_id)
+                        from google_sheets.setup_sheets import (
+                            initialize_required_sheets,
+                            validate_required_sheets,
+                        )
+                        sheet_issues = validate_required_sheets(
+                            spreadsheet, allow_missing=True
+                        )
+                        if sheet_issues:
+                            raise SpreadsheetSetupError("; ".join(sheet_issues))
+                        initialize_required_sheets(spreadsheet)
+                        sheet_issues = validate_required_sheets(spreadsheet)
+                        if sheet_issues:
+                            raise SpreadsheetSetupError("; ".join(sheet_issues))
+                        users_worksheet = spreadsheet.worksheet("Users")
+                        has_owner = any(
+                            str(row.get("role", "")).strip().casefold() == "owner"
+                            for row in users_worksheet.get_all_records()
+                        )
+                    except Exception:
+                        credentials_path.unlink(missing_ok=True)
+                        raise
+                    config_path = private_dir / "google_sheets.json"
+                    temporary = config_path.with_suffix(".tmp")
+                    temporary.write_text(json.dumps({
+                        "credentials_path": str(credentials_path),
+                        "spreadsheet_id": spreadsheet_id,
+                        "setup_token_hash": hashlib.sha256(setup_token.encode()).hexdigest(),
+                    }), encoding="utf-8")
+                    temporary.replace(config_path)
+                    os.environ.pop("ORDERSYS_SETUP_TOKEN", None)
+                    _clear_google_sheets_caches()
+                    if not has_owner:
+                        request.session.flush()
+                        request.session["owner_registration_required"] = True
+                        return redirect("register")
+                    return redirect("home")
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                    error = str(exc)
+                except Exception:
+                    error = "連線驗證失敗。請確認 JSON、Sheet ID，以及 service account 已獲該試算表編輯權限。"
+
+    return render(request, "accounts/google_sheets_setup.html", {
+        "error": error,
+        "success": success,
+        "setup_enabled": bool(setup_token),
+        "setup_token_reused": setup_token_reused,
+        "configured": configured,
+    })
+
+
+@role_required("Owner")
+@require_http_methods(["GET", "POST"])
+def site_settings_view(request):
+    error = None
+    if request.method == "POST":
+        user = authenticate_user(request.current_user["email"], request.POST.get("password", ""))
+        if not user or user["role"] != "Owner" or str(user["user_id"]) != str(request.current_user["user_id"]):
+            error = "密碼不正確，設定未變更。"
+        else:
+            private_dir = Path(settings.BASE_DIR) / ".private"
+            private_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            config_path = private_dir / "google_sheets.json"
+            old_config = _saved_config()
+            old_environment_token = os.getenv("ORDERSYS_SETUP_TOKEN", "")
+            old_token_hash = old_config.get("setup_token_hash")
+            if not old_token_hash and old_environment_token:
+                old_token_hash = hashlib.sha256(old_environment_token.encode()).hexdigest()
+            os.environ.pop("ORDERSYS_SETUP_TOKEN", None)
+            temporary = config_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps({
+                "disabled": True,
+                "setup_token_hash": old_token_hash,
+            }), encoding="utf-8")
+            temporary.replace(config_path)
+            (private_dir / "service_account.json").unlink(missing_ok=True)
+            _clear_google_sheets_caches()
+            request.session.flush()
+            return redirect("google_sheets_setup")
+    return render(request, "accounts/site_settings.html", {"error": error})
 
 @require_http_methods(["GET", "POST"])
 def register_view(request):
+    owner_registration_required = request.session.get(
+        "owner_registration_required", False
+    )
     if request.method == "POST":
         username = request.POST.get("username", "").strip()
         email = request.POST.get("email", "").strip()
         password = request.POST.get("password", "")
+        confirm_password = request.POST.get("confirm_password", "")
 
         try:
-            create_user(username, email, password)
+            if password != confirm_password:
+                raise ValueError("Passwords do not match.")
+            if owner_registration_required:
+                from google_sheets.client import get_records, get_worksheet
+                users = get_records(get_worksheet("Users"))
+                if any(
+                    str(user.get("role", "")).strip().casefold() == "owner"
+                    for user in users
+                ):
+                    request.session.pop("owner_registration_required", None)
+                    return redirect("login")
+                create_user(username, email, password, role="Owner")
+                request.session.pop("owner_registration_required", None)
+            else:
+                create_user(username, email, password)
             return redirect("login")
         except ValueError as error:
             return render(request, "accounts/register.html", {
-                "error": str(error)
+                "error": str(error),
+                "owner_registration_required": owner_registration_required,
             })
 
-    return render(request, "accounts/register.html")
+    return render(request, "accounts/register.html", {
+        "owner_registration_required": owner_registration_required,
+    })
 
 
 
@@ -346,6 +550,14 @@ def admin_permissions_view(request, user_id):
             return HttpResponseForbidden(str(error))
         except ValueError as error:
             return HttpResponseBadRequest(str(error))
+        next_url = request.POST.get("next", "")
+        if next_url and url_has_allowed_host_and_scheme(
+            next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            request.session.pop("admin_permissions_updated", None)
+            return redirect(next_url)
         request.session["admin_permissions_updated"] = True
         return redirect("admin_permissions", user_id=user_id)
 

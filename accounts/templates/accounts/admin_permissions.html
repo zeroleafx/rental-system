@@ -23,6 +23,11 @@
     .permission-option.secondary { margin-left: 28px; }
     .permission-option.changed { outline: 2px dashed #39734b; }
     .permission-actions { display: none; gap: 10px; margin: 20px 0; }
+    #unsaved-dialog { width: min(420px, calc(100% - 40px)); border: 0; border-radius: 10px; padding: 24px; box-shadow: 0 16px 48px #0003; }
+    #unsaved-dialog::backdrop { background: #17212dcc; }
+    .unsaved-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:20px; }
+    .unsaved-actions button { padding:9px 12px; cursor:pointer; }
+    .unsaved-actions .discard { background:#9a2936; color:white; border:0; }
 </style>
 
 <h1>管理員權限</h1>
@@ -32,6 +37,7 @@
 
 <form method="post" id="permissions-form">
     {% csrf_token %}
+    <input type="hidden" name="next" id="save-return-to" value="">
     {% for group in permission_groups %}
         <section class="permission-group" aria-labelledby="group-{{ group.key }}">
             <h2 id="group-{{ group.key }}">{{ group.label }}</h2>
@@ -60,12 +66,36 @@
 
 <p><a href="{% url 'user_management' %}">返回使用者管理</a></p>
 
+<dialog id="unsaved-dialog" aria-labelledby="unsaved-title">
+    <h2 id="unsaved-title">&#x8981;&#x5132;&#x5B58;&#x8B8A;&#x66F4;&#x55CE;&#xFF1F;</h2>
+    <div class="unsaved-actions">
+        <button type="button" id="save-and-leave">&#x5132;&#x5B58;</button>
+        <button type="button" class="discard" id="discard-and-leave">&#x4E0D;&#x5132;&#x5B58;&#x4E26;&#x96E2;&#x958B;</button>
+        <button type="button" id="stay-on-page">&#x53D6;&#x6D88;</button>
+    </div>
+</dialog>
+
 <script>
 (() => {
     const form = document.getElementById("permissions-form");
     const actionBar = document.getElementById("permission-actions");
+    const dialog = document.getElementById("unsaved-dialog");
+    const returnToInput = document.getElementById("save-return-to");
     const boxes = [...form.querySelectorAll('input[name="permissions"]')];
     const initial = new Map(boxes.map(box => [box.value, box.checked]));
+    const hasPreviousHistoryEntry = history.length > 1;
+    let pendingLeave = null;
+    let bypassUnloadWarning = false;
+
+    function isDirty() {
+        return boxes.some(box => box.checked !== initial.get(box.value));
+    }
+
+    function askBeforeLeaving(leave, destination = "") {
+        pendingLeave = leave;
+        returnToInput.value = destination;
+        if (!dialog.open) dialog.showModal();
+    }
 
     function updateState() {
         boxes.forEach(box => {
@@ -79,8 +109,7 @@
             label.classList.toggle("granted", box.checked);
             label.classList.toggle("changed", box.checked !== initial.get(box.value));
         });
-        const dirty = boxes.some(box => box.checked !== initial.get(box.value));
-        actionBar.style.display = dirty ? "flex" : "none";
+        actionBar.style.display = isDirty() ? "flex" : "none";
     }
 
     boxes.forEach(box => box.addEventListener("change", () => {
@@ -94,6 +123,57 @@
         updateState();
     }));
     form.addEventListener("reset", () => setTimeout(updateState, 0));
+    form.addEventListener("submit", () => { bypassUnloadWarning = true; });
+
+    document.addEventListener("click", event => {
+        const link = event.target.closest("a[href]");
+        if (!link || !isDirty() || event.defaultPrevented || event.button !== 0 ||
+            event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+            (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+        const destination = new URL(link.href, window.location.href);
+        if (destination.origin !== window.location.origin) return;
+        event.preventDefault();
+        askBeforeLeaving(() => window.location.assign(destination.href), destination.href);
+    });
+
+    document.getElementById("save-and-leave").addEventListener("click", () => {
+        if (!pendingLeave) return;
+        dialog.close();
+        bypassUnloadWarning = true;
+        form.requestSubmit();
+    });
+    document.getElementById("discard-and-leave").addEventListener("click", () => {
+        const leave = pendingLeave;
+        pendingLeave = null;
+        dialog.close();
+        bypassUnloadWarning = true;
+        if (leave) leave();
+    });
+    document.getElementById("stay-on-page").addEventListener("click", () => {
+        pendingLeave = null;
+        dialog.close();
+    });
+    dialog.addEventListener("cancel", () => { pendingLeave = null; });
+
+    history.pushState({ permissionGuard: true }, "", window.location.href);
+    window.addEventListener("popstate", () => {
+        if (!isDirty() || bypassUnloadWarning) return;
+        history.pushState({ permissionGuard: true }, "", window.location.href);
+        const referrer = new URL(document.referrer || window.location.href, window.location.href);
+        const previousPage = referrer.origin === window.location.origin
+            ? referrer.href
+            : "{% url 'user_management' %}";
+        askBeforeLeaving(() => {
+            if (hasPreviousHistoryEntry) history.go(-2);
+            else window.location.assign("{% url 'user_management' %}");
+        }, previousPage);
+    });
+    window.addEventListener("beforeunload", event => {
+        if (!isDirty() || bypassUnloadWarning) return;
+        event.preventDefault();
+        event.returnValue = "";
+    });
+
     updateState();
 })();
 </script>

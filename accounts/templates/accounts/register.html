@@ -2,10 +2,26 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
+    <style>
+        form { width: min(420px, 100%); }
+        form > p input { display:block; width:100%; box-sizing:border-box; }
+        .form-field { margin: 16px 0; }
+        .password-input-row { display:flex; width:100%; box-sizing:border-box; gap:8px; align-items:stretch; }
+            .password-input-row input { flex:1; min-width:0; }
+            .toggle-visibility { width:44px; display:inline-flex; align-items:center; justify-content:center; background:white; border:1px solid #aaa; border-radius:4px; cursor:pointer; }
+            .toggle-visibility svg { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.8; }
+            .toggle-visibility .eye-open { display:none; }
+            .toggle-visibility .eye-closed { display:block; }
+            .toggle-visibility.is-visible .eye-open { display:block; }
+            .toggle-visibility.is-visible .eye-closed { display:none; }
+        </style>
     <meta charset="UTF-8">
     <title>使用者註冊</title>
 </head>
 <body>
+    {% if owner_registration_required %}
+        <p role="status">Initial setup: the account created here will be the site Owner.</p>
+    {% endif %}
     <h1>使用者註冊</h1>
 
     {% if error %}
@@ -25,14 +41,51 @@
             <input type="email" name="email" required>
         </p>
 
-        <p>
+        <div class="form-field">
             <label>密碼：</label>
-            <input type="password" name="password" required>
-        </p>
+            <div class="password-input-row">
+                <input type="password" id="password" name="password" autocomplete="new-password" required>
+                <button type="button" class="toggle-visibility" data-target="password" aria-label="Show password" aria-pressed="false"><svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-closed" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7s-3.6 7-10 7a10 10 0 0 1-4-.8"/><path d="M6.2 6.2A16 16 0 0 1 2 12s3.6 7 10 7a10 10 0 0 0 4-.8"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button>
+            </div>
+        </div>
+
+        <div class="form-field">
+            <label for="confirm_password">&#x78BA;&#x8A8D;&#x5BC6;&#x78BC;</label>
+            <div class="password-input-row">
+                <input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" required>
+                <button type="button" class="toggle-visibility" data-target="confirm_password" aria-label="Show password" aria-pressed="false"><svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-closed" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7s-3.6 7-10 7a10 10 0 0 1-4-.8"/><path d="M6.2 6.2A16 16 0 0 1 2 12s3.6 7 10 7a10 10 0 0 0 4-.8"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button>
+            </div>
+        </div>
 
         <button type="submit">註冊</button>
     </form>
 
+    {% if not owner_registration_required %}
     <p>已經有帳號？<a href="{% url 'login' %}">前往登入</a></p>
+    {% endif %}
+<script>
+document.querySelectorAll(".toggle-visibility").forEach(button => {
+    button.addEventListener("click", () => {
+        const input = document.getElementById(button.dataset.target);
+        const visible = input.type === "password";
+        input.type = visible ? "text" : "password";
+        button.classList.toggle("is-visible", visible);
+        button.setAttribute("aria-pressed", String(visible));
+        button.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+    });
+});
+const confirmInput = document.getElementById("confirm_password");
+const registrationForm = document.querySelector("form");
+const validateConfirmation = () => {
+    confirmInput.setCustomValidity(
+        confirmInput.value && confirmInput.value !== document.getElementById("password").value
+            ? "Passwords do not match."
+            : ""
+    );
+};
+confirmInput.addEventListener("input", validateConfirmation);
+document.getElementById("password").addEventListener("input", validateConfirmation);
+registrationForm.addEventListener("submit", validateConfirmation);
+</script>
 </body>
 </html>

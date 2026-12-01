@@ -3,6 +3,8 @@ from django.urls import path
 from accounts import views
 
 urlpatterns = [
+    path("setup/", views.google_sheets_setup_view, name="google_sheets_setup"),
+    path("site-settings/", views.site_settings_view, name="site_settings"),
     path("", views.home_view, name="home"),
     path("register/", views.register_view, name="register"),
     path("login/", views.login_view, name="login"),
