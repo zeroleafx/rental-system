@@ -1,0 +1,40 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>使用者登入</title>
+</head>
+<body>
+    <h1>使用者登入</h1>
+
+    {% if error %}
+        <p style="color: red;">{{ error }}</p>
+    {% endif %}
+
+    <form method="POST">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.GET.next }}">
+
+        <p>
+            <label>Email：</label>
+            <input type="email" name="email" required>
+        </p>
+
+        <p>
+            <label>密碼：</label>
+            <input type="password" name="password" required>
+        </p>
+
+        <button type="submit">登入</button>
+
+        <p>
+            <a href="{% url 'forgot_password' %}">
+                忘記密碼？
+            </a>
+        </p>
+    </form>
+
+    <p>還沒有帳號？<a href="{% url 'register' %}">前往註冊</a></p>
+</body>
+</html>

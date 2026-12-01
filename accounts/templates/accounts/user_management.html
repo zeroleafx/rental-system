@@ -1,0 +1,305 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}使用者管理 - OrderSys{% endblock %}
+
+{% block content %}
+
+<style>
+    .user-table-container {
+        width: 100%;
+        overflow-x: auto;
+    }
+
+    .user-table {
+        width: 100%;
+        min-width: 950px;
+        border-collapse: collapse;
+        margin-top: 20px;
+        table-layout: auto;
+    }
+
+    .user-table th,
+    .user-table td {
+        border: 1px solid #ddd;
+        padding: 12px;
+        text-align: left;
+        white-space: nowrap;
+    }
+
+    .user-table th {
+        background-color: #263445;
+        color: white;
+    }
+
+    /* 角色修改表單保持在同一行 */
+    .role-form {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        white-space: nowrap;
+    }
+
+    .role-form select,
+    .role-form button {
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    /* 表格標題不要被拆成多行 */
+    .user-table th {
+        white-space: nowrap;
+    }
+
+    .role-cell {
+        transition: background-color 0.2s;
+    }
+
+    /* 選擇角色後，尚未確認修改 */
+    .role-cell.changed {
+        background-color: #fff0bd;
+    }
+
+    .success-message {
+        padding: 12px;
+        margin: 15px 0;
+        background-color: #d4edda;
+        color: #155724;
+        border: 1px solid #c3e6cb;
+        border-radius: 5px;
+    }
+
+    .error-message {
+        padding: 12px;
+        margin: 15px 0;
+        background-color: #f8d7da;
+        color: #721c24;
+        border: 1px solid #f5c6cb;
+        border-radius: 5px;
+    }
+
+    .role-form {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+    }
+
+    .role-form select {
+        padding: 6px;
+    }
+
+    .role-form button {
+        padding: 6px 10px;
+        cursor: pointer;
+    }
+</style>
+
+<h1>使用者管理</h1>
+
+<p>系統目前共有 {{ users|length }} 位使用者。</p>
+
+{% if success_message %}
+    <div class="success-message">
+        <strong>角色修改成功！</strong>
+        <br>
+        Email：{{ success_message.email }}
+        <br>
+        {{ success_message.old_role }} → {{ success_message.new_role }}
+    </div>
+{% endif %}
+
+{% if error %}
+    <div class="error-message">
+        {{ error }}
+    </div>
+{% endif %}
+<div class="user-table-container">
+    <table class="user-table">
+
+        <thead>
+            <tr>
+                <th>使用者名稱</th>
+                <th>Email</th>
+                <th>角色</th>
+                <th>帳號狀態</th>
+                <th>建立時間</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+
+        <tbody>
+
+            {% for user in users %}
+
+            <tr>
+                <td>{{ user.username }}</td>
+
+                <td>{{ user.email }}</td>
+
+                <td class="role-cell">
+
+                    {% if not is_owner %}
+                        {{ user.role }}
+                    {% elif user.user_id == request.session.user_id %}
+
+                        {{ user.role }}
+                        <small>（目前登入者）</small>
+
+                    {% else %}
+
+                        <form method="POST"
+                              class="role-form"
+                              action="{% url 'change_user_role' user.user_id %}"
+                              data-email="{{ user.email }}"
+                              data-old-role="{{ user.role }}"
+                              onsubmit="return confirmRoleChange(this)">
+
+                            {% csrf_token %}
+
+                            <select name="new_role"
+                                    onchange="checkRoleChange(this)">
+
+                                <option value="Customer"
+                                    {% if user.role == "Customer" %}selected{% endif %}>
+                                    Customer
+                                </option>
+
+                                <option value="Admin"
+                                    {% if user.role == "Admin" %}selected{% endif %}>
+                                    Admin
+                                </option>
+
+                                <option value="Owner"
+                                    {% if user.role == "Owner" %}selected{% endif %}>
+                                    Owner
+                                </option>
+
+                            </select>
+
+                            <button type="submit">
+                                修改角色
+                            </button>
+
+                        </form>
+
+                        
+
+                    {% endif %}
+
+                </td>
+
+                <td>
+                    {% if user.is_active %}
+                        <span style="color:green;">啟用</span>
+                    {% else %}
+                        <span style="color:red;">停用</span>
+                    {% endif %}
+                </td>
+
+                <td>{{ user.created_at }}</td>
+
+                <td>
+                    {% if is_owner and user.role == "Admin" %}
+                        <a href="{% url 'admin_permissions' user.user_id %}">管理權限</a>
+                    {% endif %}
+                    {% if user.role == "Owner" and not is_owner %}
+                        <small>Owner 帳號不可由 Admin 操作</small>
+                    {% elif user.user_id == request.session.user_id %}
+                        <small>無法操作自己</small>
+                    {% else %}
+
+                        {% if is_owner or admin_permissions.force_logout %}<form method="POST"
+                              action="{% url 'force_logout' user.user_id %}"
+                              style="display:inline;"
+                              onsubmit="return confirm('確定要強制登出此使用者嗎？');">
+                                            
+                            {% csrf_token %}
+                                            
+                            <button type="submit">
+                                強制登出
+                            </button>
+                        
+                        </form>{% endif %}
+
+                        {% if is_owner or admin_permissions.toggle_user_active %}<form method="POST"
+                              action="{% url 'toggle_user_active' user.user_id %}">
+
+                            {% csrf_token %}
+
+                            {% if user.is_active %}
+                                <input type="hidden"
+                                       name="is_active"
+                                       value="false">
+
+                                <button type="submit"
+                                        onclick="return confirm('確定要停用此帳號嗎？')">
+                                    停用帳號
+                                </button>
+
+                            {% else %}
+                                <input type="hidden"
+                                       name="is_active"
+                                       value="true">
+
+                                <button type="submit"
+                                        onclick="return confirm('確定要重新啟用此帳號嗎？')">
+                                    啟用帳號
+                                </button>
+                            {% endif %}
+
+                        </form>{% endif %}
+
+                    {% endif %}
+                </td>
+            </tr>
+
+            {% empty %}
+
+            <tr>
+                <td colspan="6">目前沒有使用者資料。</td>
+            </tr>
+
+            {% endfor %}
+
+        </tbody>
+
+    </table>
+</div>
+
+<script>
+    // 檢查角色是否與原本不同，並改變儲存格底色
+    function checkRoleChange(select) {
+
+        const form = select.closest("form");
+        const cell = form.closest("td");
+
+        const oldRole = form.dataset.oldRole;
+        const newRole = select.value;
+
+        if (newRole !== oldRole) {
+            cell.classList.add("changed");
+        } else {
+            cell.classList.remove("changed");
+        }
+    }
+
+    // 修改前顯示確認資訊
+    function confirmRoleChange(form) {
+        const oldRole = form.dataset.oldRole;
+        const newRole = form.querySelector("select").value;
+        const email = form.dataset.email;
+        
+        // 角色相同：直接阻止表單提交，不向伺服器發出請求
+        if (newRole === oldRole) {
+            return false;
+        }
+    
+        const message =
+            "確定要修改此使用者的角色嗎？\n\n" +
+            "Email：" + email + "\n" +
+            oldRole + " → " + newRole;
+    
+        return confirm(message);
+    }
+</script>
+
+{% endblock %}

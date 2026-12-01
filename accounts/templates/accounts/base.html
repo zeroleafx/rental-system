@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}OrderSys 登入系統{% endblock %}</title>
+
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background-color: #f4f6f9;
+            color: #333;
+        }
+
+        nav {
+            background-color: #263445;
+            color: white;
+            padding: 15px 30px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 24px;
+        }
+
+        nav a {
+            color: white;
+            text-decoration: none;
+            margin-right: 18px;
+        }
+
+        nav a:hover {
+            color: #8ecae6;
+        }
+
+        .user-info {
+            font-size: 14px;
+            display: flex;
+            align-items: center;
+            white-space: nowrap;
+        }
+
+        .brand {
+            color: white;
+            text-decoration: none;
+            margin-right: 18px;
+            font-weight: bold;
+            white-space: nowrap;
+        }
+
+        .nav-right {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 22px;
+        }
+
+        .shop-nav {
+            display: flex;
+            align-items: center;
+            white-space: nowrap;
+        }
+
+        .login-button {
+            display: inline-block;
+            padding: 7px 14px;
+            border: 1px solid #d7e2ea;
+            border-radius: 5px;
+        }
+
+        @media (max-width: 720px) {
+            nav { flex-wrap: wrap; padding: 14px 18px; }
+            .nav-right { flex-wrap: wrap; justify-content: flex-start; gap: 12px; }
+            .user-info { flex-wrap: wrap; }
+        }
+
+        main {
+            max-width: 1000px;
+            margin: 30px auto;
+            padding: 25px;
+            background-color: white;
+            border-radius: 8px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <nav>
+        <div>
+            <a class="brand" href="{% url 'home' %}">OrderSys</a>
+        </div>
+
+        <div class="nav-right">
+            <div class="shop-nav" aria-label="商店功能">
+                <a href="{% url 'products' %}">查看商品</a>
+                {% if request.session.role == "Admin" %}
+                    <a href="{% url 'admin_dashboard' %}">管理員後台</a>
+                {% elif request.session.role == "Owner" %}
+                    <a href="{% url 'owner_dashboard' %}">系統擁有者後台</a>
+                {% else %}
+                    <a href="{% url 'cart' %}">購物車</a>
+                {% endif %}
+            </div>
+
+            <div class="user-info">
+                {% if request.session.user_id %}
+                    {{ request.session.username }}
+                    （{{ request.session.role }}）
+                    |
+                    <a href="{% url 'profile' %}">個人資料</a>
+                    |
+                    <form method="POST" action="{% url 'logout' %}" style="display:inline;">
+                        {% csrf_token %}
+                        <button type="submit" style="
+                            background: none;
+                            border: none;
+                            color: white;
+                            cursor: pointer;
+                            font-size: 14px;
+                        ">
+                            登出
+                        </button>
+                    </form>
+                {% else %}
+                    <a class="login-button" href="{% url 'login' %}">登入</a>
+                {% endif %}
+            </div>
+        </div>
+    </nav>
+
+    <main>
+        {% block content %}
+        {% endblock %}
+    </main>
+
+</body>
+</html>

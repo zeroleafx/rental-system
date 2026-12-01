@@ -1,0 +1,38 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>使用者註冊</title>
+</head>
+<body>
+    <h1>使用者註冊</h1>
+
+    {% if error %}
+        <p style="color: red;">{{ error }}</p>
+    {% endif %}
+
+    <form method="POST">
+        {% csrf_token %}
+
+        <p>
+            <label>使用者名稱：</label>
+            <input type="text" name="username" required>
+        </p>
+
+        <p>
+            <label>Email：</label>
+            <input type="email" name="email" required>
+        </p>
+
+        <p>
+            <label>密碼：</label>
+            <input type="password" name="password" required>
+        </p>
+
+        <button type="submit">註冊</button>
+    </form>
+
+    <p>已經有帳號？<a href="{% url 'login' %}">前往登入</a></p>
+</body>
+</html>

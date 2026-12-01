@@ -1,0 +1,37 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}查看商品 - OrderSys{% endblock %}
+
+{% block content %}
+<style>
+    .page-heading { margin-bottom: 8px; color: #263445; }
+    .page-description { color: #647386; line-height: 1.7; }
+    .product-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; margin-top: 26px; }
+    .product-card { overflow: hidden; border: 1px solid #e0e6eb; border-radius: 8px; background: #fff; }
+    .product-art { height: 150px; display: grid; place-items: center; color: #49647a; background: linear-gradient(135deg, #e8eff3, #d6e3e8); font-size: 2rem; }
+    .product-copy { padding: 16px; }
+    .product-copy h2 { margin: 0 0 8px; font-size: 1.1rem; }
+    .product-copy p { color: #647386; line-height: 1.5; }
+    .browse-note { margin-top: 26px; padding: 14px 18px; border-radius: 6px; background: #f1f5f7; color: #526174; }
+</style>
+
+<h1 class="page-heading">查看商品</h1>
+<p class="page-description">歡迎瀏覽 OrderSys 商店。訪客也可以查看此頁；商品資料與正式商店版型將於後續對接。</p>
+
+<div class="product-grid">
+    <article class="product-card">
+        <div class="product-art" aria-hidden="true">商品</div>
+        <div class="product-copy"><h2>商品展示區</h2><p>商品圖片、名稱、價格與介紹預留於此。</p></div>
+    </article>
+    <article class="product-card">
+        <div class="product-art" aria-hidden="true">新品</div>
+        <div class="product-copy"><h2>精選商品</h2><p>商品分類與精選內容將在正式商品資料接入後呈現。</p></div>
+    </article>
+    <article class="product-card">
+        <div class="product-art" aria-hidden="true">上架中</div>
+        <div class="product-copy"><h2>更多商品</h2><p>商店商品清單與搜尋功能預留於此。</p></div>
+    </article>
+</div>
+
+<div class="browse-note">加入購物車、建立訂單及訂單查詢請使用上方「購物車」。需要帳號的功能會先要求登入。</div>
+{% endblock %}

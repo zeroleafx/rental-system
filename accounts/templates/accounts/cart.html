@@ -1,0 +1,29 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}購物車 - OrderSys{% endblock %}
+
+{% block content %}
+<style>
+    .cart-page { max-width: 760px; margin: 0 auto; }
+    .cart-empty {
+        margin-top: 24px;
+        padding: 36px 24px;
+        border: 1px dashed #aab7c2;
+        border-radius: 8px;
+        text-align: center;
+        color: #526174;
+        background: #f8fafb;
+    }
+    .cart-empty a { color: #315574; }
+</style>
+
+<section class="cart-page">
+    <h1>購物車</h1>
+    <p>建立訂單與查看訂單會集中在這裡。</p>
+    <div class="cart-empty">
+        <h2>購物車功能準備中</h2>
+        <p>此頁已保留給購物車與訂單流程，待商品與訂單功能接入後即可使用。</p>
+        <a href="{% url 'products' %}">返回查看商品</a>
+    </div>
+</section>
+{% endblock %}

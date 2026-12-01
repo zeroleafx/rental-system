@@ -1,0 +1,23 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}系統擁有者後台 - OrderSys{% endblock %}
+
+{% block content %}
+
+<h1>系統擁有者後台</h1>
+
+<p>歡迎系統擁有者 {{ request.session.username }}。</p>
+
+<h3>擁有者功能</h3>
+<ul>
+    <li><a href="{% url 'feature_page' 'orders' %}">管理訂單</a></li>
+    <li><a href="{% url 'feature_page' 'products-inventory' %}">管理商品與庫存</a></li>
+    <li><a href="{% url 'feature_page' 'logs' %}">日誌查詢</a></li>
+    <li>
+        <a href="{% url 'user_management' %}">
+            使用者管理
+        </a>
+    </li>
+</ul>
+
+{% endblock %}

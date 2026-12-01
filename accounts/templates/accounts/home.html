@@ -1,0 +1,122 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}OrderSys｜訂單與商品管理{% endblock %}
+
+{% block content %}
+<style>
+    .site-home { margin: -25px; }
+    .hero {
+        min-height: 310px;
+        padding: 56px 7%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 36px;
+        color: #fff;
+        background: linear-gradient(120deg, #172638, #315574 65%, #6190a4);
+        border-radius: 8px 8px 0 0;
+    }
+    .hero-copy { max-width: 620px; }
+    .hero-kicker { color: #a9d6dc; letter-spacing: .12em; font-size: .9rem; }
+    .hero h1 { margin: 14px 0; font-size: clamp(2.1rem, 5vw, 3.5rem); line-height: 1.18; }
+    .hero p { max-width: 580px; color: #e1eaf0; font-size: 1.05rem; line-height: 1.8; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+    .hero-actions a {
+        display: inline-block;
+        padding: 11px 18px;
+        border-radius: 5px;
+        color: #1c3448;
+        background: #fff;
+        text-decoration: none;
+        font-weight: bold;
+    }
+    .hero-actions a.secondary { color: #fff; background: transparent; border: 1px solid #c7d9e2; }
+    .hero-mark {
+        width: 190px;
+        height: 190px;
+        flex: 0 0 190px;
+        display: grid;
+        place-items: center;
+        border: 1px solid #ffffff55;
+        border-radius: 50%;
+        color: #d7eef0;
+        font-size: 4rem;
+        background: #ffffff12;
+    }
+    .home-section { padding: 44px 7%; }
+    .home-section h2 { margin: 0 0 10px; color: #263445; }
+    .section-intro { margin: 0 0 24px; color: #647386; line-height: 1.7; }
+    .showcase-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+    .showcase-card {
+        min-height: 135px;
+        padding: 20px;
+        border: 1px solid #e0e6eb;
+        border-radius: 8px;
+        background: #fff;
+    }
+    .showcase-card h3 { margin: 0 0 10px; color: #315574; }
+    .showcase-card p { margin: 0; color: #647386; line-height: 1.6; }
+    .cart-section { background: #f1f5f7; }
+    .cart-placeholder {
+        padding: 22px;
+        border: 1px dashed #9eacb8;
+        border-radius: 8px;
+        color: #526174;
+        background: #fff;
+    }
+    @media (max-width: 680px) {
+        .site-home { margin: -25px; }
+        .hero { padding: 40px 7%; }
+        .hero-mark { display: none; }
+        .showcase-grid { grid-template-columns: 1fr; }
+        .home-section { padding-top: 34px; padding-bottom: 34px; }
+    }
+</style>
+
+<div class="site-home">
+    <section class="hero">
+        <div class="hero-copy">
+            <div class="hero-kicker">ORDERSYS · ORDER MANAGEMENT</div>
+            <h1>讓每一筆訂單<br>都清楚有序</h1>
+            <p>從商品瀏覽、建立訂單到後續追蹤，OrderSys 提供一致、清楚的訂單管理體驗。</p>
+            <div class="hero-actions">
+                <a href="{% url 'products' %}">探索商品</a>
+                {% if not request.session.user_id %}
+                    <a class="secondary" href="{% url 'register' %}">建立帳號</a>
+                {% else %}
+                    <a class="secondary" href="{% url 'cart' %}">前往購物車</a>
+                {% endif %}
+            </div>
+        </div>
+        <div class="hero-mark" aria-hidden="true">O</div>
+    </section>
+
+    <section class="home-section" id="products">
+        <h2>查看商品</h2>
+        <p class="section-intro">商品展示區預留於此，之後可接上已完成的網站首頁版型與商品資料。</p>
+        <p><a href="{% url 'products' %}">前往查看商品 →</a></p>
+        <div class="showcase-grid">
+            <article class="showcase-card">
+                <h3>商品展示</h3>
+                <p>商品圖片、名稱與介紹將在此呈現。</p>
+            </article>
+            <article class="showcase-card">
+                <h3>清楚的商品資訊</h3>
+                <p>價格、庫存與商品細節將整合到商品卡片中。</p>
+            </article>
+            <article class="showcase-card">
+                <h3>方便選購</h3>
+                <p>商品瀏覽與加入購物車功能預留於此區域。</p>
+            </article>
+        </div>
+    </section>
+
+    <section class="home-section cart-section" id="cart">
+        <h2>購物車</h2>
+        <p class="section-intro">建立訂單與查看訂單會集中在購物車入口，待購物流程完成後接上。</p>
+        <div class="cart-placeholder">
+            購物車與訂單內容展示區　<a href="{% url 'cart' %}">前往購物車 →</a>
+        </div>
+    </section>
+</div>
+{% endblock %}

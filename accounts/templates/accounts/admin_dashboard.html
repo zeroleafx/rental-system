@@ -1,0 +1,28 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}管理員後台 - OrderSys{% endblock %}
+
+{% block content %}
+
+<h1>管理員後台</h1>
+
+<p>歡迎管理員 {{ request.session.username }}。</p>
+
+<h3>管理員功能</h3>
+<ul>
+    {% if can_view_orders %}
+        <li><a href="{% url 'feature_page' 'orders' %}">管理訂單</a></li>
+    {% endif %}
+    {% if can_view_products_inventory %}
+        <li><a href="{% url 'feature_page' 'products-inventory' %}">管理商品與庫存</a></li>
+    {% endif %}
+    {% if can_view_users %}
+        <li><a href="{% url 'user_management' %}">使用者管理</a></li>
+    {% endif %}
+    {% if can_view_logs %}
+        <li><a href="{% url 'feature_page' 'logs' %}">日誌查詢</a></li>
+    {% endif %}
+    
+</ul>
+
+{% endblock %}

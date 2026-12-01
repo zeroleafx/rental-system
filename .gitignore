@@ -1,0 +1,8 @@
+credentials/
+.env
+venv/
+**/__pycache__/
+*.pyc
+db.sqlite3
+google_sheets_client_pathVersion
+rental-system

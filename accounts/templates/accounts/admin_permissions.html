@@ -1,0 +1,100 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}管理員權限 - OrderSys{% endblock %}
+
+{% block content %}
+<style>
+    .permission-group {
+        border: 1px solid #d6dce3;
+        border-radius: 8px;
+        padding: 18px;
+        margin: 18px 0;
+    }
+    .permission-group h2 { margin-top: 0; font-size: 1.15rem; }
+    .permission-option {
+        display: block;
+        width: fit-content;
+        padding: 8px 12px;
+        margin: 7px 0;
+        border-radius: 5px;
+        cursor: pointer;
+    }
+    .permission-option.granted { background: #e5f5e8; }
+    .permission-option.secondary { margin-left: 28px; }
+    .permission-option.changed { outline: 2px dashed #39734b; }
+    .permission-actions { display: none; gap: 10px; margin: 20px 0; }
+</style>
+
+<h1>管理員權限</h1>
+<p>設定 {{ admin_user.username }}（{{ admin_user.email }}）可使用的系統與操作。</p>
+
+{% if success %}<p role="status">權限已更新。</p>{% endif %}
+
+<form method="post" id="permissions-form">
+    {% csrf_token %}
+    {% for group in permission_groups %}
+        <section class="permission-group" aria-labelledby="group-{{ group.key }}">
+            <h2 id="group-{{ group.key }}">{{ group.label }}</h2>
+            <label class="permission-option {% if group.granted %}granted{% endif %}"
+                   data-permission-option>
+                <input type="checkbox" name="permissions" value="{{ group.permission_key }}"
+                       data-primary="{{ group.key }}" {% if group.granted %}checked{% endif %}>
+                {{ group.primary_label }}
+            </label>
+            {% for permission in group.secondary %}
+                <label class="permission-option secondary {% if permission.granted %}granted{% endif %}"
+                       data-permission-option>
+                    <input type="checkbox" name="permissions" value="{{ permission.key }}"
+                           data-parent="{{ group.key }}" {% if permission.granted %}checked{% endif %}>
+                    {{ permission.label }}
+                </label>
+            {% endfor %}
+        </section>
+    {% endfor %}
+
+    <div class="permission-actions" id="permission-actions">
+        <button type="submit">確認</button>
+        <button type="reset" id="cancel-changes">取消</button>
+    </div>
+</form>
+
+<p><a href="{% url 'user_management' %}">返回使用者管理</a></p>
+
+<script>
+(() => {
+    const form = document.getElementById("permissions-form");
+    const actionBar = document.getElementById("permission-actions");
+    const boxes = [...form.querySelectorAll('input[name="permissions"]')];
+    const initial = new Map(boxes.map(box => [box.value, box.checked]));
+
+    function updateState() {
+        boxes.forEach(box => {
+            const parentKey = box.dataset.parent;
+            if (parentKey) {
+                const parent = form.querySelector(`[data-primary="${parentKey}"]`);
+                if (parent && !parent.checked && box.checked) box.checked = false;
+                box.disabled = Boolean(parent && !parent.checked);
+            }
+            const label = box.closest("[data-permission-option]");
+            label.classList.toggle("granted", box.checked);
+            label.classList.toggle("changed", box.checked !== initial.get(box.value));
+        });
+        const dirty = boxes.some(box => box.checked !== initial.get(box.value));
+        actionBar.style.display = dirty ? "flex" : "none";
+    }
+
+    boxes.forEach(box => box.addEventListener("change", () => {
+        if (box.dataset.primary && !box.checked) {
+            form.querySelectorAll(`[data-parent="${box.dataset.primary}"]`)
+                .forEach(child => { child.checked = false; });
+        } else if (box.dataset.parent && box.checked) {
+            const parent = form.querySelector(`[data-primary="${box.dataset.parent}"]`);
+            if (parent) parent.checked = true;
+        }
+        updateState();
+    }));
+    form.addEventListener("reset", () => setTimeout(updateState, 0));
+    updateState();
+})();
+</script>
+{% endblock %}
