@@ -46,7 +46,7 @@ jobs:
         working-directory: backend
         run: |
           ruff check --select F82 app tests
-          python -m pytest -q tests/test_equipment_api.py --strict-markers -m "contract"
+          python -m pytest -q --strict-markers -m "contract"
 
       - name: 2 - Test functional and boundary cases
         working-directory: backend
@@ -64,11 +64,23 @@ jobs:
         working-directory: backend
         run: |
           bandit -q -r app -ll
-          python -m pytest -q tests/test_equipment_api.py --strict-markers -m "security"
+          python -m pytest -q --strict-markers -m "security"
 
       - name: 4 - Scan tracked source for secrets
         run: |
           scan_dir="$(mktemp -d)"
+          trap 'rm -rf "$scan_dir"' EXIT
+          git ls-files -z | python3 -c '
+          import sys
+          from pathlib import PurePosixPath
+
+          for path in sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0"):
+              name = PurePosixPath(path).name.lower()
+              if name == ".env" or (
+                  name.startswith(".env.") and not name.endswith((".example", ".sample", ".template"))
+              ):
+                  raise SystemExit(f"Environment file must not be tracked: {path}")
+          '
           git archive HEAD | tar -x -C "$scan_dir"
           docker run --rm \
             --mount "type=bind,source=$scan_dir,target=/repo,readonly" \
