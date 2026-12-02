@@ -92,3 +92,186 @@ class Anomaly(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(50), default="open", server_default="open")
     order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), index=True)
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), index=True)
+
+
+class EquipmentUnit(Base):
+    """A physical, individually rentable unit of an equipment model."""
+
+    __tablename__ = "equipment_units"
+    __table_args__ = (
+        CheckConstraint(
+            "unit_status IN ('available', 'maintenance', 'retired')",
+            name="ck_equipment_units_status",
+        ),
+    )
+
+    unit_id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(
+        ForeignKey("equipment.equipment_id"), index=True
+    )
+    asset_tag: Mapped[str] = mapped_column(String(100), unique=True)
+    unit_status: Mapped[str] = mapped_column(
+        String(30), default="available", server_default="available"
+    )
+
+
+class Booking(TimestampMixin, Base):
+    """One checkout containing one or more physical-unit rentals."""
+
+    __tablename__ = "bookings"
+    __table_args__ = (
+        CheckConstraint("total_amount >= 0", name="ck_bookings_total_amount"),
+        CheckConstraint(
+            "status IN ('pending_payment', 'payment_verifying', 'confirmed', "
+            "'cancel_requested', 'cancel_rejected', 'refunding', 'canceled', "
+            "'expired', 'completed')",
+            name="ck_bookings_status",
+        ),
+    )
+
+    booking_id: Mapped[int] = mapped_column(primary_key=True)
+    booking_number: Mapped[str] = mapped_column(String(100), unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    total_amount: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(
+        String(40), default="pending_payment", server_default="pending_payment"
+    )
+    payment_deadline_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class Rental(Base):
+    """A rental record for one physical equipment unit."""
+
+    __tablename__ = "rentals"
+    __table_args__ = (
+        CheckConstraint("daily_rate_at_booking >= 0", name="ck_rentals_daily_rate"),
+        CheckConstraint("rental_days >= 1", name="ck_rentals_days"),
+        CheckConstraint("rental_amount >= 0", name="ck_rentals_amount"),
+        CheckConstraint("start_at < end_at", name="ck_rentals_time_range"),
+        CheckConstraint(
+            "status IN ('pending', 'confirmed', 'checked_out', 'returned', 'canceled')",
+            name="ck_rentals_status",
+        ),
+    )
+
+    rental_id: Mapped[int] = mapped_column(primary_key=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.booking_id"), index=True)
+    unit_id: Mapped[int] = mapped_column(ForeignKey("equipment_units.unit_id"), index=True)
+    daily_rate_at_booking: Mapped[int] = mapped_column(Integer)
+    start_at: Mapped[datetime] = mapped_column(DateTime)
+    end_at: Mapped[datetime] = mapped_column(DateTime)
+    rental_days: Mapped[int] = mapped_column(Integer)
+    rental_amount: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(
+        String(30), default="pending", server_default="pending"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.current_timestamp()
+    )
+
+
+class RentalEvent(Base):
+    __tablename__ = "rental_events"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('confirmed', 'checked_out', 'returned', 'canceled')",
+            name="ck_rental_events_type",
+        ),
+    )
+
+    event_id: Mapped[int] = mapped_column(primary_key=True)
+    rental_id: Mapped[int] = mapped_column(ForeignKey("rentals.rental_id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(30))
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.current_timestamp()
+    )
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+
+class Inspection(Base):
+    __tablename__ = "inspections"
+    __table_args__ = (
+        CheckConstraint("damage_level BETWEEN 0 AND 3", name="ck_inspections_damage"),
+        CheckConstraint(
+            "usage_days_since_service IS NULL OR usage_days_since_service >= 0",
+            name="ck_inspections_usage_days",
+        ),
+        CheckConstraint(
+            "inspection_result IN ('passed', 'failed')",
+            name="ck_inspections_result",
+        ),
+    )
+
+    inspection_id: Mapped[int] = mapped_column(primary_key=True)
+    unit_id: Mapped[int] = mapped_column(ForeignKey("equipment_units.unit_id"), index=True)
+    rental_id: Mapped[int | None] = mapped_column(
+        ForeignKey("rentals.rental_id"), index=True
+    )
+    inspector_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"),
+        index=True
+    )
+    inspected_at: Mapped[datetime] = mapped_column(DateTime)
+    inspection_result: Mapped[str] = mapped_column(String(20))
+    damage_level: Mapped[int] = mapped_column(Integer)
+    notes: Mapped[str | None] = mapped_column(Text)
+    usage_days_since_service: Mapped[int | None] = mapped_column(Integer)
+
+class Alert(Base):
+    __tablename__ = "alerts"
+    __table_args__ = (
+        CheckConstraint(
+            "unit_id IS NOT NULL OR rental_id IS NOT NULL",
+            name="ck_alerts_target",
+        ),
+        CheckConstraint(
+            "alert_type IN ('overlap', 'overdue', 'damage', 'service_due')",
+            name="ck_alerts_type",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'investigating', 'resolved')",
+            name="ck_alerts_status",
+        ),
+    )
+
+    alert_id: Mapped[int] = mapped_column(primary_key=True)
+    unit_id: Mapped[int | None] = mapped_column(
+        ForeignKey("equipment_units.unit_id"), index=True
+    )
+    rental_id: Mapped[int | None] = mapped_column(
+        ForeignKey("rentals.rental_id"), index=True
+    )
+    alert_type: Mapped[str] = mapped_column(String(30))
+    severity: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(
+        String(30), default="open", server_default="open"
+    )
+    message: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.current_timestamp()
+    )
+
+
+class Payment(TimestampMixin, Base):
+    __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint("amount >= 0", name="ck_payments_amount"),
+        CheckConstraint(
+            "status IN ('pending', 'paid', 'failed', 'expired', "
+            "'refunding', 'refunded', 'refund_failed')",
+            name="ck_payments_status",
+        ),
+    )
+
+    payment_id: Mapped[int] = mapped_column(primary_key=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.booking_id"), index=True)
+    provider: Mapped[str] = mapped_column(String(30), default="ecpay", server_default="ecpay")
+    merchant_trade_no: Mapped[str] = mapped_column(String(100), unique=True)
+    provider_trade_no: Mapped[str | None] = mapped_column(String(100))
+    amount: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(
+        String(30), default="pending", server_default="pending"
+    )
+    payment_type: Mapped[str] = mapped_column(String(30), default="credit", server_default="credit")
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime)
