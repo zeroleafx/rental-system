@@ -1,5 +1,13 @@
 
 from fastapi import Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import User
+from app.services.user_service import (
+    UserIdentityError,
+    sync_authenticated_user,
+)
 
 from app.auth.provider import (
     AuthenticationUnavailableError,
@@ -96,3 +104,22 @@ def require_permission(permission: str):
         return user
 
     return check_permission
+
+def get_current_local_user(
+    identity: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> User:
+
+    try:
+        user = sync_authenticated_user(db, identity)
+
+    except UserIdentityError as exc:
+        db.rollback()
+
+        raise auth_error(
+            409,
+            "user_identity_conflict",
+            str(exc),
+        ) from exc
+
+    return user

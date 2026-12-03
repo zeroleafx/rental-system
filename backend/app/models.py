@@ -18,13 +18,38 @@ class Role(Base):
     name: Mapped[str] = mapped_column(String(50), unique=True)
 
 
+
 class User(TimestampMixin, Base):
     __tablename__ = "users"
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    username: Mapped[str] = mapped_column(String(100), unique=True)
-    password_hash: Mapped[str] = mapped_column(String(255))
-    role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"), index=True)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+
+    external_user_id: Mapped[str | None] = mapped_column(
+        String(100),
+        unique=True,
+        nullable=True,
+    )
+
+    username: Mapped[str] = mapped_column(
+        String(100),
+        unique=True,
+    )
+
+    password_hash: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
+    role_id: Mapped[int] = mapped_column(
+        ForeignKey("roles.id"),
+        index=True,
+    )
+
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default="1",
+    )
 
 
 class Product(TimestampMixin, Base):
