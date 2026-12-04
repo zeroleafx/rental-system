@@ -3,8 +3,7 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.database import engine
-from app.routers import equipment
-
+from app.routers import equipment, equipment_units
 @asynccontextmanager
 async def lifespan(app):
     with engine.connect() as connection:
@@ -14,6 +13,7 @@ async def lifespan(app):
 
 app = FastAPI(title="Order and Inventory Anomaly Detection", lifespan=lifespan)
 app.include_router(equipment.router)
+app.include_router(equipment_units.router)
 
 @app.get("/api/health")
 def health():
