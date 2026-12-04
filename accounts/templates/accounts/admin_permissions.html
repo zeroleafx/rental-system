@@ -21,6 +21,8 @@
     }
     .permission-option.granted { background: #e5f5e8; }
     .permission-option.secondary { margin-left: 28px; }
+    .permission-primary-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .toggle-all { padding: 7px 11px; cursor: pointer; }
     .permission-option.changed { outline: 2px dashed #39734b; }
     .permission-actions { display: none; gap: 10px; margin: 20px 0; }
     #unsaved-dialog { width: min(420px, calc(100% - 40px)); border: 0; border-radius: 10px; padding: 24px; box-shadow: 0 16px 48px #0003; }
@@ -41,12 +43,19 @@
     {% for group in permission_groups %}
         <section class="permission-group" aria-labelledby="group-{{ group.key }}">
             <h2 id="group-{{ group.key }}">{{ group.label }}</h2>
-            <label class="permission-option {% if group.granted %}granted{% endif %}"
-                   data-permission-option>
-                <input type="checkbox" name="permissions" value="{{ group.permission_key }}"
-                       data-primary="{{ group.key }}" {% if group.granted %}checked{% endif %}>
-                {{ group.primary_label }}
-            </label>
+            <div class="permission-primary-row">
+                <label class="permission-option {% if group.granted %}granted{% endif %}"
+                       data-permission-option>
+                    <input type="checkbox" name="permissions" value="{{ group.permission_key }}"
+                           data-primary="{{ group.key }}" {% if group.granted %}checked{% endif %}>
+                    {{ group.primary_label }}
+                </label>
+                {% if group.secondary %}
+                    <button type="button" class="toggle-all" data-toggle-group="{{ group.key }}">
+                        勾選全部
+                    </button>
+                {% endif %}
+            </div>
             {% for permission in group.secondary %}
                 <label class="permission-option secondary {% if permission.granted %}granted{% endif %}"
                        data-permission-option>
@@ -109,6 +118,13 @@
             label.classList.toggle("granted", box.checked);
             label.classList.toggle("changed", box.checked !== initial.get(box.value));
         });
+        form.querySelectorAll("[data-toggle-group]").forEach(button => {
+            const groupKey = button.dataset.toggleGroup;
+            const children = [...form.querySelectorAll(`[data-parent="${groupKey}"]`)];
+            button.textContent = children.length && children.every(box => box.checked)
+                ? "取消全選"
+                : "勾選全部";
+        });
         actionBar.style.display = isDirty() ? "flex" : "none";
     }
 
@@ -122,6 +138,17 @@
         }
         updateState();
     }));
+    form.querySelectorAll("[data-toggle-group]").forEach(button => {
+        button.addEventListener("click", () => {
+            const groupKey = button.dataset.toggleGroup;
+            const children = [...form.querySelectorAll(`[data-parent="${groupKey}"]`)];
+            const parent = form.querySelector(`[data-primary="${groupKey}"]`);
+            const shouldGrant = !children.every(box => box.checked);
+            if (shouldGrant && parent) parent.checked = true;
+            children.forEach(box => { box.checked = shouldGrant; });
+            updateState();
+        });
+    });
     form.addEventListener("reset", () => setTimeout(updateState, 0));
     form.addEventListener("submit", () => { bypassUnloadWarning = true; });
 

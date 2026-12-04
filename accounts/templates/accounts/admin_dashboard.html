@@ -10,11 +10,11 @@
 
 <h3>管理員功能</h3>
 <ul>
-    {% if can_view_orders %}
-        <li><a href="{% url 'feature_page' 'orders' %}">管理訂單</a></li>
+    {% if can_view_rentals %}
+        <li><a href="{% url 'feature_page' 'rentals' %}">管理租借</a></li>
     {% endif %}
     {% if can_view_products_inventory %}
-        <li><a href="{% url 'feature_page' 'products-inventory' %}">管理商品與庫存</a></li>
+        <li><a href="{% url 'feature_page' 'products-inventory' %}">管理器材</a></li>
     {% endif %}
     {% if can_view_users %}
         <li><a href="{% url 'user_management' %}">使用者管理</a></li>

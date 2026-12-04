@@ -383,7 +383,7 @@ def admin_dashboard(request):
     if request.current_user["role"] == "Owner":
         dashboard_permissions = {
             "view_users": True,
-            "view_orders": True,
+            "view_rentals": True,
             "view_products_inventory": True,
             "view_logs": True,
         }
@@ -393,7 +393,7 @@ def admin_dashboard(request):
         )
     return render(request, "accounts/admin_dashboard.html", {
         "can_view_users": dashboard_permissions.get("view_users", False),
-        "can_view_orders": dashboard_permissions.get("view_orders", False),
+        "can_view_rentals": dashboard_permissions.get("view_rentals", False),
         "can_view_products_inventory": dashboard_permissions.get(
             "view_products_inventory", False
         ),
@@ -596,21 +596,23 @@ def admin_permissions_view(request, user_id):
 
 
 FEATURE_PAGES = {
-    "orders": {
-        "title": "訂單系統",
-        "main_permission": "view_orders",
+    "rentals": {
+        "title": "租借系統",
+        "main_permission": "view_rentals",
         "actions": (
-            ("edit_orders", "修改訂單"),
-            ("confirm_orders", "確認訂單"),
-            ("approve_orders", "核准訂單"),
+            ("edit_rentals", "修改租借", "edit_rentals"),
+            ("confirm_rentals", "確認租借", "view_rentals"),
+            ("checkout_rentals", "辦理器材借出", "checkout_rentals"),
+            ("cancel_rentals", "處理租借取消", "cancel_rentals"),
+            ("return_rentals", "辦理器材歸還", "return_rentals"),
         ),
     },
     "products-inventory": {
-        "title": "商品與庫存",
+        "title": "器材管理",
         "main_permission": "view_products_inventory",
         "actions": (
-            ("manage_products", "管理商品"),
-            ("manage_inventory", "管理庫存"),
+            ("manage_equipment", "管理器材", "manage_equipment"),
+            ("update_equipment", "更新器材", "update_equipment"),
         ),
     },
     "logs": {
@@ -635,18 +637,22 @@ def feature_page_view(request, feature):
             message = None
         else:
             action_key = request.POST.get("action", "")
-            allowed_actions = dict(page["actions"])
+            allowed_actions = {
+                key: (label, permission_key)
+                for key, label, permission_key in page["actions"]
+            }
             if action_key not in allowed_actions:
                 return HttpResponseBadRequest("未知的測試操作")
-            require_admin_permission(actor_id, action_key)
-            message = f"已通過「{allowed_actions[action_key]}」權限檢查。"
+            label, permission_key = allowed_actions[action_key]
+            require_admin_permission(actor_id, permission_key)
+            message = f"已通過「{label}」權限檢查。"
     except PermissionError as error:
         return HttpResponseForbidden(str(error))
 
     actions = []
-    for key, label in page["actions"]:
+    for key, label, permission_key in page["actions"]:
         try:
-            require_admin_permission(actor_id, key)
+            require_admin_permission(actor_id, permission_key)
             allowed = True
         except PermissionError:
             allowed = False

@@ -1,6 +1,6 @@
 {% extends "accounts/base.html" %}
 
-{% block title %}OrderSys｜訂單與商品管理{% endblock %}
+{% block title %}OrderSys｜租借與商品管理{% endblock %}
 
 {% block content %}
 <style>
@@ -76,9 +76,9 @@
 <div class="site-home">
     <section class="hero">
         <div class="hero-copy">
-            <div class="hero-kicker">ORDERSYS · ORDER MANAGEMENT</div>
-            <h1>讓每一筆訂單<br>都清楚有序</h1>
-            <p>從商品瀏覽、建立訂單到後續追蹤，OrderSys 提供一致、清楚的訂單管理體驗。</p>
+            <div class="hero-kicker">ORDERSYS · RENTAL MANAGEMENT</div>
+            <h1>讓每一筆租借<br>都清楚有序</h1>
+            <p>從商品瀏覽、建立租借到後續追蹤，OrderSys 提供一致、清楚的租借管理體驗。</p>
             <div class="hero-actions">
                 <a href="{% url 'products' %}">探索商品</a>
                 {% if not request.session.user_id %}
@@ -113,9 +113,9 @@
 
     <section class="home-section cart-section" id="cart">
         <h2>購物車</h2>
-        <p class="section-intro">建立訂單與查看訂單會集中在購物車入口，待購物流程完成後接上。</p>
+        <p class="section-intro">建立租借與查看租借內容會集中在購物車入口，待購物流程完成後接上。</p>
         <div class="cart-placeholder">
-            購物車與訂單內容展示區　<a href="{% url 'cart' %}">前往購物車 →</a>
+            購物車與租借內容展示區　<a href="{% url 'cart' %}">前往購物車 →</a>
         </div>
     </section>
 </div>
