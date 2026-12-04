@@ -1,12 +1,17 @@
-
-from sqlalchemy import select, text
+from sqlalchemy import select, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import Equipment, EquipmentUnit, Rental
+from app.models import Booking, Equipment, EquipmentUnit, Rental
 from app.schemas.equipment_unit import UnitStatus
+from app.services import availability_service
 
-
+from app.services.payment_guard_service import (
+    safely_expirable_booking_condition,
+)
+from app.services.transaction_service import (
+    begin_write_transaction,
+)
 class EquipmentUnitServiceError(Exception):
 
     def __init__(self, status_code, error_code, message):
@@ -15,22 +20,6 @@ class EquipmentUnitServiceError(Exception):
         self.status_code = status_code
         self.error_code = error_code
         self.message = message
-
-
-def begin_write_transaction(db: Session):
-    """
-    SQLite 寫入操作必須在查詢前取得寫入鎖。
-    """
-
-    if db.in_transaction():
-        raise RuntimeError(
-            "Write transaction must start before database queries."
-        )
-
-    if db.get_bind().dialect.name == "sqlite":
-        db.execute(text("BEGIN IMMEDIATE"))
-    else:
-        db.begin()
 
 
 def list_equipment_units(
@@ -142,20 +131,34 @@ def create_equipment_unit(
     return unit
 
 
+
 def has_unfinished_rentals(
     db: Session,
     unit_id: int,
 ) -> bool:
 
+    now = availability_service.utc_now()
+
     rental_id = db.scalar(
         select(Rental.rental_id)
+        .join(
+            Booking,
+            Rental.booking_id == Booking.booking_id,
+        )
         .where(
             Rental.unit_id == unit_id,
-            Rental.status.in_([
-                "pending",
-                "confirmed",
-                "checked_out",
-            ]),
+
+            or_(
+                Rental.status.in_([
+                    "confirmed",
+                    "checked_out",
+                ]),
+
+                (
+                    (Rental.status == "pending")
+                    & ~safely_expirable_booking_condition(now)
+                ),
+            ),
         )
         .limit(1)
     )

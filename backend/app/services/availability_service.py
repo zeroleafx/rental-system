@@ -11,7 +11,9 @@ from app.models import (
     EquipmentUnit,
     Rental,
 )
-
+from app.services.payment_guard_service import (
+    safely_expirable_booking_condition,
+)
 
 OCCUPYING_BOOKING_STATUSES = (
     "pending_payment",
@@ -127,15 +129,14 @@ def get_blocked_unit_ids(
     # 才會繼續占用器材。
     # 若付款期限為 NULL，保守地保留占用。
 
+    # 只有確認可以安全逾期的訂單，
+    # 才允許解除原本的器材占用。
+
     active_booking = and_(
         Booking.status.in_(
             OCCUPYING_BOOKING_STATUSES
         ),
-        or_(
-            Booking.status != "pending_payment",
-            Booking.payment_deadline_at.is_(None),
-            Booking.payment_deadline_at > now,
-        ),
+        ~safely_expirable_booking_condition(now),
     )
 
     # 一般預約時段重疊
