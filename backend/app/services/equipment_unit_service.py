@@ -5,7 +5,10 @@ from sqlalchemy.orm import Session
 from app.models import Booking, Equipment, EquipmentUnit, Rental
 from app.schemas.equipment_unit import UnitStatus
 from app.services import availability_service
-
+from app.services.maintenance_service import (
+    MaintenanceServiceError,
+    enter_maintenance,
+)
 from app.services.payment_guard_service import (
     safely_expirable_booking_condition,
 )
@@ -216,7 +219,30 @@ def update_equipment_unit_status(
                 "此器材仍有未完成的租借紀錄",
             )
 
-        unit.unit_status = new_status.value
+        if new_status.value == "maintenance":
+
+            try:
+
+                enter_maintenance(
+                    unit,
+                    availability_service.utc_now(),
+                )
+
+            except MaintenanceServiceError as exc:
+
+                raise EquipmentUnitServiceError(
+                    exc.status_code,
+                    exc.error_code,
+                    exc.message,
+                ) from exc
+
+        else:
+
+            unit.unit_status = new_status.value
+
+            if new_status.value == "retired":
+
+                unit.maintenance_started_at = None
 
         db.flush()
         db.commit()

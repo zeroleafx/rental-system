@@ -168,68 +168,155 @@ def test_identity_migration_preserves_existing_data(tmp_path):
     engine.dispose()
 
 
+
 def test_identity_downgrade_rejects_passwordless_users(tmp_path):
 
-    url = f"sqlite:///{tmp_path / 'downgrade.db'}"
-    env = dict(os.environ, DATABASE_URL=url)
+    for starting_revision in (
+        "0004_external_user_identity",
+        "head",
+    ):
 
-    subprocess.run(
-        ["alembic", "upgrade", "head"],
-        env=env,
-        check=True,
-    )
+        url = (
+            f"sqlite:///{tmp_path / (starting_revision + '.db')}"
+        )
 
-    engine = make_engine(url)
+        env = dict(os.environ, DATABASE_URL=url)
 
-    with engine.begin() as c:
+        # 升級至指定版本
+        subprocess.run(
+            ["alembic", "upgrade", starting_revision],
+            env=env,
+            check=True,
+        )
 
-        c.execute(text(
-            "INSERT INTO roles (id, name) "
-            "VALUES (1, 'Customer')"
-        ))
+        engine = make_engine(url)
 
-        c.execute(text(
-            "INSERT INTO users "
-            "(id, username, external_user_id, "
-            "password_hash, role_id) "
-            "VALUES (1, 'external_user', "
-            "'external-001', NULL, 1)"
-        ))
+        try:
 
-    engine.dispose()
+            with engine.begin() as c:
 
-    result = subprocess.run(
-        ["alembic", "downgrade", "983829c6c369"],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
+                # 記錄實際的起始 Migration 版本
+                original_revision = c.scalar(text(
+                    "SELECT version_num FROM alembic_version"
+                ))
 
-    assert result.returncode != 0
+                assert original_revision is not None
 
-    assert (
-        "Cannot downgrade: users without passwords exist."
-        in result.stderr
-    )
+                if starting_revision != "head":
+                    assert original_revision == starting_revision
 
-    engine = make_engine(url)
+                # 建立使用者角色
+                c.execute(text(
+                    "INSERT INTO roles (id, name) "
+                    "VALUES (1, 'Customer')"
+                ))
 
-    with engine.connect() as c:
+                # 建立無密碼的外部使用者
+                c.execute(text(
+                    "INSERT INTO users "
+                    "(id, username, external_user_id, "
+                    "password_hash, role_id) "
+                    "VALUES (1, 'external_user', "
+                    "'external-001', NULL, 1)"
+                ))
 
-        assert c.scalar(text(
-            "SELECT external_user_id FROM users WHERE id = 1"
-        )) == "external-001"
+        finally:
 
-        assert c.scalar(text(
-            "SELECT version_num FROM alembic_version"
-        )) == "0004_external_user_identity"
+            engine.dispose()
 
-        assert c.exec_driver_sql(
-            "PRAGMA foreign_key_check"
-        ).fetchall() == []
+        # 嘗試降級至 0004 之前
+        result = subprocess.run(
+            ["alembic", "downgrade", "983829c6c369"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
 
-    engine.dispose()
+        # 降級必須失敗
+        assert result.returncode != 0
 
+        # 確認是正確的降級保護機制造成失敗
+        assert (
+            "Cannot downgrade: users without passwords exist."
+            in result.stderr
+        )
+
+        engine = make_engine(url)
+
+        try:
+
+            with engine.connect() as c:
+
+                # 確認外部使用者 ID 沒有遺失
+                assert c.scalar(text(
+                    "SELECT external_user_id "
+                    "FROM users WHERE id = 1"
+                )) == "external-001"
+
+                # 確認使用者名稱沒有遺失
+                assert c.scalar(text(
+                    "SELECT username "
+                    "FROM users WHERE id = 1"
+                )) == "external_user"
+
+                # 確認密碼欄位仍然允許 NULL
+                assert c.scalar(text(
+                    "SELECT password_hash "
+                    "FROM users WHERE id = 1"
+                )) is None
+
+                # 確認角色關聯完整保留
+                assert c.scalar(text(
+                    "SELECT role_id "
+                    "FROM users WHERE id = 1"
+                )) == 1
+
+                # 確認 Migration 完整回滾
+                assert c.scalar(text(
+                    "SELECT version_num FROM alembic_version"
+                )) == original_revision
+
+                # 確認外鍵檢查正常
+                assert c.exec_driver_sql(
+                    "PRAGMA foreign_keys"
+                ).scalar_one() == 1
+
+                assert c.exec_driver_sql(
+                    "PRAGMA foreign_key_check"
+                ).fetchall() == []
+
+                # 確認資料庫完整性
+                assert c.exec_driver_sql(
+                    "PRAGMA integrity_check"
+                ).scalar_one() == "ok"
+
+                # 如果原本是 0005，
+                # 確認維護週期欄位沒有因降級失敗而消失
+                if original_revision == "0005_maintenance_cycle":
+
+                    unit_columns = {
+                        column["name"]
+                        for column in inspect(c).get_columns(
+                            "equipment_units"
+                        )
+                    }
+
+                    inspection_columns = {
+                        column["name"]
+                        for column in inspect(c).get_columns(
+                            "inspections"
+                        )
+                    }
+
+                    assert "maintenance_cycle" in unit_columns
+
+                    assert "maintenance_started_at" in unit_columns
+
+                    assert "maintenance_cycle" in inspection_columns
+
+        finally:
+
+            engine.dispose()
 
 def test_external_user_id_unique_constraint(tmp_path):
 

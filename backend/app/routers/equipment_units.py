@@ -33,8 +33,22 @@ from app.services.equipment_unit_service import (
     list_equipment_units,
     update_equipment_unit_status,
 )
+from app.auth.schemas import AuthenticatedUser
 
+from app.schemas.inspection import (
+    InspectionCreate,
+    InspectionRead,
+)
 
+from app.services.inspection_service import (
+    InspectionServiceError,
+    create_inspection,
+    list_inspections,
+)
+from app.services.maintenance_service import (
+    MaintenanceServiceError,
+    release_equipment_unit,
+)
 class EquipmentUnitRoute(APIRoute):
 
     def get_route_handler(self):
@@ -59,8 +73,11 @@ class EquipmentUnitRoute(APIRoute):
                     },
                 )
 
-            except EquipmentUnitServiceError as exc:
-
+            except (
+                EquipmentUnitServiceError,
+                InspectionServiceError,
+                MaintenanceServiceError,
+            ) as exc:
                 return JSONResponse(
                     status_code=exc.status_code,
                     content={
@@ -111,18 +128,39 @@ UnitId = Annotated[
     int,
     Path(ge=1, le=2**63 - 1),
 ]
+InspectionIdentity = Annotated[
+    AuthenticatedUser,
+    Depends(
+        require_permission("update_equipment")
+    ),
+]
+# 器材檢查紀錄查詢權限
+
+InspectionReadIdentity = Annotated[
+    AuthenticatedUser,
+    Depends(
+        require_permission("view_products_inventory")
+    ),
+]
 
 EquipmentFilter = Annotated[
     int | None,
     Query(ge=1, le=2**63 - 1),
 ]
+# 安全恢復出租權限
 
+ReleaseIdentity = Annotated[
+    AuthenticatedUser,
+    Depends(
+        require_permission("update_equipment")
+    ),
+]
 
 @router.get(
     "",
     response_model=list[EquipmentUnitRead],
     dependencies=[
-        Depends(require_permission("view_equipment_units"))
+        Depends(require_permission("view_products_inventory"))
     ],
 )
 def list_units(
@@ -142,7 +180,7 @@ def list_units(
     "/{unit_id}",
     response_model=EquipmentUnitRead,
     dependencies=[
-        Depends(require_permission("view_equipment_units"))
+        Depends(require_permission("view_products_inventory"))
     ],
 )
 def get_unit(
@@ -158,7 +196,7 @@ def get_unit(
     response_model=EquipmentUnitRead,
     status_code=201,
     dependencies=[
-        Depends(require_permission("manage_equipment_units"))
+        Depends(require_permission("manage_equipment"))
     ],
 )
 def create_unit(
@@ -177,7 +215,7 @@ def create_unit(
     "/{unit_id}/status",
     response_model=EquipmentUnitRead,
     dependencies=[
-        Depends(require_permission("update_equipment_status"))
+        Depends(require_permission("update_equipment"))
     ],
 )
 def update_unit_status(
@@ -190,4 +228,92 @@ def update_unit_status(
         db,
         unit_id,
         payload.unit_status,
+    )
+
+# 建立器材檢查紀錄
+
+@router.post(
+    "/{unit_id}/inspections",
+    response_model=InspectionRead,
+    status_code=201,
+    summary="建立器材檢查紀錄",
+    description=(
+        "建立目前維護週期的器材檢查紀錄。"
+        "檢查人員由登入身分取得，"
+        "檢查時間由伺服器產生。"
+        "建立檢查紀錄不會自動恢復出租。"
+    ),
+)
+def create_inspection_endpoint(
+    unit_id: UnitId,
+    inspection_data: InspectionCreate,
+    identity: InspectionIdentity,
+    db: DatabaseSession,
+):
+
+    return create_inspection(
+        db=db,
+        identity=identity,
+        unit_id=unit_id,
+        inspection_data=inspection_data,
+    )
+
+# 查詢器材歷史檢查紀錄
+
+@router.get(
+    "/{unit_id}/inspections",
+    response_model=list[InspectionRead],
+    status_code=200,
+    summary="查詢器材檢查紀錄",
+    description=(
+        "查詢指定實體器材的所有維護週期檢查紀錄，"
+        "依照檢查時間由新到舊排列，"
+        "並支援分頁查詢。"
+    ),
+)
+def list_inspections_endpoint(
+    unit_id: UnitId,
+    identity: InspectionReadIdentity,
+    db: DatabaseSession,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=100),
+    ] = 50,
+    offset: Annotated[
+        int,
+        Query(ge=0, le=2**63 - 1),
+    ] = 0,
+):
+
+    return list_inspections(
+        db=db,
+        identity=identity,
+        unit_id=unit_id,
+        limit=limit,
+        offset=offset,
+    )
+
+# 安全恢復器材出租
+
+@router.post(
+    "/{unit_id}/release",
+    response_model=EquipmentUnitRead,
+    status_code=200,
+    summary="安全恢復器材出租",
+    description=(
+        "確認器材目前維護週期的最新檢查紀錄合格，"
+        "且沒有尚未歸還的租借紀錄後，"
+        "將器材恢復為可出租狀態。"
+    ),
+)
+def release_equipment_unit_endpoint(
+    unit_id: UnitId,
+    identity: ReleaseIdentity,
+    db: DatabaseSession,
+):
+
+    return release_equipment_unit(
+        db=db,
+        identity=identity,
+        unit_id=unit_id,
     )

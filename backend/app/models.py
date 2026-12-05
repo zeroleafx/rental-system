@@ -119,25 +119,53 @@ class Anomaly(TimestampMixin, Base):
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), index=True)
 
 
+
 class EquipmentUnit(Base):
     """A physical, individually rentable unit of an equipment model."""
 
     __tablename__ = "equipment_units"
+
     __table_args__ = (
         CheckConstraint(
             "unit_status IN ('available', 'maintenance', 'retired')",
             name="ck_equipment_units_status",
         ),
+        CheckConstraint(
+            "maintenance_cycle >= 0",
+            name="ck_equipment_units_maintenance_cycle",
+        ),
     )
 
-    unit_id: Mapped[int] = mapped_column(primary_key=True)
+    unit_id: Mapped[int] = mapped_column(
+        primary_key=True
+    )
+
     equipment_id: Mapped[int] = mapped_column(
-        ForeignKey("equipment.equipment_id"), index=True
+        ForeignKey("equipment.equipment_id"),
+        index=True,
     )
-    asset_tag: Mapped[str] = mapped_column(String(100), unique=True)
+
+    asset_tag: Mapped[str] = mapped_column(
+        String(100),
+        unique=True,
+    )
+
     unit_status: Mapped[str] = mapped_column(
-        String(30), default="available", server_default="available"
+        String(30),
+        default="available",
+        server_default="available",
     )
+
+    maintenance_cycle: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+    )
+
+    maintenance_started_at: Mapped[datetime | None] = (
+        mapped_column(DateTime)
+    )
+
 
 
 class Booking(TimestampMixin, Base):
@@ -214,34 +242,75 @@ class RentalEvent(Base):
 
 
 
+
 class Inspection(Base):
+
     __tablename__ = "inspections"
+
     __table_args__ = (
-        CheckConstraint("damage_level BETWEEN 0 AND 3", name="ck_inspections_damage"),
         CheckConstraint(
-            "usage_days_since_service IS NULL OR usage_days_since_service >= 0",
+            "damage_level BETWEEN 0 AND 3",
+            name="ck_inspections_damage",
+        ),
+        CheckConstraint(
+            "usage_days_since_service IS NULL "
+            "OR usage_days_since_service >= 0",
             name="ck_inspections_usage_days",
         ),
         CheckConstraint(
             "inspection_result IN ('passed', 'failed')",
             name="ck_inspections_result",
         ),
+        CheckConstraint(
+            "maintenance_cycle IS NULL "
+            "OR maintenance_cycle >= 1",
+            name="ck_inspections_maintenance_cycle",
+        ),
     )
 
-    inspection_id: Mapped[int] = mapped_column(primary_key=True)
-    unit_id: Mapped[int] = mapped_column(ForeignKey("equipment_units.unit_id"), index=True)
-    rental_id: Mapped[int | None] = mapped_column(
-        ForeignKey("rentals.rental_id"), index=True
+    inspection_id: Mapped[int] = mapped_column(
+        primary_key=True
     )
+
+    unit_id: Mapped[int] = mapped_column(
+        ForeignKey("equipment_units.unit_id"),
+        index=True,
+    )
+
+    rental_id: Mapped[int | None] = mapped_column(
+        ForeignKey("rentals.rental_id"),
+        index=True,
+    )
+
     inspector_id: Mapped[int] = mapped_column(
         ForeignKey("users.id"),
-        index=True
+        index=True,
     )
-    inspected_at: Mapped[datetime] = mapped_column(DateTime)
-    inspection_result: Mapped[str] = mapped_column(String(20))
-    damage_level: Mapped[int] = mapped_column(Integer)
-    notes: Mapped[str | None] = mapped_column(Text)
-    usage_days_since_service: Mapped[int | None] = mapped_column(Integer)
+
+    inspected_at: Mapped[datetime] = mapped_column(
+        DateTime
+    )
+
+    inspection_result: Mapped[str] = mapped_column(
+        String(20)
+    )
+
+    damage_level: Mapped[int] = mapped_column(
+        Integer
+    )
+
+    notes: Mapped[str | None] = mapped_column(
+        Text
+    )
+
+    usage_days_since_service: Mapped[int | None] = (
+        mapped_column(Integer)
+    )
+
+    maintenance_cycle: Mapped[int | None] = (
+        mapped_column(Integer)
+    )
+
 
 class Alert(Base):
     __tablename__ = "alerts"

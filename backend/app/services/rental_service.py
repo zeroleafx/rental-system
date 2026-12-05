@@ -8,11 +8,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.schemas import AuthenticatedUser, UserRole
-
+from app.services.maintenance_service import (
+    MaintenanceServiceError,
+    enter_maintenance,
+)
 from app.models import (
     Booking,
     Equipment,
     EquipmentUnit,
+    Payment,
     Rental,
     RentalEvent,
     User,
@@ -31,6 +35,7 @@ from app.schemas.booking import (
     BookingRead,
     BookingSummary,
     RentalRead,
+    RentalEventRead,
 )
 
 from app.services import availability_service
@@ -370,136 +375,649 @@ def create_booking(
 
         raise
 
+def validate_rental_operation_permission(
+    identity: AuthenticatedUser,
+    permission: str,
+):
 
-def checkout_booking(db: Session, booking_id: int):
-    """
-    將整筆訂單中的所有器材一起取件。
+    if not identity.is_active:
 
-    規則：
-    1. 訂單必須存在。
-    2. 訂單必須處於 confirmed 狀態。
-    3. 所有 Rental 必須處於 confirmed 狀態。
-    4. 全部成功後，所有 Rental 改為 checked_out。
-    5. 每筆 Rental 都新增一筆 RentalEvent。
-    """
-
-    # 1. 查詢訂單
-    booking = db.get(Booking, booking_id)
-
-    if booking is None:
-        raise ValueError("找不到這筆訂單")
-
-    if booking.status != "confirmed":
-        raise ValueError("只有已確認的訂單才能取件")
-
-    # 2. 查詢這筆訂單的所有租借紀錄
-    rentals = db.scalars(
-        select(Rental)
-        .where(Rental.booking_id == booking_id)
-        .with_for_update()
-    ).all()
-
-    if not rentals:
-        raise ValueError("訂單沒有租借紀錄")
-
-    # 3. 確認所有器材都可以取件
-    for rental in rentals:
-        if rental.status != "confirmed":
-            raise ValueError("訂單內有器材尚未確認，無法整筆取件")
-
-    # 4. 一起更新所有器材
-    for rental in rentals:
-        rental.status = "checked_out"
-
-        event = RentalEvent(
-            rental_id=rental.rental_id,
-            event_type="checked_out",
-            notes="整筆訂單取件"
+        raise BookingServiceError(
+            403,
+            "account_inactive",
+            "此帳號已停用",
         )
-        db.add(event)
 
-    # 5. 提交交易
+    if identity.role == UserRole.OWNER:
+
+        return
+
+    if (
+        identity.role == UserRole.ADMIN
+        and permission in identity.permissions
+    ):
+
+        return
+
+    raise BookingServiceError(
+        403,
+        "permission_denied",
+        "沒有執行此租借操作的權限",
+    )
+
+def checkout_booking(
+    db: Session,
+    identity: AuthenticatedUser,
+    booking_id: int,
+):
+
+    # 1. 驗證操作人員權限
+
+    validate_rental_operation_permission(
+        identity,
+        "checkout_rentals",
+    )
+
     try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
 
-    return rentals
+        # 2. 在查詢資料庫前取得寫入鎖
 
-def return_booking(db: Session, booking_id: int):
-    """
-    將整筆訂單中的所有器材一起歸還。
+        begin_write_transaction(db)
 
-    規則：
-    1. 訂單必須存在。
-    2. 訂單必須處於 confirmed 狀態。
-    3. 所有 Rental 必須處於 checked_out 狀態。
-    4. 全部 Rental 改為 returned。
-    5. 所有 EquipmentUnit 改為 maintenance，等待管理者檢查。
-    6. 每筆 Rental 都新增一筆 RentalEvent。
-    7. Booking 改為 completed。
-    """
+        now = availability_service.utc_now()
 
-    # 1. 查詢訂單
-    booking = db.get(Booking, booking_id)
+        # 3. 查詢租借訂單
 
-    if booking is None:
-        raise ValueError("找不到這筆訂單")
+        booking = db.get(
+            Booking,
+            booking_id,
+        )
 
-    if booking.status != "confirmed":
-        raise ValueError("只有已確認的訂單才能歸還")
+        if booking is None:
 
-    # 2. 查詢訂單中的所有租借紀錄
-    rentals = db.scalars(
-        select(Rental)
-        .where(Rental.booking_id == booking_id)
-        .with_for_update()
-    ).all()
+            raise BookingServiceError(
+                404,
+                "booking_not_found",
+                "找不到指定的租借訂單",
+            )
 
-    if not rentals:
-        raise ValueError("訂單沒有租借紀錄")
+        # 4. 檢查訂單狀態
 
-    # 3. 確認所有器材都已取件
-    for rental in rentals:
-        if rental.status != "checked_out":
-            raise ValueError("訂單內有器材尚未取件，無法整筆歸還")
+        if booking.status != "confirmed":
 
-    # 4. 一起更新所有器材
-    try:
+            raise BookingServiceError(
+                409,
+                "booking_not_checkoutable",
+                "只有已確認的訂單才能借出器材",
+            )
+
+        # 5. 查詢所有租借項目
+
+        rentals = db.scalars(
+            select(Rental)
+            .where(
+                Rental.booking_id == booking_id
+            )
+            .order_by(
+                Rental.rental_id
+            )
+        ).all()
+
+        if not rentals:
+
+            raise BookingServiceError(
+                409,
+                "booking_has_no_rentals",
+                "此訂單沒有租借項目",
+            )
+
+        # 6. 檢查付款紀錄
+
+        paid_payments = db.scalars(
+            select(Payment).where(
+                Payment.booking_id == booking_id,
+                Payment.status == "paid",
+            )
+        ).all()
+
+        if len(paid_payments) != 1:
+
+            raise BookingServiceError(
+                409,
+                "booking_payment_not_verified",
+                "訂單尚未完成有效付款確認",
+            )
+
+        payment = paid_payments[0]
+
+        if (
+            payment.amount != booking.total_amount
+            or payment.paid_at is None
+            or not payment.provider_trade_no
+            or not payment.provider_trade_no.strip()
+        ):
+
+            raise BookingServiceError(
+                409,
+                "invalid_booking_payment",
+                "訂單付款紀錄不完整或金額不一致",
+            )
+
+        # 7. 檢查是否存在其他需要核對的付款
+
+        conflicting_payment = db.scalar(
+            select(Payment.payment_id)
+            .where(
+                Payment.booking_id == booking_id,
+                Payment.payment_id != payment.payment_id,
+                Payment.status.not_in(
+                    ("failed", "expired")
+                ),
+            )
+            .limit(1)
+        )
+
+        if conflicting_payment is not None:
+
+            raise BookingServiceError(
+                409,
+                "booking_payment_requires_review",
+                "訂單存在其他需要核對的付款紀錄",
+            )
+
+        # 8. 防止重複借出
+
+        if all(
+            rental.status == "checked_out"
+            for rental in rentals
+        ):
+
+            result = build_booking_detail(
+                db,
+                booking,
+                now,
+            )
+
+            db.commit()
+
+            return result
+
+        # 9. 所有租借項目必須已確認
+
+        if any(
+            rental.status != "confirmed"
+            for rental in rentals
+        ):
+
+            raise BookingServiceError(
+                409,
+                "invalid_rental_status",
+                "訂單內有器材不符合借出條件",
+            )
+
+        # 10. 檢查每台實體器材
+
+        allocated_unit_ids = set()
+
         for rental in rentals:
-            # 更新租借紀錄
-            rental.status = "returned"
 
-            # 將實體器材設為維護中，暫停出租
-            unit = db.get(EquipmentUnit, rental.unit_id)
+            # 防止同一訂單重複分配器材
 
-            if unit is None:
-                raise ValueError(
-                    f"找不到實體器材 {rental.unit_id}"
+            if rental.unit_id in allocated_unit_ids:
+
+                raise BookingServiceError(
+                    409,
+                    "duplicate_reserved_unit",
+                    "訂單內存在重複分配的實體器材",
                 )
 
-            unit.unit_status = "maintenance"
-
-            # 新增歸還事件
-            event = RentalEvent(
-                rental_id=rental.rental_id,
-                event_type="returned",
-                notes="整筆訂單歸還，等待管理者檢查"
+            allocated_unit_ids.add(
+                rental.unit_id
             )
-            db.add(event)
 
-        # 5. 更新整筆訂單狀態
-        booking.status = "completed"
+            # 尚未到達租借開始時間
 
-        # 6. 提交交易
+            if now < rental.start_at:
+
+                raise BookingServiceError(
+                    409,
+                    "rental_not_started",
+                    "尚未到達租借開始時間",
+                )
+
+            # 已經超過租借結束時間
+
+            if now >= rental.end_at:
+
+                raise BookingServiceError(
+                    409,
+                    "rental_period_ended",
+                    "租借時段已經結束",
+                )
+
+            # 查詢實體器材
+
+            unit = db.get(
+                EquipmentUnit,
+                rental.unit_id,
+            )
+
+            if unit is None:
+
+                raise BookingServiceError(
+                    409,
+                    "reserved_unit_not_found",
+                    "找不到訂單分配的實體器材",
+                )
+
+            # 器材必須處於可使用狀態
+
+            if unit.unit_status != "available":
+
+                raise BookingServiceError(
+                    409,
+                    "reserved_unit_unavailable",
+                    "訂單分配的器材目前不可使用",
+                )
+
+            # 檢查器材是否仍在其他顧客手上
+            # 不論其他訂單的狀態或預計歸還時間
+
+            outstanding_rental = db.scalar(
+                select(Rental.rental_id)
+                .where(
+                    Rental.unit_id == rental.unit_id,
+                    Rental.booking_id != booking_id,
+                    Rental.status == "checked_out",
+                )
+                .limit(1)
+            )
+
+            if outstanding_rental is not None:
+
+                raise BookingServiceError(
+                    409,
+                    "equipment_unit_not_returned",
+                    "此器材仍有尚未歸還的租借紀錄",
+                )
+
+            # 檢查其他有效預約的時段衝突
+
+            conflicting_rental = db.scalar(
+                select(Rental.rental_id)
+                .join(
+                    Booking,
+                    Rental.booking_id
+                    == Booking.booking_id,
+                )
+                .where(
+                    Rental.unit_id == rental.unit_id,
+                    Rental.booking_id != booking_id,
+
+                    Booking.status.in_(
+                        availability_service
+                        .OCCUPYING_BOOKING_STATUSES
+                    ),
+
+                    ~safely_expirable_booking_condition(
+                        now
+                    ),
+
+                    Rental.status.in_(
+                        availability_service
+                        .OCCUPYING_RENTAL_STATUSES
+                    ),
+
+                    Rental.start_at < rental.end_at,
+
+                    Rental.end_at > rental.start_at,
+                )
+                .limit(1)
+            )
+
+            if conflicting_rental is not None:
+
+                raise BookingServiceError(
+                    409,
+                    "reserved_unit_conflict",
+                    "器材與其他有效租借紀錄發生衝突",
+                )
+
+        # 11. 同步管理員身分
+
+        operator = sync_authenticated_user(
+            db,
+            identity,
+        )
+
+        # 12. 全部器材通過檢查後才更新
+
+        for rental in rentals:
+
+            rental.status = "checked_out"
+
+            db.add(
+                RentalEvent(
+                    rental_id=rental.rental_id,
+                    event_type="checked_out",
+                    occurred_at=now,
+                    notes=(
+                        "整筆訂單借出；"
+                        f"操作人員 ID：{operator.id}"
+                    ),
+                )
+            )
+
+        # 13. 寫入目前交易
+
+        db.flush()
+
+        # 14. 建立回傳資料
+
+        result = build_booking_detail(
+            db,
+            booking,
+            now,
+        )
+
+        # 15. 全部成功才提交
+
         db.commit()
 
-    except Exception:
+        return result
+
+    except UserIdentityError as exc:
+
         db.rollback()
+
+        raise BookingServiceError(
+            409,
+            "user_identity_conflict",
+            str(exc),
+        ) from exc
+
+    except IntegrityError as exc:
+
+        db.rollback()
+
+        raise BookingServiceError(
+            409,
+            "booking_checkout_conflict",
+            "器材借出時發生資料衝突",
+        ) from exc
+
+    except Exception:
+
+        db.rollback()
+
         raise
 
-    return rentals
+
+def return_booking(
+    db: Session,
+    identity: AuthenticatedUser,
+    booking_id: int,
+):
+
+    # 1. 驗證操作人員權限
+
+    validate_rental_operation_permission(
+        identity,
+        "return_rentals",
+    )
+
+    try:
+
+        # 2. 在查詢資料庫前取得寫入鎖
+
+        begin_write_transaction(db)
+
+        now = availability_service.utc_now()
+
+        # 3. 查詢租借訂單
+
+        booking = db.get(
+            Booking,
+            booking_id,
+        )
+
+        if booking is None:
+
+            raise BookingServiceError(
+                404,
+                "booking_not_found",
+                "找不到指定的租借訂單",
+            )
+
+        # 4. 查詢所有租借項目
+
+        rentals = db.scalars(
+            select(Rental)
+            .where(
+                Rental.booking_id == booking_id
+            )
+            .order_by(
+                Rental.rental_id
+            )
+        ).all()
+
+        if not rentals:
+
+            raise BookingServiceError(
+                409,
+                "booking_has_no_rentals",
+                "此訂單沒有租借項目",
+            )
+
+        # 5. 防止重複歸還
+
+        if (
+            booking.status == "completed"
+            and all(
+                rental.status == "returned"
+                for rental in rentals
+            )
+        ):
+
+            result = build_booking_detail(
+                db,
+                booking,
+                now,
+            )
+
+            db.commit()
+
+            return result
+
+        # 6. 確認訂單狀態
+
+        if booking.status != "confirmed":
+
+            raise BookingServiceError(
+                409,
+                "booking_not_returnable",
+                "目前訂單狀態不允許執行一般歸還流程",
+            )
+
+        # 7. 確認所有器材均已借出
+
+        if any(
+            rental.status != "checked_out"
+            for rental in rentals
+        ):
+
+            raise BookingServiceError(
+                409,
+                "invalid_rental_status",
+                "訂單內有器材尚未借出或狀態異常",
+            )
+
+        # 8. 準備實體器材資料
+
+        allocated_unit_ids = set()
+
+        unit_records = {}
+
+        for rental in rentals:
+
+            # 防止重複分配同一台器材
+
+            if rental.unit_id in allocated_unit_ids:
+
+                raise BookingServiceError(
+                    409,
+                    "duplicate_reserved_unit",
+                    "訂單內存在重複分配的實體器材",
+                )
+
+            allocated_unit_ids.add(
+                rental.unit_id
+            )
+
+            # 查詢實體器材
+
+            unit = db.get(
+                EquipmentUnit,
+                rental.unit_id,
+            )
+
+            if unit is None:
+
+                raise BookingServiceError(
+                    409,
+                    "reserved_unit_not_found",
+                    "找不到訂單分配的實體器材",
+                )
+
+            unit_records[rental.unit_id] = unit
+
+        # 9. 同步操作人員身分
+
+        operator = sync_authenticated_user(
+            db,
+            identity,
+        )
+
+        # 10. 更新所有租借項目
+
+        for rental in rentals:
+
+            unit = unit_records[
+                rental.unit_id
+            ]
+
+            # 記錄是否逾期歸還
+
+            is_overdue = (
+                now > rental.end_at
+            )
+
+            # 更新租借狀態
+
+            rental.status = "returned"
+
+            # 已退役器材不得重新啟用
+
+            if unit.unit_status != "retired":
+
+                try:
+
+                    enter_maintenance(
+                        unit,
+                        now,
+                        restart_cycle=True,
+                    )
+
+                except MaintenanceServiceError as exc:
+
+                    raise BookingServiceError(
+                        exc.status_code,
+                        exc.error_code,
+                        exc.message,
+                    ) from exc
+
+
+            # 準備歸還紀錄
+
+            event_notes = (
+                "整筆訂單歸還；"
+                f"操作人員 ID：{operator.id}"
+            )
+
+            if is_overdue:
+
+                event_notes += "；逾期歸還"
+
+            else:
+
+                event_notes += "；期限內歸還"
+
+            if unit.unit_status == "retired":
+
+                event_notes += "；保留退役狀態"
+
+            else:
+
+                event_notes += "；等待器材檢查"
+
+            # 新增歸還事件
+
+            db.add(
+                RentalEvent(
+                    rental_id=rental.rental_id,
+                    event_type="returned",
+                    occurred_at=now,
+                    notes=event_notes,
+                )
+            )
+
+        # 11. 更新整筆訂單狀態
+
+        booking.status = "completed"
+
+        # 12. 寫入目前交易
+
+        db.flush()
+
+        # 13. 建立回傳資料
+
+        result = build_booking_detail(
+            db,
+            booking,
+            now,
+        )
+
+        # 14. 全部成功後才提交
+
+        db.commit()
+
+        return result
+
+    except UserIdentityError as exc:
+
+        db.rollback()
+
+        raise BookingServiceError(
+            409,
+            "user_identity_conflict",
+            str(exc),
+        ) from exc
+
+    except IntegrityError as exc:
+
+        db.rollback()
+
+        raise BookingServiceError(
+            409,
+            "booking_return_conflict",
+            "器材歸還時發生資料衝突",
+        ) from exc
+
+    except Exception:
+
+        db.rollback()
+
+        raise
 
 def to_utc_aware(value):
 
@@ -1323,3 +1841,103 @@ def get_admin_booking(
         ),
         rentals=rental_responses,
     )
+
+# 管理員查詢租借事件紀錄
+
+def list_booking_events(
+    db: Session,
+    identity: AuthenticatedUser,
+    booking_id: int,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[RentalEventRead]:
+
+    # 驗證管理員查詢權限
+
+    validate_admin_booking_access(identity)
+
+    # 驗證分頁參數
+
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or limit < 1
+        or limit > 100
+        or isinstance(offset, bool)
+        or not isinstance(offset, int)
+        or offset < 0
+        or offset > 2**63 - 1
+    ):
+
+        raise BookingServiceError(
+            422,
+            "invalid_pagination",
+            "分頁參數不合法",
+        )
+
+    # 確認訂單存在
+
+    booking = db.get(
+        Booking,
+        booking_id,
+    )
+
+    if booking is None:
+
+        raise BookingServiceError(
+            404,
+            "booking_not_found",
+            "找不到指定租借訂單",
+        )
+
+    # 查詢該訂單所有實體器材的事件
+
+    statement = (
+        select(
+            RentalEvent,
+            Rental,
+            EquipmentUnit,
+        )
+        .join(
+            Rental,
+            RentalEvent.rental_id
+            == Rental.rental_id,
+        )
+        .join(
+            EquipmentUnit,
+            Rental.unit_id
+            == EquipmentUnit.unit_id,
+        )
+        .where(
+            Rental.booking_id == booking_id
+        )
+        .order_by(
+            RentalEvent.occurred_at.asc(),
+            RentalEvent.event_id.asc(),
+        )
+        .limit(limit)
+        .offset(offset)
+    )
+
+    rows = db.execute(statement).all()
+
+    results = []
+
+    for event, rental, unit in rows:
+
+        record = RentalEventRead(
+            event_id=event.event_id,
+            rental_id=rental.rental_id,
+            booking_id=rental.booking_id,
+            unit_id=unit.unit_id,
+            asset_tag=unit.asset_tag,
+            event_type=event.event_type,
+            occurred_at=to_utc_aware(
+                event.occurred_at
+            ),
+            notes=event.notes,
+        )
+
+        results.append(record)
+
+    return results

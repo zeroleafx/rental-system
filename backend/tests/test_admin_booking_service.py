@@ -339,7 +339,7 @@ def test_unrelated_permission_denied(engine):
 
     identity = make_identity(
         role=UserRole.ADMIN,
-        permissions=["manage_equipment_units"],
+        permissions=["manage_equipment"],
     )
 
     with pytest.raises(BookingServiceError) as error:

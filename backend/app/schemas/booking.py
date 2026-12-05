@@ -160,3 +160,20 @@ class AdminBookingRead(BookingRead):
     user_id: int
     username: str
     rentals: list[AdminRentalRead]
+# 租借事件紀錄
+
+class RentalEventRead(BaseModel):
+
+    event_id: int
+
+    rental_id: int
+
+    booking_id: int
+
+    unit_id: int
+
+    asset_tag: str
+
+    event_type: str
+    occurred_at: datetime
+    notes: str | None = None
