@@ -77,7 +77,7 @@ def test_equipment_list_matches_detail_contract(client):
     assert detail.json()["daily_rate"] == 1200
 
 
-@pytest.mark.parametrize("equipment_id", ["0", "invalid", str(2**63)])
+@pytest.mark.parametrize("equipment_id", ["0", "invalid", "1.0", str(2**63)])
 def test_invalid_equipment_ids_return_validation_error(client, equipment_id):
     response = client.get(f"{EQUIPMENT_URL}/{equipment_id}")
 
