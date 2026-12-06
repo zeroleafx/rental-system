@@ -10,6 +10,7 @@ from app.services.user_service import (
 )
 
 from app.auth.provider import (
+    AuthenticationOriginError,
     AuthenticationUnavailableError,
     AuthProvider,
     get_auth_provider,
@@ -35,6 +36,13 @@ def get_current_user(
 
     try:
         user = provider.authenticate(request)
+
+    except AuthenticationOriginError as exc:
+        raise auth_error(
+            403,
+            "permission_denied",
+            "無法驗證操作來源",
+        ) from exc
 
     except AuthenticationUnavailableError as exc:
         raise auth_error(

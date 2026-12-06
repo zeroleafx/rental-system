@@ -1,26 +1,26 @@
 # 租借管理模組 — 前端串接指南
 
-基準：feature/rental-management，ecf5ba9。本文是 React 串接規格，不代表前端已實作全部頁面。正式 API 以 [API.md](API.md) 及 OpenAPI 為準；權限、狀態、錯誤及跨模組契約分別見 [PERMISSIONS.md](PERMISSIONS.md)、[STATE_TRANSITIONS.md](STATE_TRANSITIONS.md)、[ERROR_CODES.md](ERROR_CODES.md)、[INTEGRATION.md](INTEGRATION.md)。
+基準：feature/rental-management，Phase 9.8 已驗證程式碼快照。本文是 React 串接規格，不代表前端已實作全部頁面。正式 API 以 [API.md](API.md) 及 OpenAPI 為準；權限、狀態、錯誤及跨模組契約分別見 [PERMISSIONS.md](PERMISSIONS.md)、[STATE_TRANSITIONS.md](STATE_TRANSITIONS.md)、[ERROR_CODES.md](ERROR_CODES.md)、[INTEGRATION.md](INTEGRATION.md)。
 
 ## 1. 現況與開發順序
 
 | 檔案 | 現況 | 建議工作 |
 | --- | --- | --- |
-| frontend/src/main.jsx | hash 導覽、健康檢查、登入占位、管理預覽 | 接可信登入資訊、動態導航 |
+| frontend/src/main.jsx | hash 導覽、健康檢查、可信登入摘要、管理預覽及入口 | 統計資料與 UI 權限改善 |
 | pages/equipmentData.js | 已有公開清單與詳情 fetch | 延用，不另做一套目錄 |
 | pages/EquipmentListPage.jsx | 已有搜尋分類與器材列表 | 保留 |
-| pages/EquipmentDetailPage.jsx | 已有詳情、照片、租金 | 向可租元件傳 equipment_id |
-| pages/EquipmentAvailability.jsx | datetime-local、時段順序檢查 | 接可租 API、數量、結果、錯誤 |
-| pages/CustomerHome.jsx | 首頁及功能占位 | 接本人訂單 |
-| 管理概覽 | 僅版面預覽 | 新增具權限的管理頁，不偽造統計 |
+| pages/EquipmentDetailPage.jsx | 已有詳情、照片、租金並傳 equipment_id | 保留 |
+| pages/EquipmentAvailability.jsx | 可租查詢、台灣時區轉換、數量與預約建立 | 真實帳號與金流驗收 |
+| pages/CustomerHome.jsx | 首頁及帳號入口 | 保留 |
+| 管理概覽 | 版面預覽及管理操作入口 | 統計 API 待接 |
 
-先做公開可租查詢，再接真實帳號及本人預約、管理員租借與器材操作。付款建立及通知、退款、警示頁等待實際介面確認。本指南不要求更換 React、路由套件或現有設計風格。
+已新增 MyBookingsPage、AdminBookingsPage、EquipmentUnitsPage 與對應 API client，並由 AccountControls 顯示登入態。模擬 Sheets 端對端測試與完整回歸已通過，真實 Sheets 待驗收。付款建立及通知、退款、警示頁等待實際介面確認。本指南不要求更換 React、路由套件或現有設計風格。
 
 ## 2. API 呼叫共同規則
 
 前端使用相對路徑 /api/v1/...，開發環境由既有 proxy 轉發；健康檢查 /api/health。勿硬編碼 localhost:8000 作為部署位址。health 200 只代表服務及 DB 正常，不代表登入服務可用。
 
-以下是建議共用 fetch 封裝（示例，未加入專案）：
+實際封裝見 frontend/src/api/apiClient.js；以下簡化示例僅供理解，不應取代既有封裝：
 
 ```js
 async function api(path, { method = 'GET', body, signal } = {}) {
@@ -42,7 +42,7 @@ async function api(path, { method = 'GET', body, signal } = {}) {
 }
 ```
 
-真實登入完成後再依核准憑證傳遞方式擴充，不能在此自行加入 token、角色 header 或假 Owner。若採 cookie，需依整合契約加入 CSRF 保護。GET 可取消過期查詢；寫入不能因 timeout 自動重送，不確定結果時重新查詢。
+走同源 /api，瀏覽器透過 HttpOnly cookie 傳遞 session；Django 表單使用 CSRF，FastAPI 驗證 cookie 寫入的 Origin。不自行加入 token、角色 header 或假 Owner。GET 可取消過期查詢；寫入不能因 timeout 自動重送，不確定結果時重新查詢。
 
 所有 ID 與金額可能達 SQLite 64-bit 整數上限，超過 JS Number.MAX_SAFE_INTEGER 時原生 JSON.parse 已可能失真；整合前須共同決定可安全序列化的 ID／金額契約，切勿默默四捨五入。一般表單數字須驗證 Number.isSafeInteger、上下界及非布林。伺服器仍做最終驗證。
 
@@ -167,7 +167,7 @@ rental_id 可空，有值時須對應同件器材已歸還紀錄；notes、usage
 
 ## 8. 登入、路由與錯誤介面
 
-登入狀態尚未正式接入。未得到可信身分前不顯示管理資料；可公開顯示預覽或登入提示。權限應在可信身分取得後用於導航與操作，後端仍逐次驗證。可讀與可寫權限分開判斷，例如 update_equipment 不自動包含 view_products_inventory。登出、切換帳號、403 或撤銷時清除前一身分私有資料與快取。
+已接 GET /api/v1/auth/me，前端辨別 loading、authenticated、anonymous、inactive、unavailable；AccountControls 提供 /account/login/?next=%2F、/account/profile/ 與 /account/rental-logout/。未得到可信身分時後端拒絕管理資料請求；管理預覽及入口仍可能顯示。依可信角色改善導航與操作按鈕可另做，後端仍逐次驗證。可讀與可寫權限分開判斷，例如 update_equipment 不自動包含 view_products_inventory。登出、切換帳號、403 或撤銷時清除前一身分私有資料與快取。
 
 | 回應 | UI 行為 |
 | --- | --- |
@@ -183,7 +183,7 @@ rental_id 可空，有值時須對應同件器材已歸還紀錄；notes、usage
 
 ## 9. 待整合頁面
 
-付款、管理取消審核、退款、風險警示、統計及真實登入端點尚未在本基準 OpenAPI 開放。不自行建立假 API 或假付款成功流程。風險分支提案介面及待決政策見 INTEGRATION.md，等真正合併、權限與 schema 核准後再接前端。
+付款、管理取消審核、退款、風險警示及統計尚未在本基準 OpenAPI 開放；帳號登入與登出由 Django 處理，真實 Sheets 驗收仍待完成。不自行建立假 API 或假付款成功流程。風險分支提案介面及待決政策見 INTEGRATION.md，等真正合併、權限與 schema 核准後再接前端。
 
 ## 10. 前端驗收清單
 
@@ -196,6 +196,7 @@ rental_id 可空，有值時須對應同件器材已歸還紀錄；notes、usage
 - [ ] 期限、時區、價格顯示和訂單狀態以 API 為準。
 - [ ] 維護與退役不誤顯示為可租；檢查 passed 尚需 release。
 - [ ] 手機版表單與表格可使用，錯誤提示可讀，按鈕鍵盤操作及 loading 狀態正常。
-- [ ] npm run build 及實際 Compose proxy 測試通過；真實帳號／金流未接入的項目保持待驗收。
+- [x] Node 測試、npm run build 與隔離 Compose HTTP proxy E2E 測試通過。
+- [ ] 真實 Sheets、瀏覽器操作驗收及金流待完成。
 
 本文件不修改前端程式，也不要求此次文件提交重新部署服務。

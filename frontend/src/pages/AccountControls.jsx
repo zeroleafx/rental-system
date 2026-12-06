@@ -1,0 +1,32 @@
+import React from 'react';
+import { LOGIN_URL, PROFILE_URL, LOGOUT_URL } from '../api/authApi.js';
+import './account-controls.css';
+
+const roleLabels = { Customer: '顧客', Admin: '管理員', Owner: '系統擁有者' };
+
+export default function AccountControls({ session, onRetry }) {
+  if (session.status === 'authenticated') {
+    return <div className="account-controls">
+      <span className="account-identity"><strong>{session.username}</strong>
+        <small>{roleLabels[session.role]}</small></span>
+      <a className="login" href={PROFILE_URL}>帳戶</a>
+      <a className="login" href={LOGOUT_URL}>登出</a>
+    </div>;
+  }
+  if (session.status === 'anonymous') {
+    return <a className="login" href={LOGIN_URL}>登入帳戶 <span aria-hidden="true">↗</span></a>;
+  }
+  if (session.status === 'inactive') {
+    return <div className="account-controls">
+      <small role="status">帳號已停用</small>
+      <a className="login" href={LOGOUT_URL}>登出</a>
+    </div>;
+  }
+  if (session.status === 'loading') {
+    return <span className="account-identity" role="status">正在確認登入…</span>;
+  }
+  return <div className="account-controls">
+    <small role="status">帳號服務暫不可用</small>
+    <button className="login" type="button" onClick={onRetry}>重試</button>
+  </div>;
+}

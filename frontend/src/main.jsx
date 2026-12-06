@@ -8,12 +8,19 @@ import MyBookingsPage from './pages/MyBookingsPage.jsx';
 import AdminBookingsPage from './pages/AdminBookingsPage.jsx';
 import EquipmentUnitsPage from './pages/EquipmentUnitsPage.jsx';
 import './rental-theme.css';
+import AccountControls from './pages/AccountControls.jsx';
+import { getSessionStatus, LOGIN_URL, PROFILE_URL } from './api/authApi.js';
 
 function App() {
   const [hash, setHash] = useState(() => window.location.hash);
   const [connection, setConnection] = useState('loading');
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState('');
+  const [session, setSession] = useState({ status: 'loading' });
+  const [sessionAttempt, setSessionAttempt] = useState(0);
+  const sessionKey = JSON.stringify(session);
+  const accountLink = session.status === 'authenticated' ? PROFILE_URL
+    : session.status === 'anonymous' ? LOGIN_URL : null;
   const [filters, setFilters] = useState({ query: '', category: '' });
   const isEquipmentDetail = hash.startsWith('#equipment/');
   const equipmentId = isEquipmentDetail ? hash.slice('#equipment/'.length) : '';
@@ -59,6 +66,28 @@ function App() {
       .finally(() => clearTimeout(timeout));
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [attempt]);
+  useEffect(() => {
+    let active = true;
+    let controller;
+    async function refresh() {
+      controller?.abort();
+      const current = new AbortController();
+      controller = current;
+      try {
+        const result = await getSessionStatus({ signal: current.signal });
+        if (active && !current.signal.aborted) setSession(result);
+      } catch {
+        if (active && !current.signal.aborted) setSession({ status: 'unavailable' });
+      }
+    }
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      active = false;
+      controller?.abort();
+      window.removeEventListener('focus', refresh);
+    };
+  }, [sessionAttempt]);
   const pending = name => setNotice(`${name}尚未開放，目前正在等待對應模組整合。`);
   return <>
     <header className="header">
@@ -69,18 +98,18 @@ function App() {
         <a href="#bookings" aria-current={view === 'bookings' ? 'page' : undefined}>我的預約</a>
         <a href="#admin" aria-current={view === 'admin' ? 'page' : undefined}>管理概覽<span className="preview-label">預覽</span></a>
       </nav>
-      <button className="login" onClick={() => pending('登入功能')}>登入帳戶 <span aria-hidden="true">↗</span></button>
+      <AccountControls session={session} onRetry={() => setSessionAttempt(n => n + 1)} />
     </header>
     <main>
       <div className="topline"><span className={`connection ${connection}`} role="status"><i />{connection === 'ok' ? '系統與資料庫已連線' : connection === 'loading' ? '正在檢查連線…' : '暫時無法連線'}{connection === 'error' && <button onClick={() => setAttempt(n => n + 1)}>重試</button>}</span></div>
       {view === 'equipment' && (equipmentId
         ? <EquipmentDetailPage key={equipmentId} equipmentId={equipmentId} />
         : <EquipmentListPage filters={filters} onFiltersChange={setFilters} />)}
-      {view === 'bookings' && <MyBookingsPage key={bookingId ?? 'list'} bookingId={bookingId} />}
-      {view === 'customer' && <CustomerHome onPending={pending} />}
-      {isAdminBookings && <AdminBookingsPage key={adminBookingId ?? 'list'} bookingId={adminBookingId} />}
-      {isAdminUnits && <EquipmentUnitsPage key={unitId ?? 'list'} unitId={unitId} />}
-      {view === 'admin' && !isAdminBookings && !isAdminUnits && <section className="dashboard"><div className="section-heading"><div><p className="eyebrow">WORKSPACE OVERVIEW</p><h1>營運概覽</h1></div><span className="draft">版面預覽</span></div><p className="admin-note">此頁是首頁版面預覽，不代表已登入或具備管理權限。統計 API 與權限驗證尚待整合，未載入任何管理資料。</p><p className="admin-bookings-entry"><a className="primary" href="#admin/bookings">進入租借管理</a><a className="primary" href="#admin/units">進入實體器材管理</a></p><div className="metrics">{['訂單總數', '商品品項', '庫存概況', '待處理異常'].map(label => <article key={label}><span>{label}</span><strong>—</strong><small>等待資料介面</small></article>)}</div><div className="dashboard-panels"><section className="chart-panel"><div className="section-heading"><h2>訂單趨勢</h2><span>Plotly · 規劃中</span></div><div className="chart-empty"><span aria-hidden="true">▥</span><h3>讓數據說明每一天</h3><p>接上 Python 統計 API 後，將在此呈現訂單趨勢。</p><small>目前未提供示範數字或真實統計。</small></div></section><section className="integration"><h2>模組整合進度</h2>{['登入與權限', '商品與庫存', '訂單管理', '異常檢核'].map(name => <div key={name}><span>{name}</span><span className="tag">待整合</span></div>)}<p>首頁介面已建立，將隨各模組完成逐步串接。</p></section></div></section>}
+      {view === 'bookings' && <MyBookingsPage key={sessionKey + (bookingId ?? 'list')} bookingId={bookingId} />}
+      {view === 'customer' && <CustomerHome onPending={pending} accountLink={accountLink} />}
+      {isAdminBookings && <AdminBookingsPage key={sessionKey + (adminBookingId ?? 'list')} bookingId={adminBookingId} />}
+      {isAdminUnits && <EquipmentUnitsPage key={sessionKey + (unitId ?? 'list')} unitId={unitId} />}
+      {view === 'admin' && !isAdminBookings && !isAdminUnits && <section className="dashboard"><div className="section-heading"><div><p className="eyebrow">WORKSPACE OVERVIEW</p><h1>營運概覽</h1></div><span className="draft">版面預覽</span></div><p className="admin-note">此頁是首頁版面預覽，不代表已登入或具備管理權限。統計 API 尚待整合，未載入任何管理統計資料。租借與器材操作仍由後端驗證權限。</p><p className="admin-bookings-entry"><a className="primary" href="#admin/bookings">進入租借管理</a><a className="primary" href="#admin/units">進入實體器材管理</a></p><div className="metrics">{['訂單總數', '商品品項', '庫存概況', '待處理異常'].map(label => <article key={label}><span>{label}</span><strong>—</strong><small>等待資料介面</small></article>)}</div><div className="dashboard-panels"><section className="chart-panel"><div className="section-heading"><h2>訂單趨勢</h2><span>Plotly · 規劃中</span></div><div className="chart-empty"><span aria-hidden="true">▥</span><h3>讓數據說明每一天</h3><p>接上 Python 統計 API 後，將在此呈現訂單趨勢。</p><small>目前未提供示範數字或真實統計。</small></div></section><section className="integration"><h2>模組整合進度</h2>{['登入與權限', '商品與庫存', '訂單管理', '異常檢核'].map(name => <div key={name}><span>{name}</span><span className="tag">待整合</span></div>)}<p>首頁介面已建立，將隨各模組完成逐步串接。</p></section></div></section>}
       {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="關閉提示">×</button></div>}
     </main>
     <footer><a className="footer-brand" href="#" onClick={() => setNotice('')}>序品 <span>攝影器材租借</span></a><span>專題開發預覽</span></footer>

@@ -1,9 +1,9 @@
 # 租借管理 API 規格
 
-- 適用後端版本：`feature/rental-management`，commit `ecf5ba9`
+- 適用後端版本：`feature/rental-management`，Phase 9.8 已驗證程式碼快照（租借業務契約沿用 `ecf5ba9`）
 - 資料庫版本：`0005_maintenance_cycle`
 - 規格依據：該版本的 OpenAPI、router、Pydantic schema 與 service 實作。
-- 範圍：已公開的 18 條路徑、20 個 HTTP 操作（含健康檢查）。本文件不是尚未實作功能的承諾，也不定義組員分工。
+- 範圍：已公開的 19 條路徑、21 個 HTTP 操作（含健康檢查）。本文件不是尚未實作功能的承諾，也不定義組員分工。
 
 ## 1. 共通約定
 
@@ -45,14 +45,15 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 - 私人端點使用 `get_current_user`；建立預約另限定角色 `Customer`。
 - 權限端點使用 `require_permission`：有效且啟用的 `Owner` 通過權限檢查，`Admin` 必須具備該端點指定的 permission，`Customer` 不通過管理權限。
 - 訂單「我的」端點依可信身分的 `external_user_id` 找到本地使用者，再限制僅能存取自己的訂單；不因 Owner 身分而跳過。
-- 目前預設 `UnavailableAuthProvider` 尚未連接實際帳號驗證；受保護 API 回傳 503。單元／API 測試透過 dependency override 注入測試身分，不代表真實登入已完成。
-- 本版本未提供登入、登出、token 簽發或 current-user HTTP API，不以自行提供的 user_id、role、permissions、假 token 或前端自訂 header 作為身分證明。實際認證傳遞方式由帳號整合契約確定。
+- 預設兩服務架構保留 `UnavailableAuthProvider`（503）；選用三服務架構啟用 DjangoAuthProvider，透過私有 session API 驗證。無有效 cookie 回 401，服務無法驗證回 503。
+- Django 提供 /account/login/、/account/profile/、/account/rental-logout/；FastAPI 提供 GET /api/v1/auth/me。Cookie 寫入要求精確 Origin，Django 表單採 CSRF 保護。不以自行提供的 user_id、role、permissions 或前端自訂 header 作為身分證明。詳見 [帳號整合文件](../../account-service/INTEGRATION.md)。
 
 ## 2. API 總覽
 
 | Method | Path | 身分／權限 | 成功狀態 | 回應 |
 |---|---|---|---:|---|
 | GET | `/api/health` | 公開 | 200 | 健康檢查物件 |
+| GET | `/api/v1/auth/me` | 登入且啟用 | 200 | SessionRead |
 | GET | `/api/v1/equipment` | 公開 | 200 | EquipmentRead[] |
 | GET | `/api/v1/equipment/{equipment_id}` | 公開 | 200 | EquipmentRead |
 | GET | `/api/v1/equipment/{equipment_id}/availability` | 公開 | 200 | AvailabilityRead |
@@ -73,7 +74,7 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 | POST | `/api/v1/admin/bookings/{booking_id}/return` | return_rentals | 200 | BookingRead |
 | GET | `/api/v1/admin/bookings/{booking_id}/events` | view_rentals | 200 | RentalEventRead[] |
 
-權限字串大小寫與拼字需完全一致。借出與歸還端點各自檢查指定權限，不在此額外假定必須同時具有 `view_rentals`。帳號系統的主次權限規則仍應在整合時一致化。
+權限字串大小寫與拼字需完全一致。借出與歸還端點各自檢查指定權限，不在此額外假定必須同時具有 `view_rentals`。Django 私有身分 API 依主次權限規則回傳有效權限；FastAPI 不自行推導其他權限。
 
 ## 3. 健康檢查與公開器材目錄
 
@@ -86,6 +87,16 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 ```
 
 不代表帳號、金流或風險服務已連接。
+
+### GET /api/v1/auth/me
+
+已啟用的可信登入 session，無 body。回傳 `SessionRead`，例如：
+
+```json
+{"username":"demo_admin","role":"Admin","permissions":["view_rentals"]}
+```
+
+permissions 為排序後的有效權限清單；Customer 與 Owner 不需要明示管理權限。此端點不回傳外部 ID、密碼、email 或 session token，不建立本地使用者映射。已處理成功及認證錯誤回應帶 Cache-Control: no-store。401 authentication_required、403 account_inactive、503 authentication_unavailable；前端不得將回應當成授權憑證。
 
 ### GET /api/v1/equipment
 
@@ -504,7 +515,7 @@ BookingRead、BookingSummary 的基本欄位相同，但前者是 rentals、後�
 | HTTP status | 一般意義 |
 |---|---|
 | 401 | 需登入（authentication_required） |
-| 403 | 帳號停用（account_inactive）或權限不足（permission_denied） |
+| 403 | 帳號停用（account_inactive）、權限不足或 cookie 寫入來源不符（permission_denied） |
 | 404 | 查不到指定資源；私人訂單亦用於非本人 |
 | 409 | 狀態、庫存、交易、身分映射等衝突 |
 | 422 | 輸入格式或業務參數無效（常見 validation_error） |
@@ -516,7 +527,6 @@ details 可為 null 或物件；多數租借 service 錯誤使用 {}，器材目
 
 | 項目 | 此版本狀態 |
 |---|---|
-| 帳號登入／登出／本人資料／權限取得 | 尚無租借分支 HTTP 契約；等待可信 AuthProvider 整合 |
 | 金流付款確認 | 已有內部 confirm_booking_payment 與 validate_reserved_units service，非 HTTP API；必須由可信金流驗證後呼叫 |
 | 付款發起／金流 callback／退款／付款查詢 | 未公開 |
 | 管理端取消審核／退款完成／修改預約 | 未公開 |
@@ -531,12 +541,12 @@ details 可為 null 或物件；多數租借 service 錯誤使用 {}，器材目
 
 | 現有檔案 | 已有能力 | 下一步串接 |
 |---|---|---|
-| frontend/src/main.jsx | hash 導覽、health check、登入與管理概覽占位 | 接可信帳號狀態、增加實際頁面導覽 |
+| frontend/src/main.jsx | hash 導覽、health check、可信登入摘要與管理頁入口 | 統計 API 待接 |
 | frontend/src/pages/equipmentData.js | fetch 器材列表／詳情、逾時、載入與重試 | 沿用既有 API 路徑，不重新做器材目錄 |
 | frontend/src/pages/EquipmentListPage.jsx | 真實器材列表、前端搜尋／分類 | 保留 |
-| frontend/src/pages/EquipmentDetailPage.jsx | 真實詳情、照片、租金顯示、時段元件容器 | 傳入 equipment_id 給可租元件 |
-| frontend/src/pages/EquipmentAvailability.jsx | datetime-local 表單及開始結束順序驗證；尚未查詢後端 | 新增數量、帶時區轉換、GET availability、 loading/error/結果狀態 |
-| frontend/src/pages/CustomerHome.jsx | 首頁及租借流程介紹；紀錄及帳號按鈕占位 | 在帳號驗證完成後接本人預約與紀錄 |
+| frontend/src/pages/EquipmentDetailPage.jsx | 真實詳情、照片、租金顯示、傳入 equipment_id | 保留 |
+| frontend/src/pages/EquipmentAvailability.jsx | 可租查詢、台灣時區、數量及預約建立 | 真實帳號及金流驗收 |
+| frontend/src/pages/CustomerHome.jsx | 首頁及租借流程、帳號入口 | 真實 Sheets 驗收 |
 
 現有器材列表與詳情直接以 NT$ 顯示 daily_rate（未做比例轉換）。新金流介面仍需明確確認整數金額的幣別和單位，不可從既有 UI 標籤推論所有新交易介面的貨幣契約。前端使用 React 原生 fetch 與 hash 導覽，無需為本次文件引入額外套件。
 
@@ -556,4 +566,4 @@ $openapi.paths.PSObject.Properties | ForEach-Object {
 Invoke-RestMethod http://127.0.0.1:8000/api/health
 ```
 
-基準版本為 18 paths、20 HTTP operations。OpenAPI 描述 schema 與路由；權限及服務限制同時以實際 router/service 為準。驗證環境未接真實帳號時，受保護端點 503 屬已知行為，不應繞過驗證。新增端點或修改契約時須同步更新本文件。
+Phase 9 增加 GET /api/v1/auth/me，依既有路由清單共 19 paths、21 HTTP operations。OpenAPI 描述 schema 與路由；權限及服務限制同時以實際 router/service 為準。預設未配置帳號時受保護端點 503；已配置後依 session 與服務狀態分別回 401／403／503，不應繞過驗證。新增端點或修改契約時須同步更新本文件。

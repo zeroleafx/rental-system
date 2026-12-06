@@ -1,7 +1,7 @@
 # 租借管理模組 — 跨模組整合契約
 
-- 基準：`feature/rental-management`，commit `ecf5ba9`
-- 文件階段：7.6–7.7（帳號、金流及風險整合）。
+- 基準：`feature/rental-management`，Phase 9.8 已驗證程式碼快照（`7bd340ae2c3f3d2a6d04f723bb89c9db56967ae4`）
+- 文件階段：9.9（帳號整合驗證後更新；金流與風險仍為原待整合契約）。
 - 本文件以實際程式、測試、OpenAPI 為準，不以舊分工表判定人員責任。
 - 「已實作」表示租借分支存在對應實作；「待整合」及「建議」不代表已存在端點、服務或已通過跨模組測試。
 
@@ -11,16 +11,16 @@
 
 | 模組 | 既有租借能力 | 尚待整合 |
 | --- | --- | --- |
-| 帳號 | 身分介面、角色檢查、權限檢查、本地外部身分映射 | 真實登入憑證驗證、撤銷、跨服務身分傳遞 |
+| 帳號 | Django session、私有身分驗證、角色／權限檢查、本地外部身分映射 | 真實 Sheets 資料與正式部署驗收 |
 | 金流 | 付款資料模型、付款確認服務、預約保留與逾期防護 | 建立付款交易、可信通知驗證、付款查詢與對帳、退款流程 |
 | 風險 | 租借、器材、檢查、維護週期及 Alert 資料模型 | 風險分支資料及規則對接、警示生命週期 |
-| 前端 | 已註冊租借 API、機器可讀 OpenAPI | 帳號登入態、顧客與管理員操作介面 |
+| 前端 | 顧客與管理員租借／器材頁面、登入態與帳戶操作入口 | 金流、風險、統計及真實 Sheets 驗收 |
 
 ## 2. 帳號模組
 
 ### 2.1 現況與證據
 
-帳號分支的參考資料為 `6df74d8` 的 Django 專案壓縮檔，以及使用者提供的 `6df74d8..ee2ea24` 差異。差異顯示權限群組改為租借與器材管理；未將該差異視為最新完整分支的驗證結果。
+帳號分支 `ee2ea24` 的程式已匯入 `account-service/`，原分支與租借分支無共同 Git 歷史。Phase 9.7 使用模擬 Sheets 完成 191 項 HTTP 端對端斷言，Phase 9.8 完整回歸通過。真實 Sheets 尚待驗收。操作與設定見 [帳號整合文件](../../account-service/INTEGRATION.md)。
 
 帳號實作以 Django session 保存登入識別資料（包含 user_id、username、role、token_version），並使用 Google Sheets 作為帳號資料來源。FastAPI 則有獨立 SQLite 資料庫及 AuthProvider 介面。Django session 不會因兩個服務同屬一個專案就自動成為 FastAPI 的可信身分。不可直接從瀏覽器傳來的 session 欄位或角色判斷授權。
 
@@ -38,7 +38,7 @@ authenticate(request) -> AuthenticatedUser | None
 | is_active | bool | 帳號是否啟用 |
 | permissions | frozenset[str] | 可信帳號系統解析的有效權限 |
 
-以下是待整合的概念資料範例（並非目前已存在的 HTTP request 格式）：
+以下為 Django 私有 GET /internal/auth/session/ 的成功回應範例（不是瀏覽器 request body）：
 
 ```json
 {
@@ -50,7 +50,7 @@ authenticate(request) -> AuthenticatedUser | None
 }
 ```
 
-Adapter 應將可信資料轉成 AuthenticatedUser，而不是把上述 JSON 直接交給使用者自行填寫。
+DjangoAuthProvider 驗證並轉成 AuthenticatedUser；瀏覽器不可自行提供上述 JSON 作為認證。GET /api/v1/auth/me 僅公開自身 username、role、permissions。
 
 | 驗證結果 | 租借端行為 |
 | --- | --- |
@@ -59,7 +59,7 @@ Adapter 應將可信資料轉成 AuthenticatedUser，而不是把上述 JSON 直
 | 身分服務不可用（AuthenticationUnavailableError） | 503 |
 | 已驗證且啟用 | 依角色、權限及業務條件繼續 |
 
-目前預設 AuthProvider 不提供真實登入驗證，因此受保護路由可能回傳 503。這與 mock provider 測試通過並不矛盾；公開器材查詢及健康檢查不需要登入。不得為了消除 503 而在正式環境使用固定 Owner 或跳過驗證。
+未設定或無效設定時保留 UnavailableAuthProvider，受保護路由回 503；選用三服務架構後才啟用 DjangoAuthProvider。沒有有效 cookie 回 401；Sheets 不可用回 503；已帶有效格式 cookie 的非安全方法若 Origin 不符回 403 permission_denied。公開器材查詢及健康檢查不需要登入。不得使用固定 Owner 或跳過驗證。
 
 ### 2.3 權限契約
 
@@ -74,7 +74,7 @@ Adapter 應將可信資料轉成 AuthenticatedUser，而不是把上述 JSON 直
 
 Admin 必須有精確權限鍵；Owner 通過管理權限檢查，但仍受帳號啟用及業務限制；Customer 不因擁有管理權限字串而能使用管理路由。建立預約是 Customer 專屬，本人預約查詢及取消仍受資料歸屬限制。
 
-帳號 UI 的主、次權限群組與勾選規則不是後端自動授權規則。不可將 view_rentals 自動當作 checkout_rentals。帳號頁面的 edit_rentals、cancel_rentals 尚無對應的管理修改或取消審核 API；confirm_rentals 是帳號頁面測試操作名稱，提供的差異顯示其檢查 view_rentals，不能因此授予付款確認能力。
+Django 私有身分 API 只回傳有效租借權限，次權限必須同時具有所屬主權限；FastAPI 仍以回傳的精確權限逐端點檢查。不可將 view_rentals 自動當作 checkout_rentals。帳號頁面的 edit_rentals、cancel_rentals 尚無對應的管理修改或取消審核 API；confirm_rentals 是帳號頁面測試操作名稱，提供的差異顯示其檢查 view_rentals，不能因此授予付款確認能力。
 
 舊鍵 view_equipment_units、manage_equipment_units、update_equipment_status 不應被當成新鍵的自動別名。詳見 [PERMISSIONS.md](PERMISSIONS.md)。
 
@@ -88,15 +88,15 @@ Admin 必須有精確權限鍵；Owner 通過管理權限檢查，但仍受帳�
 - 權限判定以本次可信 AuthenticatedUser 為準，本地角色不得作為過期授權的替代來源。
 - 不匯入帳號密碼、完整資料表或 Google Sheets 憑證；不讓 Django 直接操作租借 SQLite 內部帳號欄位。
 
-### 2.5 建議對接方式（未實作）
+### 2.5 已實作對接方式
 
 1. Django 先驗證登入 session、帳號啟用、token_version 及最新權限。
-2. 由可信服務間驗證介面向 FastAPI 提供身分，或由帳號端發放經簽章及完整驗證的短效憑證。
+2. FastAPI 帶私有 Bearer service token 及 Django session cookie 呼叫內部 GET /internal/auth/session/，不轉送瀏覽器自行提供的身分 header。
 3. FastAPI AuthProvider 解析結果並執行原有角色及權限依賴。
 4. 租借服務自行進行本地映射、資源歸屬及交易驗證。
-5. 登出、停權、角色或權限異動時，必須有明確的撤銷與更新機制。
+5. 登出刪除 server-side session；token_version、帳號啟用與有效權限在後續受保護請求重新驗證。
 
-實作前共同確定：憑證載體、服務位址、信任及金鑰輪替方式、有效期限、撤銷時限、錯誤格式、逾時與重試政策；若採 cookie，還須處理 CSRF、Cookie 屬性與跨來源策略。不得信任客戶端自行指定的 user_id、role、permissions 或任意身分 header。不在文件中保存真實 secret、token、密碼或憑證檔案。
+帳號 cookie 為 HttpOnly、SameSite=Lax、24 小時有效期；Django 表單使用 CSRF，FastAPI cookie 寫入檢查精確 Origin。服務呼叫 timeout 5 秒、不重試、不追蹤 redirect。正式部署的 HTTPS、私有金鑰輪替與實際 Sheets 操作仍待驗收。不得信任客戶端自行指定的 user_id、role、permissions 或任意身分 header。不在文件中保存真實 secret、token、密碼或憑證檔案。
 
 ## 3. 金流整合
 
@@ -291,14 +291,13 @@ create_risks_router 必須由呼叫者注入 require_admin、AlertPolicy，沒�
 - [ ] 警示 resolved 不會自動恢復器材、取消訂單或改寫付款狀態；恢復出租仍走 release。
 - [ ] 真實整合後更新 API、權限、狀態、錯誤及前端文件，並執行完整 CI。
 
-## 5. 跨模組驗收清單（待實際接入後執行）
+## 5. 跨模組驗收清單
 
 ### 帳號
-- [ ] 真實登入 Customer 可建立預約；Admin/Owner 不可代替 Customer 建立。
-- [ ] Admin 每個權限鍵的正向與反向驗證；Owner 仍受業務條件限制。
-- [ ] 不登入、停權、權限撤銷、登出、過期憑證及服務不可用時均正確拒絕。
-- [ ] 外部 ID 穩定映射；同名衝突不會接管其他使用者資料。
-- [ ] 憑證偽造與其他使用者的預約 ID 不會造成越權。
+- [x] 模擬 Sheets、實際 Django session 登入；Customer 建立預約與本人隔離、管理權限、歸還與維護流程。
+- [x] Phase 9.7 HTTP 測試涵蓋停權、權限撤銷、token_version、登出舊 cookie 重放、服務不可用及偽造身分 header 的拒絕。
+- [x] Phase 9.8 完整後端、帳號、前端、安全與資料庫回歸通過，Git Tree 一致。
+- [ ] 經授權連線真實 Sheets，確認帳號資料、所有有效權限與實際操作；真實資料驗收不由 mock 結果取代。
 
 ### 金流
 - [ ] 建立付款、驗證通知與合法確認的端到端成功路徑。
@@ -322,7 +321,9 @@ create_risks_router 必須由呼叫者注入 require_admin、AlertPolicy，沒�
 | backend/app/models.py | 本地資料庫模型 |
 | backend/tests/test_payment_confirmation_service.py | 付款確認測試 |
 | backend/tests/test_booking_payment_consistency.py | 預約付款一致性測試 |
-| accounts/services.py、accounts/views.py | 帳號分支服務與頁面（非租借分支的已接入元件） |
+| account-service/accounts/services.py、views.py、internal_auth.py | 帳號服務、Django 頁面與私有身分 API |
+| backend/app/routers/auth_session.py、frontend/src/api/authApi.js | 瀏覽器自身身分查詢與登入狀態 |
+| compose.account.yaml | 選用帳號服務的 Compose overlay |
 
 風險參考位置：feature/risks 的 backend/app/risk_models.py、routers/risks.py、schemas/risks.py、services/risk_rules.py、services/risk_service.py、tests/test_risks.py。
 

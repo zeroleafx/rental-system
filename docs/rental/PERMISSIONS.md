@@ -1,6 +1,6 @@
 # 租借管理角色與權限規格
 
-適用版本：`feature/rental-management`，commit `ecf5ba9`，資料庫 `0005_maintenance_cycle`。
+適用版本：`feature/rental-management`，Phase 9.8 已驗證程式碼快照（租借權限契約沿用 `ecf5ba9`），資料庫 `0005_maintenance_cycle`。
 
 本文件描述目前實作的授權契約，以及帳號系統整合時需要確認的事項。與 [API.md](API.md) 搭配使用。不以舊分工表判定組員責任，也不修改其他模組的權限定義。
 
@@ -26,6 +26,7 @@
 | Method | Path | 訪客 | Customer | Admin | Owner | Admin 所需 permission |
 |---|---|---|---|---|---|---|
 | GET | /api/health | 允許 | 允許 | 允許 | 允許 | — |
+| GET | /api/v1/auth/me | 拒絕 | 自身摘要 | 自身摘要 | 自身摘要 | — |
 | GET | /api/v1/equipment | 允許 | 允許 | 允許 | 允許 | — |
 | GET | /api/v1/equipment/{equipment_id} | 允許 | 允許 | 允許 | 允許 | — |
 | GET | /api/v1/equipment/{equipment_id}/availability | 允許 | 允許 | 允許 | 允許 | — |
@@ -46,7 +47,7 @@
 | POST | /api/v1/admin/bookings/{booking_id}/return | 拒絕 | 拒絕 | 指定權限 | 允許 | return_rentals |
 | GET | /api/v1/admin/bookings/{booking_id}/events | 拒絕 | 拒絕 | 指定權限 | 允許 | view_rentals |
 
-共 18 條路徑、20 個 HTTP 操作：4 個公開、1 個 Customer 專屬、3 個本人端點、12 個管理權限端點。未登入拒絕通常為 401，但目前預設 AuthProvider 不可用，因此受保護端點會回 503；見第 5 節。
+共 19 條路徑、21 個 HTTP 操作：4 個公開、1 個自身身分摘要、1 個 Customer 專屬、3 個本人端點、12 個管理權限端點。已設定 provider 的未登入拒絕通常為 401；預設未配置或服務不可用回 503；見第 5 節。
 
 ## 3. 權限字典與帳號系統對應
 
@@ -71,7 +72,7 @@
 
 ### 3.2 帳號分支的主次權限
 
-依對 `origin/feat/account_system` commit `ee2ea24` 所提供的差異，帳號端租借選項與器材管理選項已改用下列名稱：
+匯入 `origin/feat/account_system` commit `ee2ea24` 後，帳號端租借選項與器材管理選項使用下列名稱：
 
 | 主權限 | 次權限 | 租借後端使用情況 |
 |---|---|---|
@@ -84,7 +85,7 @@
 
 主權限本身也用於對應讀取 API。帳號分支的管理頁面提供 `confirm_rentals` 測試操作，以 view_rentals 檢查該操作；這不代表 FastAPI 有付款確認 HTTP 端點，也不代表僅有查看權就能確認付款。
 
-帳號端管理介面可使用主次權限的勾選規則。整合時需確認帳號服務如何計算有效權限，以及取消主權限時是否使次權限失效。FastAPI 本版只檢查各端點指定權限，不自行強制次權限必須伴隨主權限。若團隊決定加入此限制，需另行修改實作及測試，而不是只改文件。
+Django 私有身分 API 從 AdminPermissions 讀取授權，僅輸出有效租借權限：次權限須同時具有所屬主權限，撤銷主權限則次權限不再有效。FastAPI 仍僅比對可信回應中的各端點指定權限，不自行推導階層。
 
 帳號分支的 view_users、view_logs 等其他模組權限，不在本租借 API 權限矩陣內，不推論其完整定義。
 
@@ -120,7 +121,7 @@ confirm_orders、approve_orders 不應自動映射成付款確認、取消審核
 
 模型為 frozen；空權限集合不代表管理員具有全部權限。
 
-後端不得信任 client 自行提供的 user_id、role、permissions、username、external_user_id 或自訂身分 header。實際 AuthProvider 應從可信帳號服務或已驗證的憑證解析身分。登入憑證的形式、CSRF 防護、跨服務驗證及撤銷策略尚待整合，不能以此文件假定已完成。
+後端不得信任 client 自行提供的 user_id、role、permissions、username、external_user_id 或自訂身分 header。選用帳號 overlay 的 DjangoAuthProvider 透過私有 session API 解析身分；Django 使用 server-side session、CSRF 表單保護、token_version 及即時帳號／權限查詢，FastAPI cookie 寫入要求精確 Origin。真實 Sheets 及正式部署仍待驗收。
 
 ### 4.2 外部／本地使用者映射
 
@@ -163,13 +164,13 @@ flowchart TD
 
 實作來源：
 
-- backend/app/auth/provider.py：AuthProvider.authenticate 與預設 UnavailableAuthProvider。
+- backend/app/auth/provider.py：AuthProvider.authenticate、DjangoAuthProvider 與未配置的 UnavailableAuthProvider。
 - backend/app/auth/dependencies.py：get_current_user、require_roles、require_permission、get_current_local_user。
 - backend/app/routers/bookings.py、admin_bookings.py、equipment_units.py：HTTP dependency 契約。
 - backend/app/services/rental_service.py、inspection_service.py、maintenance_service.py：相關身分操作再次驗證及業務條件。
 - backend/app/services/user_service.py：外部身分映射。
 
-get_current_user：provider 不可用 → 503；provider 回 None → 401；identity.is_active 為 false → 403。其餘才進入角色、權限及業務檢查。預設 get_auth_provider 回 UnavailableAuthProvider，因此目前受保護端點尚無真實登入能力。測試中的 dependency override 只用於測試，不是正式登入方式。
+get_current_user：provider 不可用 → 503；provider 回 None → 401；identity.is_active 為 false → 403。其餘才進入角色、權限及業務檢查。get_auth_provider 在未配置或無效配置時回 UnavailableAuthProvider，正確配置則建立 DjangoAuthProvider。cookie 寫入來源錯誤回 403 permission_denied。測試中的 dependency override 只用於測試，不是正式登入方式。
 
 並非所有 service 都自行接收 identity，例如器材新增和狀態修改的 service 由 router 先驗權限。日後新增其他 HTTP 入口或跨模組呼叫時，必須保留可信授權邊界，不能因可直接 import service 就將其公開。
 
@@ -179,7 +180,7 @@ get_current_user：provider 不可用 → 503；provider 回 None → 401；iden
 |---|---|---|
 | 401 | authentication_required | 帳號服務可用但無可信登入身分 |
 | 403 | account_inactive | 帳號停用 |
-| 403 | permission_denied | 角色或指定權限不足 |
+| 403 | permission_denied | 角色或指定權限不足、cookie 寫入來源不符 |
 | 404 | booking_not_found | 本人訂單不存在或不屬於本人 |
 | 409 | user_identity_conflict | 使用者身分映射衝突 |
 | 503 | authentication_unavailable | 認證尚未啟用或暫時不可用 |
@@ -201,18 +202,18 @@ Owner 也必須遵守這些條件。權限不等於資料庫任意更新能力�
 
 付款確認目前是內部 service，沒有公開 HTTP 端點，也沒有已定義的管理 permission 可替代金流驗證。日後的付款 callback 必須驗證可信金流通知；管理取消審核、退款、修改預約及風險警示授權尚待對應模組確定。不因帳號 UI 出現某權限就推論對應後端功能已完成。
 
-## 7. 前端整合指引（待實作）
+## 7. 前端整合指引
 
-- 帳號模組尚未串接時，保留公開器材功能、明確顯示登入及受保護功能尚未可用。
-- 整合後，角色與 permission 由可信身分介面取得，用於控制導航、頁面及操作按鈕。無讀取權限時不得發送管理讀取請求；讀取與操作權限各自判斷。
+- 預設未配置帳號時保留公開器材功能；選用帳號 overlay 以 GET /api/v1/auth/me 顯示登入態、帳戶與登出入口。
+- 身分摘要只供 UI 使用；管理預覽與入口仍可能顯示，後端拒絕不具權限的請求。進一步依權限隱藏導航、避免無權限的讀取請求屬 UI 改善，不是已驗證的授權邊界。讀取與操作權限各自判斷。
 - 未知登入狀態不得預設為 Admin 或 Owner；頁面 hash、URL、localStorage 或隱藏按鈕不是授權憑據。
 - 401 提示登入；403 提示權限不足／停用；503 提示驗證服務不可用；404 本人資源統一提示找不到；409 提示衝突並依 error_code 處理。操作失敗不顯示虛假的已借出／已歸還／已付款狀態。
 - 登出、帳號停用或權限變更後，應清除前端敏感資料並重新驗證。後端每次受保護請求仍須獨立檢查。
-- 不自行新增假 token、固定管理員或測試認證捷徑。真實憑證傳遞與跨服務安全方式須完成帳號契約後再實作。
+- 不自行新增假 token、固定管理員或測試認證捷徑。實際 cookie 與 private API 契約見 [帳號整合文件](../../account-service/INTEGRATION.md)。
 
 ## 8. 驗證及回歸檢查
 
-下列是契約驗證清單，不代表本文件建立時重新執行過測試：
+下列為持續回歸清單。Phase 9.8 已完成全部既有 CI 測試及模擬 Sheets 的 191 項 HTTP E2E 斷言；本清單不代表真實 Sheets 已驗收：
 
 - [ ] 公開 API 不需要 AuthProvider，且不揭露隱藏器材或私人租借資料。
 - [ ] provider 不可用、未登入、停用、角色不符及缺權限各回對應的錯誤。
@@ -222,8 +223,9 @@ Owner 也必須遵守這些條件。權限不等於資料庫任意更新能力�
 - [ ] 每個角色的本人查詢及取消均只能操作自己的訂單；別人的訂單與不存在一致回 404。
 - [ ] 新外部身分映射不儲存外部密碼，username 衝突時拒絕。
 - [ ] 檢查人、租借人及需記錄的操作者由可信身分取得，不接受 client 偽造。
-- [ ] 帳號整合後再驗證真實登入、停用、登出、權限撤銷與主次權限行為。
+- [x] 模擬 Sheets 的 Django 登入、停用、登出、權限撤銷與主次權限行為端對端驗證。
+- [ ] 真實 Sheets 及正式部署驗收。
 
 既有測試位置：backend/tests/test_auth.py、test_equipment_units_api.py、test_bookings_api.py、test_admin_bookings_api.py、test_booking_service.py、test_booking_query_service.py、test_booking_cancel_service.py、test_admin_booking_service.py、test_checkout_service.py、test_return_service.py、test_inspection_service.py、test_maintenance_service.py。
 
-文件維護時需比對 API.md、OpenAPI 路由及實際 dependency/service；新增端點或調整 permission 時同步更新矩陣與測試。正式登入驗證前，不應把模擬身分測試通過視為帳號整合完成。
+文件維護時需比對 API.md、OpenAPI 路由及實際 dependency/service；新增端點或調整 permission 時同步更新矩陣與測試。模擬 Sheets 的實際登入流程已驗證，不代表真實 Sheets 或正式部署驗收完成。

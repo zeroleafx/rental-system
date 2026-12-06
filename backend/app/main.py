@@ -8,6 +8,7 @@ from app.database import engine
 
 from app.routers import (
     admin_bookings,
+    auth_session,
     availability,
     bookings,
     equipment,
@@ -33,6 +34,7 @@ app = FastAPI(
 )
 
 
+app.include_router(auth_session.router)
 app.include_router(equipment.router)
 
 app.include_router(equipment_units.router)

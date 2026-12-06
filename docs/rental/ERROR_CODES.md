@@ -1,6 +1,6 @@
 # 租借管理錯誤代碼規格
 
-基準：feature/rental-management commit ecf5ba9。以已提供的 Router、Service、Auth dependency 原始碼為準；搭配 [API.md](API.md)、[PERMISSIONS.md](PERMISSIONS.md)、[STATE_TRANSITIONS.md](STATE_TRANSITIONS.md)。
+基準：feature/rental-management，Phase 9.8 已驗證程式碼快照（租借業務錯誤沿用 ecf5ba9）。以已提供的 Router、Service、Auth dependency 原始碼為準；搭配 [API.md](API.md)、[PERMISSIONS.md](PERMISSIONS.md)、[STATE_TRANSITIONS.md](STATE_TRANSITIONS.md)。
 
 ## 1. 回應約定
 
@@ -15,13 +15,13 @@ Auth dependency 的 HTTPException 由對應 router 展平，details 為 null；�
 | HTTP | 意義 | 前端處理 |
 |---|---|---|
 | 401 | 未登入 | 提示登入，不自動重送寫入 |
-| 403 | 未啟用或缺權限 | 提示原因、重新確認權限，不以 UI 繞過 |
+| 403 | 未啟用、缺權限或 cookie 寫入來源不符 | 提示原因、重新確認權限，不以 UI 繞過 |
 | 404 | 資源不存在或私人訂單非本人 | 顯示找不到，不透露他人訂單 |
 | 409 | 業務狀態、資料或交易衝突 | 保留輸入、重新讀取相關資料；必要時人工核對 |
 | 422 | 格式／參數不合規 | 顯示提示並修正輸入 |
 | 503 | AuthProvider 不可用 | 提示服務未就緒或暫時不可用，不當成未登入 |
 
-目前預設 UnavailableAuthProvider，因此受保護 API 可能直接回 503，並非路由未實作。
+未配置帳號時保留 UnavailableAuthProvider（503）；已配置的 DjangoAuthProvider 依有效 session、帳號啟用與服務狀態回 401／403／503。GET /api/v1/auth/me 的已處理認證錯誤有 Cache-Control: no-store。Django 私有 service_forbidden（403）由 FastAPI 視為 authentication_unavailable（503），不是瀏覽器管理權限錯誤。
 
 ## 2. 錯誤代碼索引
 
@@ -38,7 +38,7 @@ Auth dependency 的 HTTPException 由對應 router 展平，details 為 null；�
 | error_code | 程式訊息（亦說明觸發原因） | 來源 |
 |---|---|---|
 | `account_inactive` | 此帳號尚未啟用；此帳號已停用 | `dependencies.py`, `inspection_service.py`, `maintenance_service.py`, `rental_service.py` |
-| `permission_denied` | 只有顧客可以建立租借預約；您沒有執行此操作的權限；您的角色無法執行此操作；沒有執行此器材檢查操作的權限；沒有執行此租借操作的權限；沒有恢復器材出租的權限；沒有查看租借訂單的權限 | `dependencies.py`, `inspection_service.py`, `maintenance_service.py`, `rental_service.py` |
+| `permission_denied` | 無法驗證操作來源；只有顧客可以建立租借預約；您沒有執行此操作的權限；您的角色無法執行此操作；沒有執行此器材檢查操作的權限；沒有執行此租借操作的權限；沒有恢復器材出租的權限；沒有查看租借訂單的權限 | `dependencies.py`, `inspection_service.py`, `maintenance_service.py`, `rental_service.py` |
 
 ### 404
 
@@ -173,4 +173,4 @@ invalid_payment_amount、invalid_provider_trade_no、payment_not_found、payment
 
 ## 5. 維護與驗證
 
-本文件從提供的原始碼抽取固定 status/code 與訊息（含 router JSONResponse），彙整動態身分映射訊息及轉拋行為。修改錯誤契約時同步更新 API 與前端文件、相關測試；本次未重新執行後端測試。
+本文件從提供的原始碼抽取固定 status/code 與訊息（含 router JSONResponse），彙整動態身分映射訊息及轉拋行為。修改錯誤契約時同步更新 API 與前端文件、相關測試；Phase 9.8 已完成完整後端回歸與隔離跨服務認證測試；Phase 9.9 僅更新文件，未改動業務程式。

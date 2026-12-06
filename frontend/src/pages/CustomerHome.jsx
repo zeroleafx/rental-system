@@ -2,7 +2,7 @@ import React from 'react';
 import heroCamera from './photos/sony-a7-iv.jpg';
 import StoreInformation from './StoreInformation.jsx';
 
-export default function CustomerHome({ onPending }) {
+export default function CustomerHome({ onPending, accountLink }) {
   return <>
     <section className="camera-hero" aria-labelledby="camera-hero-heading">
       <div className="camera-hero-copy">
@@ -35,7 +35,9 @@ export default function CustomerHome({ onPending }) {
         <article className="service-card">
           <h3>個人帳戶</h3>
           <p>登入後管理個人資料與預約。</p>
-          <button type="button" onClick={() => onPending('帳號模組')}>功能準備中</button>
+          {accountLink
+            ? <a className="service-link" href={accountLink}>前往個人帳戶 <span aria-hidden="true">↗</span></a>
+            : <button type="button" onClick={() => onPending('帳號服務')}>帳號服務暫不可用</button>}
         </article>
       </div>
     </section>

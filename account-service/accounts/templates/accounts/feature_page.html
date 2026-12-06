@@ -1,0 +1,38 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}{{ title }} - OrderSys{% endblock %}
+
+{% block content %}
+<h1>{{ title }}</h1>
+<p>這是用來測試管理員主要權限與次要操作權限的展示頁面。</p>
+
+{% if message %}<p role="status">{{ message }}</p>{% endif %}
+
+{% if actions %}
+    <h2>可測試操作</h2>
+    <ul>
+        {% for action in actions %}
+            <li>
+                {{ action.label }}
+                {% if action.allowed %}
+                    <form method="post" style="display:inline;">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="{{ action.key }}">
+                        <button type="submit">執行測試</button>
+                    </form>
+                {% else %}
+                    <span>（尚未授權）</span>
+                {% endif %}
+            </li>
+        {% endfor %}
+    </ul>
+{% else %}
+    <p>已通過日誌查詢主要權限檢查。</p>
+{% endif %}
+
+{% if request.session.role == "Owner" %}
+    <p><a href="{% url 'owner_dashboard' %}">返回 Owner 後台</a></p>
+{% else %}
+    <p><a href="{% url 'admin_dashboard' %}">返回 Admin 後台</a></p>
+{% endif %}
+{% endblock %}
