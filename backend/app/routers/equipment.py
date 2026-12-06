@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, BeforeValidator, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -51,7 +51,17 @@ class EquipmentRoute(APIRoute):
 
 router = APIRouter(prefix="/api/v1/equipment", tags=["equipment"], route_class=EquipmentRoute)
 DatabaseSession = Annotated[Session, Depends(get_db)]
-EquipmentId = Annotated[int, Path(ge=1, le=2**63 - 1)]
+
+
+def validate_equipment_id(value: str) -> str:
+    if not (value.isascii() and value.isdecimal()):
+        raise ValueError("Equipment ID must contain only digits")
+    return value
+
+
+EquipmentId = Annotated[
+    int, Path(ge=1, le=2**63 - 1), BeforeValidator(validate_equipment_id)
+]
 
 
 @router.get("", response_model=list[EquipmentRead])
