@@ -6,16 +6,25 @@ export default function EquipmentAvailability() {
 
   function confirmPeriod(event) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const start = fields.get('start_at');
-    const end = fields.get('end_at');
+    const start = event.currentTarget.elements.namedItem('start_at');
+    const end = event.currentTarget.elements.namedItem('end_at');
+    const startTime = start.valueAsNumber;
+    const endTime = end.valueAsNumber;
 
-    if (new Date(end) <= new Date(start)) {
-      setFeedback({ error: true });
+    if (!Number.isFinite(startTime) || !Number.isFinite(endTime)) {
+      setFeedback({ error: '請輸入有效的租借起訖時間。' });
       return;
     }
 
-    setFeedback({ start: start.replace('T', ' '), end: end.replace('T', ' ') });
+    if (endTime <= startTime) {
+      setFeedback({ error: '租借結束時間必須晚於開始時間。' });
+      return;
+    }
+
+    setFeedback({
+      start: start.value.replace('T', ' '),
+      end: end.value.replace('T', ' '),
+    });
   }
 
   return (
@@ -35,14 +44,14 @@ export default function EquipmentAvailability() {
           <label>
             <span>租借結束時間</span>
             <input type="datetime-local" name="end_at" required
-              aria-invalid={feedback?.error || undefined}
+              aria-invalid={Boolean(feedback?.error) || undefined}
               aria-describedby={feedback?.error ? 'rental-period-error' : undefined} />
           </label>
         </div>
         <button className="primary" type="submit">確認時段</button>
         {feedback?.error && (
           <p id="rental-period-error" className="rental-period-error" role="alert">
-            租借結束時間必須晚於開始時間。
+            {feedback.error}
           </p>
         )}
         {feedback && !feedback.error && (
