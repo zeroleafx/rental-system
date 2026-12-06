@@ -121,3 +121,60 @@
     grid-template-columns: 1fr;
   }
 }
+
+.rental-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.rental-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.rental-help {
+  font-size: 14px;
+  color: #58695e;
+}
+
+.rental-quote {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #e0e5dc;
+}
+
+.rental-review {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 14px;
+}
+
+.rental-review input {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.rental-receipt {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 8px 16px;
+  font-size: 14px;
+}
+
+.rental-receipt dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.equipment-availability button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

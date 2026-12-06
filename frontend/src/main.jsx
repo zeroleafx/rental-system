@@ -4,6 +4,9 @@ import './style.css';
 import CustomerHome from './pages/CustomerHome.jsx';
 import EquipmentDetailPage from './pages/EquipmentDetailPage.jsx';
 import EquipmentListPage from './pages/EquipmentListPage.jsx';
+import MyBookingsPage from './pages/MyBookingsPage.jsx';
+import AdminBookingsPage from './pages/AdminBookingsPage.jsx';
+import EquipmentUnitsPage from './pages/EquipmentUnitsPage.jsx';
 import './rental-theme.css';
 
 function App() {
@@ -14,9 +17,18 @@ function App() {
   const [filters, setFilters] = useState({ query: '', category: '' });
   const isEquipmentDetail = hash.startsWith('#equipment/');
   const equipmentId = isEquipmentDetail ? hash.slice('#equipment/'.length) : '';
+  const isBookingDetail = hash.startsWith('#bookings/');
+  const bookingId = isBookingDetail ? hash.slice('#bookings/'.length) : null;
+  const isAdminBookingDetail = hash.startsWith('#admin/bookings/');
+  const adminBookingId = isAdminBookingDetail ? hash.slice('#admin/bookings/'.length) : null;
+  const isAdminBookings = hash === '#admin/bookings' || isAdminBookingDetail;
+  const isUnitDetail = hash.startsWith('#admin/units/');
+  const unitId = isUnitDetail ? hash.slice('#admin/units/'.length) : null;
+  const isAdminUnits = hash === '#admin/units' || isUnitDetail;
   const view = hash === '#equipment' || isEquipmentDetail
     ? 'equipment'
-    : hash === '#admin' ? 'admin' : 'customer';
+    : hash === '#bookings' || isBookingDetail ? 'bookings'
+      : hash === '#admin' || isAdminBookings || isAdminUnits ? 'admin' : 'customer';
 
   useEffect(() => {
     function updateHash() {
@@ -54,6 +66,7 @@ function App() {
       <nav aria-label="首頁導覽">
         <a href="#" aria-current={view === 'customer' ? 'page' : undefined}>顧客首頁</a>
         <a href="#equipment" aria-current={view === 'equipment' ? 'page' : undefined}>瀏覽器材</a>
+        <a href="#bookings" aria-current={view === 'bookings' ? 'page' : undefined}>我的預約</a>
         <a href="#admin" aria-current={view === 'admin' ? 'page' : undefined}>管理概覽<span className="preview-label">預覽</span></a>
       </nav>
       <button className="login" onClick={() => pending('登入功能')}>登入帳戶 <span aria-hidden="true">↗</span></button>
@@ -63,8 +76,11 @@ function App() {
       {view === 'equipment' && (equipmentId
         ? <EquipmentDetailPage key={equipmentId} equipmentId={equipmentId} />
         : <EquipmentListPage filters={filters} onFiltersChange={setFilters} />)}
+      {view === 'bookings' && <MyBookingsPage key={bookingId ?? 'list'} bookingId={bookingId} />}
       {view === 'customer' && <CustomerHome onPending={pending} />}
-      {view === 'admin' && <section className="dashboard"><div className="section-heading"><div><p className="eyebrow">WORKSPACE OVERVIEW</p><h1>營運概覽</h1></div><span className="draft">版面預覽</span></div><p className="admin-note">此頁是首頁版面預覽，不代表已登入或具備管理權限。統計 API 與權限驗證尚待整合，未載入任何管理資料。</p><div className="metrics">{['訂單總數', '商品品項', '庫存概況', '待處理異常'].map(label => <article key={label}><span>{label}</span><strong>—</strong><small>等待資料介面</small></article>)}</div><div className="dashboard-panels"><section className="chart-panel"><div className="section-heading"><h2>訂單趨勢</h2><span>Plotly · 規劃中</span></div><div className="chart-empty"><span aria-hidden="true">▥</span><h3>讓數據說明每一天</h3><p>接上 Python 統計 API 後，將在此呈現訂單趨勢。</p><small>目前未提供示範數字或真實統計。</small></div></section><section className="integration"><h2>模組整合進度</h2>{['登入與權限', '商品與庫存', '訂單管理', '異常檢核'].map(name => <div key={name}><span>{name}</span><span className="tag">待整合</span></div>)}<p>首頁介面已建立，將隨各模組完成逐步串接。</p></section></div></section>}
+      {isAdminBookings && <AdminBookingsPage key={adminBookingId ?? 'list'} bookingId={adminBookingId} />}
+      {isAdminUnits && <EquipmentUnitsPage key={unitId ?? 'list'} unitId={unitId} />}
+      {view === 'admin' && !isAdminBookings && !isAdminUnits && <section className="dashboard"><div className="section-heading"><div><p className="eyebrow">WORKSPACE OVERVIEW</p><h1>營運概覽</h1></div><span className="draft">版面預覽</span></div><p className="admin-note">此頁是首頁版面預覽，不代表已登入或具備管理權限。統計 API 與權限驗證尚待整合，未載入任何管理資料。</p><p className="admin-bookings-entry"><a className="primary" href="#admin/bookings">進入租借管理</a><a className="primary" href="#admin/units">進入實體器材管理</a></p><div className="metrics">{['訂單總數', '商品品項', '庫存概況', '待處理異常'].map(label => <article key={label}><span>{label}</span><strong>—</strong><small>等待資料介面</small></article>)}</div><div className="dashboard-panels"><section className="chart-panel"><div className="section-heading"><h2>訂單趨勢</h2><span>Plotly · 規劃中</span></div><div className="chart-empty"><span aria-hidden="true">▥</span><h3>讓數據說明每一天</h3><p>接上 Python 統計 API 後，將在此呈現訂單趨勢。</p><small>目前未提供示範數字或真實統計。</small></div></section><section className="integration"><h2>模組整合進度</h2>{['登入與權限', '商品與庫存', '訂單管理', '異常檢核'].map(name => <div key={name}><span>{name}</span><span className="tag">待整合</span></div>)}<p>首頁介面已建立，將隨各模組完成逐步串接。</p></section></div></section>}
       {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="關閉提示">×</button></div>}
     </main>
     <footer><a className="footer-brand" href="#" onClick={() => setNotice('')}>序品 <span>攝影器材租借</span></a><span>專題開發預覽</span></footer>

@@ -26,7 +26,7 @@ export default function EquipmentDetailPage({ equipmentId }) {
             <p className="equipment-description">{equipmentDescription(item) || '目前沒有器材介紹。'}</p>
           </div>
         </div>
-        <EquipmentAvailability />
+        <EquipmentAvailability key={item.equipment_id} equipmentId={item.equipment_id} />
       </> : (
         <div className="equipment-directory-message">
           <h1 id="equipment-detail-heading">器材詳情</h1>

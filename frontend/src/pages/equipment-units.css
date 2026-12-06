@@ -1,0 +1,9 @@
+.equipment-units .unit-field { display: grid; gap: 6px; margin: 12px 0; font-size: 14px; }
+.equipment-units .unit-field input,
+.equipment-units .unit-field select,
+.equipment-units .unit-field textarea { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid #cad2c7; border-radius: 5px; background: #fff; color: #254e3d; font: inherit; }
+.equipment-units .unit-field textarea { resize: vertical; min-height: 80px; }
+.equipment-units .unit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 0 14px; }
+.equipment-units .unit-form { margin-top: 14px; }
+.equipment-units .unit-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+.admin-bookings-entry { display: flex; flex-wrap: wrap; gap: 12px; }

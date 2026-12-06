@@ -1,0 +1,192 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  PAGE_SIZE, bookingStatusLabel, rentalStatusLabel, cancellationAction,
+  cancellationBlocked, cancelMyBooking, getMyBooking, listMyBookings, myBookingErrorMessage,
+} from '../api/myBookingsApi.js';
+import { formatTaipeiTime } from '../api/rentalApi.js';
+import './my-bookings.css';
+
+const money = value => `NT$${value.toLocaleString('zh-TW')}`;
+const time = value => value === null ? '未提供' : formatTaipeiTime(value);
+
+function Status({ status, rental = false }) {
+  return <span className="booking-status">{rental ? rentalStatusLabel(status) : bookingStatusLabel(status)}</span>;
+}
+
+function BookingHeader({ booking }) {
+  return <dl className="booking-facts">
+    <div><dt>預約狀態</dt><dd><Status status={booking.status} /></dd></div>
+    <div><dt>訂單總金額</dt><dd>{money(booking.total_amount)}</dd></div>
+    <div><dt>建立時間</dt><dd>{time(booking.created_at)}</dd></div>
+    <div><dt>付款期限</dt><dd>{time(booking.payment_deadline_at)}</dd></div>
+  </dl>;
+}
+
+function BookingList() {
+  const [offset, setOffset] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState({ loading: true });
+  useEffect(() => {
+    const controller = new AbortController();
+    setState({ loading: true });
+    listMyBookings({ offset, signal: controller.signal }).then(rows => {
+      if (!controller.signal.aborted) setState({ rows });
+    }).catch(error => {
+      if (!controller.signal.aborted) setState({ error });
+    });
+    return () => controller.abort();
+  }, [offset, attempt]);
+
+  function changePage(value) {
+    setState({ loading: true });
+    setOffset(value);
+  }
+  return <>
+    <div className="booking-heading"><h1>我的預約</h1>
+      <button className="booking-secondary" disabled={state.loading} onClick={() => {
+        setState({ loading: true }); setAttempt(n => n + 1);
+      }}>重新整理</button>
+    </div>
+    <p className="booking-muted">登入後只顯示自己的預約。時間皆以台灣時間顯示（UTC+8）。</p>
+    {state.loading && <p role="status">正在查詢預約紀錄…</p>}
+    {state.error && <p className="booking-error" role="alert">{myBookingErrorMessage(state.error)}</p>}
+    {state.rows && <>
+      {state.rows.length === 0 && <p className="booking-card" role="status">
+        {offset ? '這一頁沒有預約紀錄。' : '目前沒有預約紀錄。'}
+        {' '}<a href="#equipment" className="booking-link">瀏覽器材</a>
+      </p>}
+      <div className="booking-list">
+        {state.rows.map(booking => <article key={booking.booking_id} className="booking-card">
+          <h2>{booking.booking_number}</h2>
+          <BookingHeader booking={booking} />
+          <p>租借件數：{booking.rental_count} 件</p>
+          <a className="primary" href={`#bookings/${booking.booking_id}`}>查看預約詳情</a>
+        </article>)}
+      </div>
+    </>}
+    {!state.loading && (state.rows || offset > 0) && (
+      <nav className="booking-actions" aria-label="預約分頁">
+        <button className="booking-secondary" disabled={offset === 0} onClick={() => changePage(Math.max(0, offset - PAGE_SIZE))}>上一頁</button>
+        <span>第 {Math.floor(offset / PAGE_SIZE) + 1} 頁</span>
+        <button className="booking-secondary" disabled={!state.rows || state.rows.length < PAGE_SIZE} onClick={() => changePage(offset + PAGE_SIZE)}>下一頁</button>
+      </nav>
+    )}
+  </>;
+}
+
+function BookingDetail({ bookingId }) {
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState({ loading: true });
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  const busyRef = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    setState({ loading: true });
+    setConfirm(false);
+    getMyBooking(bookingId, { signal: controller.signal }).then(booking => {
+      if (!controller.signal.aborted) setState({ booking });
+    }).catch(error => {
+      if (!controller.signal.aborted) setState({ error });
+    });
+    return () => controller.abort();
+  }, [bookingId, attempt]);
+
+  const booking = state.booking;
+  const action = cancellationAction(booking);
+  const blocked = booking && cancellationBlocked(booking.booking_id);
+  function reload() {
+    if (busyRef.current) return;
+    setConfirm(false);
+    setFeedback(null);
+    setState({ loading: true });
+    setAttempt(n => n + 1);
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!confirm || !action || busyRef.current || blocked) return;
+    busyRef.current = true;
+    setBusy(true);
+    setConfirm(false);
+    setFeedback(null);
+    try {
+      const result = await cancelMyBooking(booking.booking_id);
+      if (!mounted.current) return;
+      setState({ booking: result });
+      setFeedback({ text: result.status === 'cancel_requested'
+        ? '已提出取消申請，尚待審核及退款流程。'
+        : result.status === 'expired' ? '後端確認預約已過期。' : '後端確認預約已取消。' });
+    } catch (error) {
+      if (!mounted.current) return;
+      setFeedback({ error: true, text: myBookingErrorMessage(error, 'cancel') });
+      // Do not display stale private details or allow resubmission before a fresh GET.
+      setState({});
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+  return <>
+    <a className="booking-link" href="#bookings">← 返回我的預約</a>
+    <div className="booking-heading"><h1>預約詳情</h1>
+      <button className="booking-secondary" disabled={busy || state.loading} onClick={reload}>重新查詢</button>
+    </div>
+    {state.loading && <p role="status">正在讀取預約…</p>}
+    {state.error && <p role="alert" className="booking-error">{myBookingErrorMessage(state.error)}</p>}
+    {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'booking-error' : 'booking-card'}>{feedback.text}</p>}
+    {booking && <>
+      <article className="booking-card">
+        <h2>{booking.booking_number}</h2>
+        <BookingHeader booking={booking} />
+        <p className="booking-muted">付款期限不代表付款成功；付款與租借狀態以後端回應為準。</p>
+        {booking.status === 'confirmed' && <p>已確認訂單不代表器材已借出，請查看各租借項目狀態。</p>}
+        {booking.status === 'cancel_requested' && <p>已提出取消申請，尚未釋放器材或完成退款。</p>}
+        {booking.status === 'expired' && <p>付款期限已過；顯示狀態以後端為準，不代表查詢已更新資料庫。</p>}
+      </article>
+      <section className="booking-card">
+        <h2>租借項目（{booking.rentals.length} 件）</h2>
+        {booking.rentals.length === 0 && <p>沒有租借項目。</p>}
+        <div className="booking-list">
+          {booking.rentals.map(rental => <article key={rental.rental_id} className="booking-item">
+            <h3>{rental.equipment_name}</h3>
+            <Status rental status={rental.status} />
+            <dl className="booking-facts">
+              <div><dt>租借開始</dt><dd>{time(rental.start_at)}</dd></div>
+              <div><dt>租借結束</dt><dd>{time(rental.end_at)}</dd></div>
+              <div><dt>計費天數</dt><dd>{rental.rental_days} 天</dd></div>
+              <div><dt>預約時每日租金</dt><dd>{money(rental.daily_rate_at_booking)}</dd></div>
+              <div><dt>此件租金</dt><dd>{money(rental.rental_amount)}</dd></div>
+            </dl>
+          </article>)}
+        </div>
+      </section>
+      {action && <section className="booking-card">
+        <h2>{action === 'request' ? '申請取消預約' : '取消未付款預約'}</h2>
+        <p>{action === 'request' ? '送出取消申請不代表退款或取消完成，需等待審核。' : '後端確認無付款風險後，才會取消預約。'}</p>
+        {blocked && <p role="alert" className="booking-error">本頁面有取消操作處理中或結果未確認。請重新查詢並聯絡管理員，勿再次送出。</p>}
+        <form onSubmit={submit}>
+          <label className="booking-confirm">
+            <input type="checkbox" checked={confirm} disabled={busy || blocked} onChange={e => setConfirm(e.target.checked)} />
+            我已確認要取消這筆預約／提出取消申請。
+          </label>
+          <button className="booking-danger" type="submit" disabled={busy || blocked || !confirm}>
+            {busy ? '送出中…' : action === 'request' ? '確認送出取消申請' : '確認取消預約'}
+          </button>
+        </form>
+      </section>}
+    </>}
+  </>;
+}
+
+export default function MyBookingsPage({ bookingId }) {
+  return <section className="my-bookings" aria-label="我的預約管理">
+    {bookingId === null ? <BookingList /> : <BookingDetail bookingId={bookingId} />}
+  </section>;
+}
