@@ -79,17 +79,31 @@
   font-weight: 600;
 }
 
-.rental-period-fields label {
-  display: grid;
+.rental-period-endpoint {
   min-width: 0;
-  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rental-period-endpoint legend {
+  margin-bottom: 6px;
+  padding: 0;
   font-size: 14px;
   font-weight: 600;
 }
 
-.rental-period-fields input {
+.rental-period-endpoint > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(110px, .55fr);
+  gap: 10px;
+}
+
+.rental-period-fields input,
+.rental-period-fields select {
   width: 100%;
   min-width: 0;
+  min-height: 44px;
   padding: 9px 10px;
   border: 1px solid #aab8ab;
   border-radius: 5px;
@@ -113,6 +127,20 @@
 
 .rental-period-error {
   color: #902f24;
+}
+
+.rental-estimate {
+  margin-bottom: 8px;
+}
+
+.rental-estimate dd {
+  font-size: 18px;
+}
+
+.rental-estimate-note {
+  margin: 0;
+  color: #58695e;
+  font-size: 13px;
 }
 
 @media (max-width: 650px) {
