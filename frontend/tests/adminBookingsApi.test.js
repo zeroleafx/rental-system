@@ -12,7 +12,7 @@ const header = {
 const rental = {
   rental_id: 2, equipment_id: 3, equipment_name: '測試器材', daily_rate_at_booking: 1000,
   rental_amount: 1000, start_at: '2030-01-02T01:00:00Z', end_at: '2030-01-03T01:00:00Z',
-  rental_days: 1, status: 'confirmed',
+  rental_days: 1, rental_hours: null, status: 'confirmed',
 };
 const customer = { user_id: 4, username: 'test-customer' };
 const summary = { ...header, ...customer, rental_count: 1 };

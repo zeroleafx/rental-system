@@ -1,6 +1,7 @@
 import { ApiError, requestJson } from './apiClient.js';
 
 const MAX_QUANTITY = 1000;
+const HOUR_MS = 3600000;
 const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
 const safeInt = (value, min = 0) => Number.isSafeInteger(value) && value >= min;
 const awareTime = value => typeof value === 'string'
@@ -26,14 +27,38 @@ export function buildRentalItem(equipmentId, start, end, quantity, now = Date.no
   if (!safeInt(count, 1) || count > MAX_QUANTITY) throw new Error('租借數量必須為 1 至 1000 的整數。');
   const start_at = taipeiToIso(start);
   const end_at = taipeiToIso(end);
+  if (!start.endsWith(':00') || !end.endsWith(':00')) throw new Error('租借起訖時間必須為台灣時間整點。');
   if (Date.parse(end_at) <= Date.parse(start_at)) throw new Error('租借結束時間必須晚於開始時間。');
   if (Date.parse(start_at) < now) throw new Error('租借開始時間不能早於現在。');
   return { equipment_id: id, quantity: count, start_at, end_at };
 }
 
+function wholeHour(value) {
+  // Date.parse truncates sub-millisecond fractions; reject nonzero seconds explicitly.
+  return Date.parse(value) % HOUR_MS === 0
+    && /T\d{2}:\d{2}(?::00(?:\.0+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value);
+}
+
+function rentalHours(start, end) {
+  return (Date.parse(end) - Date.parse(start)) / HOUR_MS;
+}
+
+export function estimateHourlyPrice(rate, hours, quantity) {
+  if (!safeInt(rate) || !safeInt(hours, 1) || !safeInt(quantity, 1) || quantity > MAX_QUANTITY) return null;
+  const unit = (BigInt(rate) * BigInt(hours) + 12n) / 24n;
+  const total = unit * BigInt(quantity);
+  if (total > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return { rental_hours: hours, estimated_unit_amount: Number(unit), estimated_total_amount: Number(total) };
+}
+
+function priceMatches(rate, hours, unit) {
+  return safeInt(unit) && estimateHourlyPrice(rate, hours, 1)?.estimated_unit_amount === unit;
+}
+
 function cleanItem(item, now = Date.now()) {
   if (!item || !safeInt(item.equipment_id, 1) || !safeInt(item.quantity, 1)
     || item.quantity > MAX_QUANTITY || !awareTime(item.start_at) || !awareTime(item.end_at)
+    || !wholeHour(item.start_at) || !wholeHour(item.end_at)
     || Date.parse(item.start_at) < now || Date.parse(item.end_at) <= Date.parse(item.start_at)) {
     throw new ApiError('validation_error');
   }
@@ -53,7 +78,11 @@ export async function getAvailability(item, { signal } = {}) {
     || result.available_quantity > result.total_units
     || typeof result.can_rent !== 'boolean' || result.can_rent !== (result.available_quantity >= quantity)
     || !safeInt(result.rental_days, 1) || !safeInt(result.daily_rate)
-    || !safeInt(result.estimated_total_amount)) {
+    || result.rental_hours !== rentalHours(start_at, end_at)
+    || result.rental_days !== Math.ceil(result.rental_hours / 24)
+    || !priceMatches(result.daily_rate, result.rental_hours, result.estimated_unit_amount)
+    || !safeInt(result.estimated_total_amount)
+    || BigInt(result.estimated_unit_amount) * BigInt(quantity) !== BigInt(result.estimated_total_amount)) {
     throw new ApiError('invalid_response');
   }
   return result;
@@ -75,7 +104,13 @@ export async function createBooking(items) {
     || result.rentals.length !== clean.reduce((sum, item) => sum + item.quantity, 0)
     || !result.rentals.every(rental => rental && safeInt(rental.rental_id, 1)
       && safeInt(rental.equipment_id, 1) && safeInt(rental.rental_amount)
-      && safeInt(rental.daily_rate_at_booking) && safeInt(rental.rental_days, 1))) {
+      && safeInt(rental.daily_rate_at_booking) && safeInt(rental.rental_days, 1)
+      && priceMatches(rental.daily_rate_at_booking, rental.rental_hours, rental.rental_amount)
+      && rental.rental_days === Math.ceil(rental.rental_hours / 24)
+      && clean.some(item => item.equipment_id === rental.equipment_id
+        && rental.rental_hours === rentalHours(item.start_at, item.end_at)))
+    || result.rentals.reduce((sum, rental) => sum + BigInt(rental.rental_amount), 0n) !== BigInt(result.total_amount)
+    || clean.some(item => result.rentals.filter(rental => rental.equipment_id === item.equipment_id).length !== item.quantity)) {
     throw new ApiError('invalid_response', { uncertain: true });
   }
   return result;

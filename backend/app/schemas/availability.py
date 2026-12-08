@@ -62,6 +62,8 @@ class AvailabilityRead(BaseModel):
     can_rent: bool
 
     rental_days: int
+    rental_hours: int
+    estimated_unit_amount: int
     daily_rate: int
     estimated_total_amount: int
 

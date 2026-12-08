@@ -219,6 +219,8 @@ def test_availability_response_format(client, engine):
         "requested_quantity",
         "can_rent",
         "rental_days",
+        "rental_hours",
+        "estimated_unit_amount",
         "daily_rate",
         "estimated_total_amount",
     }
@@ -446,19 +448,20 @@ def test_equivalent_timezones_api(client, engine):
 
 @pytest.mark.contract
 @pytest.mark.parametrize(
-    "end_at,expected_days",
+    "end_at,expected_days,expected_hours",
     [
-        ("2030-01-10T11:00:00+08:00", 1),
-        ("2030-01-11T10:00:00+08:00", 1),
-        ("2030-01-11T11:00:00+08:00", 2),
-        ("2030-01-12T10:00:00+08:00", 2),
-        ("2030-01-12T11:00:00+08:00", 3),
+        ("2030-01-10T11:00:00+08:00", 1, 1),
+        ("2030-01-11T10:00:00+08:00", 1, 24),
+        ("2030-01-11T11:00:00+08:00", 2, 25),
+        ("2030-01-12T10:00:00+08:00", 2, 48),
+        ("2030-01-12T11:00:00+08:00", 3, 49),
     ],
 )
 def test_price_calculation_api(
     client,
     end_at,
     expected_days,
+    expected_hours,
 ):
 
     response = query_availability(
@@ -472,9 +475,11 @@ def test_price_calculation_api(
     data = response.json()
 
     assert data["rental_days"] == expected_days
+    assert data["rental_hours"] == expected_hours
+    assert data["estimated_unit_amount"] == expected_hours * 25
 
     assert data["estimated_total_amount"] == (
-        expected_days * 600 * 2
+        expected_hours * 25 * 2
     )
 
 

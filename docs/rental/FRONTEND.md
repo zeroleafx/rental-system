@@ -48,14 +48,10 @@ async function api(path, { method = 'GET', body, signal } = {}) {
 
 ### 時間
 
-datetime-local 不含時區。若 UI 採使用者電腦的本地時區，轉成 ISO UTC：
+租借表單使用日期與 00–23 整點選單，固定台灣時間，最少 1 小時。使用 rentalApi.js 的 taipeiToIso 明確轉換：
 
 ```js
-function localToIso(value) {
-  const d = new Date(value);
-  if (!value || Number.isNaN(d.getTime())) throw new Error('時間格式錯誤');
-  return d.toISOString();
-}
+import { taipeiToIso } from './api/rentalApi.js';
 ```
 
 必須明示表單時區；若店家固定台灣時區，應以明確 Asia/Taipei／+08:00 的轉換方式處理，而非假定瀏覽器永遠在台灣。開始時間不得早於伺服器現在時間，結束須晚於開始。顯示時間用 Intl.DateTimeFormat 指定所需時區。期限倒數僅供提示，逾期及可否付款以後端最新結果為準。
@@ -66,8 +62,8 @@ GET /api/v1/equipment/{equipment_id}/availability，參數 start_at、end_at、q
 
 ```js
 const query = new URLSearchParams({
-  start_at: localToIso(start),
-  end_at: localToIso(end),
+  start_at: taipeiToIso(start),
+  end_at: taipeiToIso(end),
   quantity: String(quantity),
 });
 const result = await api(
@@ -81,7 +77,10 @@ const result = await api(
 | available_quantity | 所選區間可用件數 |
 | can_rent | 是否滿足本次要求 |
 | requested_quantity | 本次查詢件數 |
-| rental_days、daily_rate、estimated_total_amount | 估價摘要 |
+| rental_hours、daily_rate、estimated_unit_amount、estimated_total_amount | 小時計價摘要 |
+| rental_days | 相容欄位，不作為新訂單計費依據 |
+
+整點選擇時可使用同公式即時試算（標明尚未查詢庫存）；正式估價採後端回傳值，每件四捨五入至元後乘件數；前端驗證一致性，不送出自訂金額。歷史訂單以 rental_hours=null 辨識舊制並顯示原始金額。
 
 200 且 can_rent=false 是正常結果；非上架型號 404。表單異動時清除舊結果或標示已過期；舊請求不能覆蓋新查詢，採 AbortController 或序號控制。查詢不保留庫存，送出預約仍可能 409。
 

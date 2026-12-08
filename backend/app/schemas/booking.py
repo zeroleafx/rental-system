@@ -104,6 +104,7 @@ class RentalRead(BaseModel):
     end_at: datetime
 
     rental_days: int
+    rental_hours: int | None = None
     rental_amount: int
 
     status: str

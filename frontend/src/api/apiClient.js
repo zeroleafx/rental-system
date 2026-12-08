@@ -14,7 +14,7 @@ const knownRejections = new Map([
   [404, new Set(['equipment_not_found'])],
   [409, new Set(['insufficient_inventory', 'user_identity_conflict'])],
   [422, new Set(['validation_error', 'invalid_quantity', 'invalid_rental_period',
-    'rental_start_in_past', 'timezone_required', 'booking_amount_too_large'])],
+    'rental_start_in_past', 'rental_hour_required', 'timezone_required', 'booking_amount_too_large'])],
   [503, new Set(['authentication_unavailable'])],
 ]);
 
@@ -83,6 +83,7 @@ const messages = {
   validation_error: '資料格式不符，請確認時段及數量。',
   invalid_quantity: '租借數量必須介於 1 至 1000。',
   rental_start_in_past: '開始時間已經過去，請重新選擇。',
+  rental_hour_required: '租借起訖時間必須為台灣時間整點。',
   invalid_rental_period: '租借結束時間必須晚於開始時間。',
   timezone_required: '租借時間缺少時區，請重新選擇。',
   booking_amount_too_large: '訂單總金額超過系統允許範圍。',

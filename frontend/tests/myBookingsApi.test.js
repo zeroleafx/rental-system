@@ -15,7 +15,7 @@ const header = {
 const rental = {
   rental_id: 1, equipment_id: 1, equipment_name: '測試相機', daily_rate_at_booking: 1200,
   start_at: '2099-01-10T02:00:00Z', end_at: '2099-01-11T02:00:00Z',
-  rental_days: 1, rental_amount: 1200, status: 'pending',
+  rental_days: 1, rental_hours: null, rental_amount: 1200, status: 'pending',
 };
 const detail = (id = 1, status = 'pending_payment', rentalStatus = 'pending') => ({
   ...header, booking_id: id, status, rentals: [{ ...rental, status: rentalStatus }],

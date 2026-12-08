@@ -1,6 +1,5 @@
 
 from datetime import timedelta, timezone
-from math import ceil
 from uuid import uuid4
 
 from sqlalchemy import select, func, or_
@@ -222,15 +221,12 @@ def create_booking(
 
             # 8. 計算租借金額
 
-            duration = end_at - start_at
-
-            rental_days = ceil(
-                duration.total_seconds() / 86400
-            )
-
             daily_rate = equipment.daily_rate
-
-            rental_amount = daily_rate * rental_days
+            rental_hours, rental_days, rental_amount, _ = (
+                availability_service.calculate_rental_price(
+                    daily_rate, start_at, end_at, item.quantity,
+                )
+            )
 
             for unit in selected_units:
 
@@ -244,6 +240,7 @@ def create_booking(
                     "start_at": start_at,
                     "end_at": end_at,
                     "rental_days": rental_days,
+                    "rental_hours": rental_hours,
                     "rental_amount": rental_amount,
                 })
 
@@ -288,6 +285,7 @@ def create_booking(
                 start_at=record["start_at"],
                 end_at=record["end_at"],
                 rental_days=record["rental_days"],
+                rental_hours=record["rental_hours"],
                 rental_amount=record["rental_amount"],
                 status="pending",
                 created_at=now,
@@ -311,6 +309,7 @@ def create_booking(
                         tzinfo=timezone.utc
                     ),
                     rental_days=rental.rental_days,
+                    rental_hours=rental.rental_hours,
                     rental_amount=rental.rental_amount,
                     status=rental.status,
                 )
@@ -1133,6 +1132,7 @@ def build_booking_detail(
                     rental.end_at
                 ),
                 rental_days=rental.rental_days,
+                rental_hours=rental.rental_hours,
                 rental_amount=rental.rental_amount,
                 status=rental_status,
             )
@@ -1823,6 +1823,7 @@ def get_admin_booking(
                     rental.end_at
                 ),
                 rental_days=rental.rental_days,
+                rental_hours=rental.rental_hours,
                 rental_amount=rental.rental_amount,
                 status=rental_status,
             )

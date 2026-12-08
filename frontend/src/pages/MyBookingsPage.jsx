@@ -160,7 +160,7 @@ function BookingDetail({ bookingId }) {
             <dl className="booking-facts">
               <div><dt>租借開始</dt><dd>{time(rental.start_at)}</dd></div>
               <div><dt>租借結束</dt><dd>{time(rental.end_at)}</dd></div>
-              <div><dt>計費天數</dt><dd>{rental.rental_days} 天</dd></div>
+              <div><dt>計費期間</dt><dd>{rental.rental_hours == null ? `${rental.rental_days} 天（舊制）` : `${rental.rental_hours} 小時`}</dd></div>
               <div><dt>預約時每日租金</dt><dd>{money(rental.daily_rate_at_booking)}</dd></div>
               <div><dt>此件租金</dt><dd>{money(rental.rental_amount)}</dd></div>
             </dl>

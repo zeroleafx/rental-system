@@ -558,8 +558,9 @@ def test_rental_day_calculation(
         expected_days
     )
 
+    assert result.rentals[0].rental_hours == hours
     assert result.total_amount == (
-        expected_days * 600
+        hours * 25
     )
 
 
@@ -1171,3 +1172,61 @@ def test_protected_rental_fields_rejected(
     with pytest.raises(ValidationError):
 
         BookingCreate(items=[item])
+
+
+@pytest.mark.parametrize("rate,hours,unit_amount", [
+    (0, 1, 0), (1, 1, 0), (12, 1, 1), (1000, 1, 42),
+    (1000, 3, 125), (1000, 25, 1042), (1000, 49, 2042),
+])
+def test_hourly_quote_matches_booking_and_storage(engine, rate, hours, unit_amount):
+    add_unit(engine, "CAM-001")
+    add_unit(engine, "CAM-002")
+    start_at = datetime.fromisoformat(START)
+    end_at = start_at + timedelta(hours=hours)
+    with Session(engine) as db:
+        db.get(Equipment, 1).daily_rate = rate
+        db.commit()
+        quote = availability_service.check_availability(db, 1, start_at, end_at, 2)
+    result = submit_booking(engine, make_booking_data(
+        quantity=2, start_at=start_at.isoformat(), end_at=end_at.isoformat(),
+    ))
+    assert quote["rental_hours"] == hours
+    assert quote["estimated_unit_amount"] == unit_amount
+    assert quote["estimated_total_amount"] == result.total_amount == unit_amount * 2
+    assert all(r.rental_hours == hours and r.rental_amount == unit_amount for r in result.rentals)
+    stored = get_rentals(engine, result.booking_id)
+    assert all(r.rental_hours == hours and r.rental_amount == unit_amount for r in stored)
+
+
+@pytest.mark.parametrize("start,end", [
+    ("2030-01-10T10:01:00+08:00", "2030-01-10T12:00:00+08:00"),
+    ("2030-01-10T10:00:00+08:00", "2030-01-10T11:00:01+08:00"),
+    ("2030-01-10T10:00:00.000001+08:00", "2030-01-10T11:00:00+08:00"),
+    ("2030-01-10T10:00:00+05:30", "2030-01-10T11:00:00+05:30"),
+])
+def test_hourly_rejects_non_whole_taiwan_endpoints(engine, start, end):
+    add_unit(engine)
+    with Session(engine) as db, pytest.raises(availability_service.AvailabilityServiceError) as error:
+        availability_service.check_availability(db, 1, datetime.fromisoformat(start), datetime.fromisoformat(end))
+    assert error.value.error_code == "rental_hour_required"
+    with pytest.raises(BookingServiceError) as error:
+        submit_booking(engine, make_booking_data(start_at=start, end_at=end))
+    assert error.value.error_code == "rental_hour_required"
+    assert count_records(engine, Booking) == count_records(engine, Rental) == 0
+
+
+def test_hourly_quote_and_booking_reject_integer_overflow(engine):
+    add_unit(engine)
+    add_unit(engine, "CAM-002")
+    with Session(engine) as db:
+        db.get(Equipment, 1).daily_rate = 2**63 - 1
+        db.commit()
+        with pytest.raises(availability_service.AvailabilityServiceError) as error:
+            availability_service.check_availability(
+                db, 1, datetime.fromisoformat(START), datetime.fromisoformat(END), 2,
+            )
+    assert error.value.error_code == "booking_amount_too_large"
+    with pytest.raises(BookingServiceError) as error:
+        submit_booking(engine, make_booking_data(quantity=2))
+    assert error.value.error_code == "booking_amount_too_large"
+    assert count_records(engine, Booking) == 0

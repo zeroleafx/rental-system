@@ -108,7 +108,7 @@ Auth dependency 的 HTTPException 由對應 router 展平，details 為 null；�
 
 | error_code | 程式訊息（亦說明觸發原因） | 來源 |
 |---|---|---|
-| `booking_amount_too_large` | 訂單總金額超過系統允許範圍 | `rental_service.py` |
+| `booking_amount_too_large` | 訂單總金額超過系統允許範圍 | `rental_service.py`, `availability_service.py` |
 | `invalid_asset_tag` | 器材編號必須為 1 至 100 個字元 | `equipment_unit_service.py` |
 | `invalid_booking_status` | 無效的訂單狀態 | `rental_service.py` |
 | `invalid_keyword` | 搜尋關鍵字過長 | `rental_service.py` |
@@ -118,6 +118,7 @@ Auth dependency 的 HTTPException 由對應 router 展平，details 為 null；�
 | `invalid_provider_trade_no` | 金流交易編號格式錯誤 | `payment_confirmation_service.py` |
 | `invalid_quantity` | 租借數量必須介於 1 至 1000 | `availability_service.py` |
 | `invalid_rental_period` | 租借結束時間必須晚於開始時間 | `availability_service.py` |
+| `rental_hour_required` | 租借起訖時間必須為台灣時間整點 | `availability_service.py` |
 | `rental_start_in_past` | 租借開始時間不能早於現在 | `availability_service.py` |
 | `timezone_required` | 租借時間必須包含時區 | `availability_service.py` |
 | `validation_error` | 器材編號必須是有效的正整數；器材資料格式錯誤；租借查詢資料格式錯誤；預約資料格式錯誤 | `availability.py`, `bookings.py`, `equipment.py`, `equipment_units.py` |

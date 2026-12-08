@@ -786,6 +786,7 @@ def test_admin_detail_response_fields(api):
         "start_at",
         "end_at",
         "rental_days",
+        "rental_hours",
         "rental_amount",
         "status",
         "unit_id",

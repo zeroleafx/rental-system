@@ -1,6 +1,5 @@
 
 from datetime import datetime, timezone
-from math import ceil
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
@@ -92,6 +91,24 @@ def validate_rental_period(
             "rental_start_in_past",
             "租借開始時間不能早於現在",
         )
+
+    if any(value.minute or value.second or value.microsecond for value in (start_at, end_at)):
+        raise AvailabilityServiceError(
+            422, "rental_hour_required", "租借起訖時間必須為台灣時間整點",
+        )
+
+
+def calculate_rental_price(daily_rate, start_at, end_at, quantity=1):
+    """Price one physical unit, round half up to TWD, then multiply by quantity."""
+    duration = end_at - start_at
+    hours = duration.days * 24 + duration.seconds // 3600
+    unit_amount = (daily_rate * hours + 12) // 24
+    total = unit_amount * quantity
+    if total > 2**63 - 1:
+        raise AvailabilityServiceError(
+            422, "booking_amount_too_large", "訂單總金額超過系統允許範圍",
+        )
+    return hours, (hours + 23) // 24, unit_amount, total
 
 
 def get_listed_equipment(
@@ -287,16 +304,8 @@ def check_availability(
 
     available_quantity = len(available_units)
 
-    duration = end_at - start_at
-
-    rental_days = ceil(
-        duration.total_seconds() / 86400
-    )
-
-    estimated_total_amount = (
-        equipment.daily_rate
-        * rental_days
-        * quantity
+    rental_hours, rental_days, unit_amount, estimated_total_amount = (
+        calculate_rental_price(equipment.daily_rate, start_at, end_at, quantity)
     )
 
     return {
@@ -319,6 +328,8 @@ def check_availability(
         "can_rent": available_quantity >= quantity,
 
         "rental_days": rental_days,
+        "rental_hours": rental_hours,
+        "estimated_unit_amount": unit_amount,
 
         "daily_rate": equipment.daily_rate,
 

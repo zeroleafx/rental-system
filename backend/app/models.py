@@ -199,6 +199,7 @@ class Rental(Base):
     __table_args__ = (
         CheckConstraint("daily_rate_at_booking >= 0", name="ck_rentals_daily_rate"),
         CheckConstraint("rental_days >= 1", name="ck_rentals_days"),
+        CheckConstraint("rental_hours IS NULL OR rental_hours >= 1", name="ck_rentals_hours"),
         CheckConstraint("rental_amount >= 0", name="ck_rentals_amount"),
         CheckConstraint("start_at < end_at", name="ck_rentals_time_range"),
         CheckConstraint(
@@ -214,6 +215,7 @@ class Rental(Base):
     start_at: Mapped[datetime] = mapped_column(DateTime)
     end_at: Mapped[datetime] = mapped_column(DateTime)
     rental_days: Mapped[int] = mapped_column(Integer)
+    rental_hours: Mapped[int | None] = mapped_column(Integer)
     rental_amount: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(
         String(30), default="pending", server_default="pending"

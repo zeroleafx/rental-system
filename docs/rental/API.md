@@ -157,6 +157,8 @@ AvailabilityRead：
   "requested_quantity": 2,
   "can_rent": true,
   "rental_days": 1,
+  "rental_hours": 24,
+  "estimated_unit_amount": 1000,
   "daily_rate": 1000,
   "estimated_total_amount": 2000
 }
@@ -165,7 +167,7 @@ AvailabilityRead：
 - total_units 包含該型號所有實體器材（含維護與退役）；不等於可出租庫存。
 - available_quantity 為該區間通過狀態及占用檢查的實體件數。只有 unit_status=available 才可能被分配。
 - 重疊使用半開區間 `[start_at, end_at)`；相接但不重疊的預約可以共用同一器材。有效的待付款及其他仍占用設備的租借會阻擋分配；已借出的器材即使訂單狀態異常，只要時段重疊也會阻擋；已借出且 end_at ≤ now 的器材持續阻擋所有新時段。
-- rental_days = ceil(租借秒數 / 86400)，不足一天按一天計。estimated_total_amount = daily_rate × rental_days × requested_quantity。
+- Phase 11.5：台灣時間起訖皆須整點，最少 1 小時。rental_hours 為實際小時數；estimated_unit_amount = (daily_rate × rental_hours + 12) // 24（非負整數四捨五入至元）；estimated_total_amount = estimated_unit_amount × requested_quantity。rental_days = ceil(rental_hours / 24) 僅保留相容欄位，不再作為新訂單的計價依據。
 - 庫存不足或零庫存仍為 200，can_rent=false；估價仍依要求件數計算。
 - 查詢不保留庫存，也不鎖定日租金，建立預約時後端會重新驗證並計價。
 - 不存在／未上架為 404；輸入格式、無效時段或過去開始時間為 422。
@@ -280,12 +282,15 @@ BookingRead 例：
       "start_at": "2030-01-10T02:00:00Z",
       "end_at": "2030-01-11T02:00:00Z",
       "rental_days": 1,
+      "rental_hours": 24,
       "rental_amount": 1000,
       "status": "pending"
     }
   ]
 }
 ```
+
+舊訂單 rental_hours=null，保留原本 rental_days、daily_rate_at_booking 與 rental_amount，不重新計價。新訂單 rental_hours 為計費時數，付款與退款仍以已儲存金額為準。
 
 booking_number 格式由服務產生，不應由前端自行組合或解析。payment_deadline_at 可以是 null。
 
@@ -497,7 +502,8 @@ rental_id、notes、usage_days_since_service 及 maintenance_cycle 可為 null�
 | RentalRead | start_at、end_at | datetime string |
 | AdminBookingRead / AdminBookingSummary | user_id、username | integer、string |
 | AdminRentalRead | unit_id、asset_tag、unit_status | integer、string、string |
-| AvailabilityRead | equipment_id、total_units、available_quantity、requested_quantity、rental_days、daily_rate、estimated_total_amount | integer |
+| RentalRead | rental_hours | integer 或 null（舊制） |
+| AvailabilityRead | equipment_id、total_units、available_quantity、requested_quantity、rental_days、rental_hours、daily_rate、estimated_unit_amount、estimated_total_amount | integer |
 | AvailabilityRead | start_at、end_at、can_rent | datetime string、datetime string、boolean |
 | RentalEventRead | event_id、rental_id、booking_id、unit_id | integer |
 | RentalEventRead | asset_tag、event_type、occurred_at | string、string、datetime string |

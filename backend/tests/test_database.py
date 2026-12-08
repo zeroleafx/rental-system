@@ -293,7 +293,7 @@ def test_identity_downgrade_rejects_passwordless_users(tmp_path):
 
                 # 如果原本是 0005，
                 # 確認維護週期欄位沒有因降級失敗而消失
-                if original_revision in ("0005_maintenance_cycle", "0006_maintenance_records"):
+                if original_revision in ("0005_maintenance_cycle", "0006_maintenance_records", "0007_hourly_rental_pricing"):
 
                     unit_columns = {
                         column["name"]

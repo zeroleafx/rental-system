@@ -669,7 +669,8 @@ def test_legacy_inspection_cannot_release(
     upgraded_database,
 ):
 
-    engine, _ = upgraded_database
+    engine, config = upgraded_database
+    command.upgrade(config, "head")
 
     with Session(engine) as db:
 
@@ -700,7 +701,8 @@ def test_new_inspection_after_migration(
 
     from app.services import availability_service
 
-    engine, _ = upgraded_database
+    engine, config = upgraded_database
+    command.upgrade(config, "head")
 
     # 讓新檢查時間確實晚於舊紀錄
     # 及 Migration 建立的維護開始時間
@@ -876,10 +878,39 @@ def test_empty_database_round_trip(
                 text("PRAGMA foreign_key_check")
             ).all()
 
-        assert revision == "0006_maintenance_records"
+        assert revision == "0007_hourly_rental_pricing"
         assert integrity == "ok"
         assert violations == []
 
     finally:
 
         engine.dispose()
+
+
+def test_hourly_migration_preserves_legacy_amounts(legacy_database):
+    engine, config = legacy_database
+    command.upgrade(config, "0006_maintenance_records")
+    # Legacy 25-hour order was billed for two days; migration must not reprice it.
+    with engine.begin() as c:
+        c.execute(text("UPDATE rentals SET end_at='2029-12-02 01:00:00' WHERE rental_id=1"))
+    command.upgrade(config, "head")
+    command.check(config)
+    with engine.connect() as c:
+        assert c.execute(text(
+            "SELECT rental_days, rental_hours, rental_amount, daily_rate_at_booking FROM rentals"
+        )).one() == (2, None, 1200, 600)
+        assert c.scalar(text("SELECT total_amount FROM bookings")) == 1200
+        assert c.scalar(text("SELECT amount FROM payments")) == 1200
+        assert c.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+    with pytest.raises(IntegrityError), engine.begin() as c:
+        c.execute(text("UPDATE rentals SET rental_hours=0 WHERE rental_id=1"))
+    command.downgrade(config, "0006_maintenance_records")
+    command.upgrade(config, "head")
+    with engine.begin() as c:
+        c.execute(text("UPDATE rentals SET rental_hours=25 WHERE rental_id=1"))
+    with pytest.raises(RuntimeError, match="hourly rental history exists"):
+        command.downgrade(config, "0006_maintenance_records")
+    with engine.connect() as c:
+        assert c.scalar(text("SELECT rental_hours FROM rentals")) == 25
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0007_hourly_rental_pricing"
+        assert c.exec_driver_sql("PRAGMA integrity_check").scalar_one() == "ok"

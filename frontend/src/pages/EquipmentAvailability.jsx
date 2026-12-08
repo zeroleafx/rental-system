@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiErrorMessage } from '../api/apiClient.js';
-import { buildRentalItem, createBooking, formatTaipeiTime, getAvailability } from '../api/rentalApi.js';
+import { buildRentalItem, createBooking, estimateHourlyPrice, formatTaipeiTime, getAvailability } from '../api/rentalApi.js';
 import { formatRate } from './equipmentData.js';
 import './rental.css';
 
@@ -9,7 +9,25 @@ import './rental.css';
 let bookingInFlight = false;
 let bookingNeedsReview = false;
 
-export default function EquipmentAvailability({ equipmentId }) {
+const hourOptions = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'));
+
+function PeriodEndpoint({ name, label, invalid }) {
+  return (
+    <fieldset className="rental-period-endpoint" aria-describedby={invalid ? 'rental-period-error' : undefined}>
+      <legend>租借{label}時間</legend>
+      <div>
+        <input type="date" name={`${name}_date`} aria-label={`${label}日期`} required />
+        <select name={`${name}_hour`} aria-label={`${label}整點`} defaultValue="" required>
+          <option value="" disabled>選擇整點</option>
+          {hourOptions.map(hour => <option key={hour} value={hour}>{hour}:00</option>)}
+        </select>
+      </div>
+    </fieldset>
+  );
+}
+
+export default function EquipmentAvailability({ equipmentId, dailyRate }) {
+  const [preview, setPreview] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [booking, setBooking] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -36,6 +54,24 @@ export default function EquipmentAvailability({ equipmentId }) {
     review.current = false;
   }
 
+  function readItem(form) {
+    const fields = new FormData(form);
+    const start = `${fields.get('start_date')}T${fields.get('start_hour')}:00`;
+    const end = `${fields.get('end_date')}T${fields.get('end_hour')}:00`;
+    return buildRentalItem(equipmentId, start, end, fields.get('quantity'));
+  }
+
+  function updatePeriod(event) {
+    clearQuote();
+    try {
+      const item = readItem(event.currentTarget);
+      const hours = (Date.parse(item.end_at) - Date.parse(item.start_at)) / 3600000;
+      setPreview(estimateHourlyPrice(dailyRate, hours, item.quantity));
+    } catch {
+      setPreview(null);
+    }
+  }
+
   async function confirmPeriod(event) {
     event.preventDefault();
     if (submittingRef.current || booking) return;
@@ -44,22 +80,9 @@ export default function EquipmentAvailability({ equipmentId }) {
       return;
     }
     clearQuote();
-    const start = event.currentTarget.elements.namedItem('start_at');
-    const end = event.currentTarget.elements.namedItem('end_at');
-    const quantity = event.currentTarget.elements.namedItem('quantity');
-    const startTime = start.valueAsNumber;
-    const endTime = end.valueAsNumber;
-    if (!Number.isFinite(startTime) || !Number.isFinite(endTime)) {
-      setFeedback({ error: '請輸入有效的租借起訖時間。' });
-      return;
-    }
-    if (endTime <= startTime) {
-      setFeedback({ error: '租借結束時間必須晚於開始時間。' });
-      return;
-    }
     let item;
     try {
-      item = buildRentalItem(equipmentId, start.value, end.value, quantity.value);
+      item = readItem(event.currentTarget);
     } catch (error) {
       setFeedback({ error: error.message });
       return;
@@ -130,27 +153,24 @@ export default function EquipmentAvailability({ equipmentId }) {
         <div><dt>所選時段可租件數</dt><dd>{result ? result.available_quantity : '—'}</dd></div>
         <div><dt>時段可租狀態</dt><dd>{result ? (result.can_rent ? '可租借' : '數量不足') : '尚未查詢'}</dd></div>
       </dl>
-      <p className="rental-help">以下日期時間均為台灣時間（UTC+8）。查詢結果不保留庫存。</p>
+      <p className="rental-help">台灣時間（UTC+8），起訖須為整點，最少租借 1 小時。每件租金按日租金比例計算並四捨五入至元。查詢結果不保留庫存。</p>
 
-      <form className="rental-period-form" onSubmit={confirmPeriod} onChange={clearQuote}>
+      <form className="rental-period-form" onSubmit={confirmPeriod} onChange={updatePeriod}>
         <fieldset className="rental-fieldset" disabled={locked}>
           <legend className="rental-visually-hidden">選擇租借時段及數量</legend>
           <div className="rental-period-fields">
-            <label>
-              <span>租借開始時間</span>
-              <input type="datetime-local" name="start_at" required />
-            </label>
-            <label>
-              <span>租借結束時間</span>
-              <input type="datetime-local" name="end_at" required
-                aria-invalid={Boolean(feedback?.error) || undefined}
-                aria-describedby={feedback?.error ? 'rental-period-error' : undefined} />
-            </label>
+            <PeriodEndpoint name="start" label="開始" />
+            <PeriodEndpoint name="end" label="結束" invalid={Boolean(feedback?.error)} />
             <label>
               <span>租借數量</span>
               <input type="number" name="quantity" min="1" max="1000" step="1" defaultValue="1" required />
             </label>
           </div>
+          {!result && !booking && preview && (
+            <p className="rental-help" role="status">
+              初步試算：{preview.rental_hours} 小時，NT${formatRate.format(preview.estimated_total_amount)}（尚未查詢庫存及後端估價）。
+            </p>
+          )}
           <button className="primary" type="submit" disabled={Boolean(feedback?.loading)}>
             {feedback?.loading ? '查詢中…' : '查詢可租時段'}
           </button>
@@ -167,11 +187,12 @@ export default function EquipmentAvailability({ equipmentId }) {
           <p>租借時段：{formatTaipeiTime(result.start_at)} 至 {formatTaipeiTime(result.end_at)}</p>
           <dl className="rental-stock">
             <div><dt>租借件數</dt><dd>{result.requested_quantity}</dd></div>
-            <div><dt>計費天數</dt><dd>{result.rental_days} 天</dd></div>
+            <div><dt>計費時數</dt><dd>{result.rental_hours} 小時</dd></div>
             <div><dt>每日每件租金</dt><dd>NT${formatRate.format(result.daily_rate)}</dd></div>
+            <div><dt>每件租金（所選時段）</dt><dd>NT${formatRate.format(result.estimated_unit_amount)}</dd></div>
             <div><dt>預估總金額</dt><dd>NT${formatRate.format(result.estimated_total_amount)}</dd></div>
           </dl>
-          <p className="rental-help">實際庫存與金額以建立預約時後端重新驗證的結果為準。</p>
+          <p className="rental-help">每件租金＝每日租金 × 時數 ÷ 24，四捨五入至元後再乘件數。實際庫存與金額以建立預約時後端重新驗證的結果為準。</p>
           {!result.can_rent && <p role="status">目前無法滿足所選件數，請調整數量或時段後重新查詢。</p>}
           {result.can_rent && !booking && (
             <form className="rental-period-form" onSubmit={submitBooking}>

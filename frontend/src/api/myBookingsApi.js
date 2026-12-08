@@ -32,6 +32,7 @@ export function validHeader(row) {
 function validRental(row) {
   return row && safe(row.rental_id, 1) && safe(row.equipment_id, 1) && string(row.equipment_name)
     && safe(row.daily_rate_at_booking) && safe(row.rental_days, 1) && safe(row.rental_amount)
+    && (row.rental_hours === null || safe(row.rental_hours, 1))
     && date(row.start_at) && date(row.end_at) && Date.parse(row.end_at) > Date.parse(row.start_at)
     && string(row.status);
 }

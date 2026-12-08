@@ -584,9 +584,11 @@ def test_rental_day_calculation(
     )
 
     assert result["rental_days"] == expected_days
+    assert result["rental_hours"] == hours
+    assert result["estimated_unit_amount"] == hours * 25
 
     assert result["estimated_total_amount"] == (
-        600 * expected_days * 2
+        hours * 25 * 2
     )
 
 

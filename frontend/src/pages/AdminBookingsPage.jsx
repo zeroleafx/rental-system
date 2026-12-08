@@ -202,7 +202,7 @@ function BookingDetail({ bookingId, identity }) {
             <div><dt>目前器材狀態</dt><dd>{unitLabel(row.unit_status)}</dd></div>
             <div><dt>租借開始</dt><dd>{time(row.start_at)}</dd></div>
             <div><dt>租借結束</dt><dd>{time(row.end_at)}</dd></div>
-            <div><dt>計費天數</dt><dd>{row.rental_days} 天</dd></div>
+            <div><dt>計費期間</dt><dd>{row.rental_hours == null ? `${row.rental_days} 天（舊制）` : `${row.rental_hours} 小時`}</dd></div>
             <div><dt>預約時每日租金</dt><dd>{money(row.daily_rate_at_booking)}</dd></div>
             <div><dt>此件租金</dt><dd>{money(row.rental_amount)}</dd></div>
           </dl>
