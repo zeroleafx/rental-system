@@ -35,7 +35,7 @@ export default function CustomerHome({ onPending }) {
         <article className="service-card">
           <h3>個人帳戶</h3>
           <p>登入後管理個人資料與預約。</p>
-          <button type="button" onClick={() => onPending('帳號模組')}>功能準備中</button>
+          <a href="#login">前往帳戶</a>
         </article>
       </div>
     </section>

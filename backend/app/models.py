@@ -92,3 +92,10 @@ class Anomaly(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(50), default="open", server_default="open")
     order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), index=True)
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), index=True)
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    expires_at: Mapped[int] = mapped_column(Integer, index=True)

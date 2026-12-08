@@ -24,7 +24,7 @@ class DatabaseTests(unittest.TestCase):
             engine = make_engine(url)
             self.assertEqual(set(inspect(engine).get_table_names()), {
                 "roles", "users", "products", "orders", "order_items",
-                "stock_movements", "anomalies", "equipment", "alembic_version",
+                "stock_movements", "anomalies", "equipment", "auth_sessions", "alembic_version",
             })
             with engine.begin() as c:
                 c.execute(text("INSERT INTO roles (id, name) VALUES (1, 'staff')"))
