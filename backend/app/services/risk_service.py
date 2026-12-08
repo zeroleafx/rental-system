@@ -1,0 +1,51 @@
+"""Adapted alert query and transition logic from feature/risks (744d1d4)."""
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from app.models import Alert
+from app.schemas.risks import AlertPage, AlertRead, AlertStatus, AlertType
+from app.services.transaction_service import begin_write_transaction
+
+TRANSITIONS = {
+    'open': frozenset({'investigating', 'resolved'}),
+    'investigating': frozenset({'resolved'}),
+    'resolved': frozenset(),
+}
+
+
+class RiskError(Exception):
+    def __init__(self, status, code, message):
+        self.status, self.code, self.message = status, code, message
+        super().__init__(message)
+
+
+def list_alerts(db: Session, *, limit: int, cursor: int | None,
+                status: AlertStatus | None, alert_type: AlertType | None) -> AlertPage:
+    query = select(Alert)
+    if cursor is not None:
+        query = query.where(Alert.alert_id < cursor)
+    if status is not None:
+        query = query.where(Alert.status == status)
+    if alert_type is not None:
+        query = query.where(Alert.alert_type == alert_type)
+    rows = list(db.scalars(query.order_by(Alert.alert_id.desc()).limit(limit + 1)))
+    return AlertPage(items=[AlertRead.model_validate(row) for row in rows[:limit]],
+                     next_cursor=rows[limit - 1].alert_id if len(rows) > limit else None)
+
+
+def update_alert(db: Session, alert_id: int, status: AlertStatus) -> AlertRead:
+    # Serialize read/validate/write with the existing SQLite transaction strategy.
+    try:
+        begin_write_transaction(db)
+        item = db.get(Alert, alert_id)
+        if item is None:
+            raise RiskError(404, 'alert_not_found', '找不到警示')
+        if status != item.status and status not in TRANSITIONS[item.status]:
+            raise RiskError(409, 'invalid_status_transition', '不允許此警示狀態轉換')
+        item.status = status
+        db.flush()
+        result = AlertRead.model_validate(item)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise

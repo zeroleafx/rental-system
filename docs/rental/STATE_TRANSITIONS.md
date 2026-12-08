@@ -1,6 +1,6 @@
 # 租借管理狀態轉換規格
 
-適用版本：`feature/rental-management` commit `ecf5ba9`，SQLite migration `0005_maintenance_cycle`。依實際 Model、Service 和 Router 整理；配合 [API.md](API.md)、[PERMISSIONS.md](PERMISSIONS.md) 閱讀。
+適用版本：`feature/rental-management` Phase 10.7（核心租借狀態沿用 `ecf5ba9`），SQLite migration `0006_maintenance_records`。依實際 Model、Service 和 Router 整理；配合 [API.md](API.md)、[PERMISSIONS.md](PERMISSIONS.md) 閱讀。
 
 ## 1. 狀態的層級
 
@@ -233,7 +233,7 @@ RentalEvent 允許 confirmed、checked_out、returned、canceled。付款確認�
 - 建立付款、金流通知驗證、付款失敗／逾期寫入、進入 payment_verifying 的核對流程。
 - 取消審核、取消拒絕、退款發起／成功／失敗及相關庫存釋放政策。
 - 修改租借、延長租期、換器材、部分交接。
-- 風險警示與處置；本版不因逾期歸還直接建立 Alert 或自動收費。
+- 風險警示已整合；逾期歸還同交易記錄 overdue，不自動收費。自動掃描排程仍未整合。
 
 以上均為未完成契約，不為其虛構 API 或合法轉換。整合時需以團隊確定的金流與帳號契約設計狀態、權限、交易、重放處理與測試。
 
@@ -248,3 +248,10 @@ RentalEvent 允許 confirmed、checked_out、returned、canceled。付款確認�
 - [ ] 資料庫 migration 升降版及外鍵／資料一致性。
 
 參考來源：backend/app/models.py、services/rental_service.py、availability_service.py、payment_guard_service.py、payment_confirmation_service.py、equipment_unit_service.py、inspection_service.py、maintenance_service.py、transaction_service.py，以及對應 router/schema。既有測試見 backend/tests 的 booking、availability、checkout、return、payment_confirmation、inspection、maintenance 系列。本次僅文件核對，未重新執行測試。
+
+
+## 10. 警示與保養紀錄
+
+Alert.status：open → investigating → resolved，亦可 open → resolved；相同狀態重送允許，resolved 不可重開。警示狀態與 Booking、Rental、Payment、EquipmentUnit 狀態互相獨立。
+
+逾期歸還及損壞檢查可在租借交易中建立警示。新增保養完成紀錄並不改變 maintenance 狀態或 maintenance_cycle；仍須依本次維護週期最新有效檢查執行 release，不能用保養紀錄替代檢查。警示 resolved 亦不會放行器材。完整限制見 [RISKS.md](RISKS.md)。

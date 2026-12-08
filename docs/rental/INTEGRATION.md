@@ -1,7 +1,7 @@
 # 租借管理模組 — 跨模組整合契約
 
-- 基準：`feature/rental-management`，Phase 9.8 已驗證程式碼快照（`7bd340ae2c3f3d2a6d04f723bb89c9db56967ae4`）
-- 文件階段：9.9（帳號整合驗證後更新；金流與風險仍為原待整合契約）。
+- 基準：`feature/rental-management`，Phase 10.7 已驗證程式碼快照（`d7743d51633bea9d7a8ef0a9a63fa343b819d302`）
+- 文件階段：10.8（風險、保養與權限整合驗證後的文件更新；金流仍待整合）。
 - 本文件以實際程式、測試、OpenAPI 為準，不以舊分工表判定人員責任。
 - 「已實作」表示租借分支存在對應實作；「待整合」及「建議」不代表已存在端點、服務或已通過跨模組測試。
 
@@ -13,8 +13,8 @@
 | --- | --- | --- |
 | 帳號 | Django session、私有身分驗證、角色／權限檢查、本地外部身分映射 | 真實 Sheets 資料與正式部署驗收 |
 | 金流 | 付款資料模型、付款確認服務、預約保留與逾期防護 | 建立付款交易、可信通知驗證、付款查詢與對帳、退款流程 |
-| 風險 | 租借、器材、檢查、維護週期及 Alert 資料模型 | 風險分支資料及規則對接、警示生命週期 |
-| 前端 | 顧客與管理員租借／器材頁面、登入態與帳戶操作入口 | 金流、風險、統計及真實 Sheets 驗收 |
+| 風險 | 警示查詢、狀態處理、損壞與逾期事件、重疊與保養掃描、保養政策及完成紀錄、風險評估 | 真實分類政策設定、自動排程、正式環境驗收 |
+| 前端 | 顧客與管理員租借／器材／風險頁面、登入態與帳戶操作入口 | 金流、統計及真實 Sheets 驗收 |
 
 ## 2. 帳號模組
 
@@ -189,107 +189,33 @@ sequenceDiagram
 
 錯誤以 [ERROR_CODES.md](ERROR_CODES.md) 與服務實際回傳為準。對帳不得以繞過服務的直接 SQL 更新作為一般流程。
 
-## 4. 風險模組整合契約
+## 4. 風險模組整合契約（已整合）
 
-### 4.1 基準與模組邊界
+Phase 10.3–10.7 參考 feature/risks 基準 744d1d4 的規則與服務，調整為此分支共享模型、交易、權限及 API；不是將原分支完整照搬。以本分支目前程式及 [RISKS.md](RISKS.md) 為正式介面，舊提案契約不再適用。
 
-租借端以 ecf5ba9 與 0005_maintenance_cycle 為基準；風險端以提供的 risk_integration_context.txt（feature/risks，當時遠端 744d1d4）為比較來源，不宣稱已合併或跨模組測試通過。風險模組負責偵測、評估及警示；租借模組是預約、借出、歸還、檢查和器材狀態更新的唯一業務入口。風險警示本身不能改變庫存、付款或租借狀態。
+| 模組責任 | 已實作邊界 |
+|---|---|
+| 帳號 | Django 驗證 session、讀取 AdminPermissions 並輸出有效 view_risks / manage_risks；FastAPI 每次獨立檢查 |
+| 租借 | 預約、借出、歸還、檢查、釋出與付款一致性；仍是唯一業務入口 |
+| 風險 | 依真實租借、檢查、保養資料產生及查詢警示、評估與管理處理狀態 |
+| 保養 | 獨立完成紀錄及分類門檻；不等同維護輪次或放行檢查 |
 
-| 項目 | 租借端現況 | 風險分支現況 |
-| --- | --- | --- |
-| 重疊 | 已有分配與借出防衝突 | record_overlap 接收已判定的事件 |
-| 逾期 | 已有可租阻擋與歸還事件 | scan_overdue 批次掃描 |
-| 損壞 | Inspection、維護及 release | 檢查建立時產生 damage alert |
-| 保養 | maintenance_cycle 記錄維護輪次 | assess_risk / record_service_risk |
-| 警示 | Alert 資料模型 | 列表、狀態更新、規則與交易工具 |
+### 4.1 共享模型與交易
 
-### 4.2 資料模型衝突（合併前必須處理）
+- 沿用 app/models.py 的 Inspection 與 Alert，不註冊另一份同名 model 或 route；新增 0006_maintenance_records migration，保留 0005 歷史。詳見 [資料庫文件](../DATABASE.md)。
+- 唯一檢查寫入入口仍為 POST /api/v1/equipment-units/{unit_id}/inspections。damage 警示與檢查同交易；overdue 警示於逾期歸還改變租借狀態前、同交易建立。寫入失敗則原交易一併回滾。
+- 手動掃描使用既有 SQLite 寫入交易策略；只掃已持久化資料，不將每個庫存不足或拒絕預約當重疊警示。端點採統一驗證、錯誤格式及 no-store。
+- 逾期警示 now > end_at，與可租逾期占用阻擋 end_at <= now 的語意不同。警示去重包含 resolved；重疊以租借配對、損壞以檢查 ID、保養提醒以保養 ID 區分。
+- 保養完成不改動維護週期、器材狀態、檢查或租借；不補造歷史、預設門檻或實際使用天數。評估為規則型，不是故障機率。
+- 警示處理不自動取消、收費、退款或放行器材；器材仍需通過原 release 流程。
 
-兩分支均宣告 inspections、alerts 且共用 SQLAlchemy Base。不可同時將 risk_models.py 與 app/models.py 的重複類別註冊到同一 metadata；不可用 extend_existing 掩蓋欄位差異，亦不可另建一套同名資料表。
+### 4.2 驗收與限制
 
-| 欄位 | 租借正式模型 | 風險提案模型 |
-| --- | --- | --- |
-| Inspection.inspector_id | 必填 users.id 外鍵 | 無 |
-| inspection_result | passed / failed，必填 | 無 |
-| maintenance_cycle | 可空；新檢查有本期值 | 無 |
-| notes | 可空 | 非空 |
-| usage_days_since_service | 可空、非負 | 非空、非負 |
-| inspected_at | 服務產生 | 客戶端輸入 aware datetime |
-| Alert.target | 至少 unit_id 或 rental_id | 無此約束 |
-| Alert 字串欄位 | String(30) | String(50) |
-| Alert.created_at | 有 DB 預設 | 無 DB 預設 |
-
-建議保留 app/models.py 作為共享模型唯一來源，調整風險服務引用它；保留已套用的 0005 migration，不改寫歷史。任何新增索引、持久事件鍵或保養欄位皆須另議 schema 並使用後續 migration，驗證升降級、資料保留及外鍵。風險 schema 欄位存在檢查不能證明完整約束相容。
-
-### 4.3 既有風險規則（尚未接到租借分支）
-
-| 警示 | 偵測條件 | 去重方式（風險分支現況） |
-| --- | --- | --- |
-| overlap | 租借端確定衝突後呼叫 record_overlap | type + unit_id + rental_id + 含 event_key 的 message |
-| overdue | Rental.status=checked_out 且 now > end_at | type + unit_id + rental_id，包含 resolved |
-| damage | damage_level >= 2；等於 1 時依 AlertPolicy.damage_1 | 原始 create_inspection 每筆檢查建立警示，無獨立重放鍵 |
-| service_due | 已知日曆天數或使用天數嚴格大於分類門檻 | type + unit_id + rental_id=null + 含 service_cycle_key 的 message |
-
-注意：租借可租服務的逾期占用阻擋使用 end_at <= now；風險逾期警示及歸還逾期判斷使用 now > end_at。不可任意統一兩者的邊界。
-
-scan_overdue(db, now, policy, batch_size=500) 每次批次處理尚未曾通報的逾期租借，依 rental_id 排序；批次上限可設 1–10000。應由排程重複執行至空批次，並設執行時間與重試上限。現有分支未提供正式排程器。
-
-record_overlap 要求 ASCII 英數、連字號或底線組成的 1–100 字元 event_key，並驗證器材和可選租借的關聯。庫存不足不必然代表重疊（也可能無庫存、維護、退役），不得把每個 409 或公開查詢失敗轉為警示。匿名可租查詢不得寫入警示，避免濫用。失敗預約未建立 Rental 時不能捏造 rental_id；可使用已確認的實體器材及可信事件識別碼。
-
-### 4.4 保養評估資料及政策
-
-RiskInput 包含 category、calendar_days_since_service、usage_days_since_service、recent_damage、historical_max_damage、unit_status。MaintenanceThresholds 包含正整數 calendar_days、usage_days，依器材分類提供，沒有正式預設。
-
-assess_risk 回傳 level（low/medium/high 或 null）、reasons、missing、service_due、recommendation；缺資料或缺分類門檻時 level=null，即使部分條件可判定 service_due 或需人工檢查。完整資料下，維護／退役或近期／歷史最高損壞 >=2 為 high；否則逾保或輕微損壞為 medium；其餘 low。這是提案規則，不是經驗證的故障機率。
-
-| 欄位 | 建議來源／限制 |
-| --- | --- |
-| category | Equipment.category |
-| recent_damage | 最近可信檢查 |
-| historical_max_damage | 確認統計期間後從檢查紀錄計算 |
-| unit_status | EquipmentUnit.unit_status |
-| usage_days_since_service | 最近有效檢查欄位或未來核准的累計方式 |
-| calendar_days_since_service | 保養完成日期；目前不能從 maintenance_started_at 推算 |
-
-maintenance_cycle 是維護輪次，不代表實際定期保養完成次數；每次歸還都可進入維護，不得自動視為保養完成。service_cycle_key 必須代表真實保養週期，不能擅用維護輪次代替。缺資料保持 null，不補零、不虛構分類門檻。
-
-AlertPolicy 要求明確設定 damage_1、damage_severity、overdue_severity、overlap_severity、service_severity、transitions、list_limit（1–10000）。風險端嚴重度接受至 50 字元，但合併時須與共享欄位及核准值一致。狀態轉換由政策決定，不預設 resolved 可重新開啟；相同狀態可重送。update_alert 使用 compare-and-swap 防止過期讀取覆寫，競爭失敗應重新取得狀態。
-
-### 4.5 檢查寫入及警示交易策略（建議）
-
-保留租借端 POST /api/v1/equipment-units/{unit_id}/inspections 作為唯一檢查入口，使用可信 inspector_id、伺服器時間、當前維護週期及 returned rental 驗證。不直接註冊風險分支 POST /api/v1/inspections，避免繞過維護、檢查結果或權限限制。風險服務改讀已提交的 Inspection，依 inspection_id 產生警示。
-
-- 成功檢查、借出或歸還後的警示：建議使用可重試的已提交事件／持久 outbox 或掃描方式；若採同一交易，須改為共享 Session 且不自行 commit，不可內嵌另一個寫入鎖。
-- 衝突預約／借出失敗：在租借交易 rollback 並釋放鎖後，再用獨立風險寫入交易記錄可信衝突，不能讓原交易失敗時留下部分租借資料。
-- 風險分支 serialized_alert_session(engine) 使用新 Session + BEGIN IMMEDIATE，負責 commit/rollback；所有有去重需求的寫入者須遵守同一序列化策略或採核准的唯一事件鍵。
-- 現有 message 比對僅是提案去重方式；正式化宜使用穩定持久事件鍵及 DB 唯一約束（需 migration），避免訊息改版後重複通報。
-- 警示寫入失敗不得把已提交的租借操作顯示成未提交；應留下可重試紀錄。若尚未建立可靠重試機制，不能聲稱警示必達。
-- 時間統一：外部 aware datetime；SQLite UTC naive；回應轉 UTC aware。避免本機時間直接寫入。
-
-### 4.6 風險 API 及權限（待整合）
-
-| 風險分支提案路由 | 合併處理 |
-| --- | --- |
-| POST /api/v1/inspections | 不直接註冊；改由既有器材檢查入口 |
-| GET /api/v1/alerts | 待確認讀取權限與正式分頁 |
-| PATCH /api/v1/alerts/{alert_id} | 待確認處理權限、政策、稽核 |
-
-create_risks_router 必須由呼叫者注入 require_admin、AlertPolicy，沒有預設登入繞過，也不會自動註冊至 app。不可將僅登入或任意 Admin 視為已授權；新增權限鍵需與帳號模組協議。列表目前按 alert_id DESC，超過 list_limit 回 503 pagination_required，尚無正式分頁。
-
-風險提案錯誤包含 risks_schema_unavailable、pagination_required、unit_not_found、rental_not_found、rental_unit_mismatch、invalid_event_key、invalid_service_cycle、alert_not_found、invalid_status_transition、validation_error、unauthenticated、forbidden、request_rejected、database_error。整合時需與租借既有錯誤格式、401/403/503 語意對齊，保留原本驗證 header，不可將身分服務不可用誤報成未登入。這些提案錯誤不屬於目前租借 API.md 的正式契約。
-
-### 4.7 風險整合驗收（待執行）
-
-- [ ] 合併後只有一個共享 Inspection / Alert 模型；Alembic 只有預期 head，既有資料與外鍵完整。
-- [ ] 所有檢查寫入皆通過租借維護週期、身分、損壞程度及租借關聯驗證。
-- [ ] 正常可租查詢不產生警示；真正的衝突事件可重試且只通報一次。
-- [ ] end_at 精確相等不產生 overdue；已歸還不再被掃描；逾期重掃（含 resolved）不重複警示。
-- [ ] 多程序同時掃描與事件重放不重複建立 alert，失敗不留部分交易資料。
-- [ ] 損壞 0–3、門檻相等／超出、缺資料與缺分類政策均符合規則。
-- [ ] 保養週期與維護輪次分離；新保養週期可通報新的 service_due。
-- [ ] 無權限不得取得或處理警示；競爭狀態更新不能覆寫新決策。
-- [ ] 警示 resolved 不會自動恢復器材、取消訂單或改寫付款狀態；恢復出租仍走 release。
-- [ ] 真實整合後更新 API、權限、狀態、錯誤及前端文件，並執行完整 CI。
+- [x] Phase 10.7 完整隔離回歸與 305 項 HTTP E2E 檢查通過；以 Django session、FastAPI、Vite proxy、模擬 Sheets 驗證。
+- [x] Alembic current 為 0006_maintenance_records (head)，alembic check 無新操作；隔離清除及前後 Git tree 一致。
+- [ ] 團隊在授權測試試算表驗收真實帳號、實際分類政策及角色權限；正式資料先備份，再協議升版。
+- [ ] 確認手動掃描的操作責任、自動排程與資料量／效能需求；目前無自動排程。
+- [ ] 正式支付、退款與統計 API，另依各模組實際契約驗收。
 
 ## 5. 跨模組驗收清單
 
@@ -325,6 +251,6 @@ create_risks_router 必須由呼叫者注入 require_admin、AlertPolicy，沒�
 | backend/app/routers/auth_session.py、frontend/src/api/authApi.js | 瀏覽器自身身分查詢與登入狀態 |
 | compose.account.yaml | 選用帳號服務的 Compose overlay |
 
-風險參考位置：feature/risks 的 backend/app/risk_models.py、routers/risks.py、schemas/risks.py、services/risk_rules.py、services/risk_service.py、tests/test_risks.py。
+風險現行程式位置：backend/app/routers/risks.py、maintenance_risks.py；schemas/risks.py、maintenance_risks.py；services/risk_rules.py、risk_service.py、risk_events.py、maintenance_risk_service.py；tests/test_risk_management.py、test_risk_events.py、test_maintenance_risks.py；frontend/src/pages/RisksPage.jsx、api/risksApi.js。
 
 本文件不改動業務程式、資料庫或 CI；所有未完成的契約應由整合後的實作與測試更新，不能以文件取代驗證。

@@ -1,6 +1,6 @@
 # 租借管理模組 — 前端串接指南
 
-基準：feature/rental-management，Phase 9.8 已驗證程式碼快照。本文是 React 串接規格，不代表前端已實作全部頁面。正式 API 以 [API.md](API.md) 及 OpenAPI 為準；權限、狀態、錯誤及跨模組契約分別見 [PERMISSIONS.md](PERMISSIONS.md)、[STATE_TRANSITIONS.md](STATE_TRANSITIONS.md)、[ERROR_CODES.md](ERROR_CODES.md)、[INTEGRATION.md](INTEGRATION.md)。
+基準：feature/rental-management，Phase 10.7 已驗證程式碼快照。本文是 React 串接規格，不代表前端已實作全部頁面。正式 API 以 [API.md](API.md) 及 OpenAPI 為準；權限、狀態、錯誤及跨模組契約分別見 [PERMISSIONS.md](PERMISSIONS.md)、[STATE_TRANSITIONS.md](STATE_TRANSITIONS.md)、[ERROR_CODES.md](ERROR_CODES.md)、[INTEGRATION.md](INTEGRATION.md)。
 
 ## 1. 現況與開發順序
 
@@ -14,7 +14,7 @@
 | pages/CustomerHome.jsx | 首頁及帳號入口 | 保留 |
 | 管理概覽 | 版面預覽及管理操作入口 | 統計 API 待接 |
 
-已新增 MyBookingsPage、AdminBookingsPage、EquipmentUnitsPage 與對應 API client，並由 AccountControls 顯示登入態。模擬 Sheets 端對端測試與完整回歸已通過，真實 Sheets 待驗收。付款建立及通知、退款、警示頁等待實際介面確認。本指南不要求更換 React、路由套件或現有設計風格。
+已新增 MyBookingsPage、AdminBookingsPage、EquipmentUnitsPage 與對應 API client，並由 AccountControls 顯示登入態。模擬 Sheets 端對端測試與完整回歸已通過，真實 Sheets 待驗收。風險警示、器材風險評估、保養紀錄及政策頁已串接；付款建立及通知、退款仍待整合。本指南不要求更換 React、路由套件或現有設計風格。
 
 ## 2. API 呼叫共同規則
 
@@ -183,7 +183,7 @@ rental_id 可空，有值時須對應同件器材已歸還紀錄；notes、usage
 
 ## 9. 待整合頁面
 
-付款、管理取消審核、退款、風險警示及統計尚未在本基準 OpenAPI 開放；帳號登入與登出由 Django 處理，真實 Sheets 驗收仍待完成。不自行建立假 API 或假付款成功流程。風險分支提案介面及待決政策見 INTEGRATION.md，等真正合併、權限與 schema 核准後再接前端。
+付款、管理取消審核、退款及營運統計尚未開放；帳號登入與登出由 Django 處理，真實 Sheets 驗收仍待完成。不自行建立假 API 或假付款成功流程。風險頁已串接，操作與路由詳見 [RISKS.md](RISKS.md)。
 
 ## 10. 前端驗收清單
 
@@ -200,3 +200,10 @@ rental_id 可空，有值時須對應同件器材已歸還紀錄；notes、usage
 - [ ] 真實 Sheets、瀏覽器操作驗收及金流待完成。
 
 本文件不修改前端程式，也不要求此次文件提交重新部署服務。
+
+
+## 風險頁與管理身分（Phase 10.7）
+
+`RisksPage.jsx` 與 `risksApi.js` 使用同源受保護 API。管理概覽僅在具備有效風險查看權限時顯示風險入口；租借、器材頁透過 `managementIdentity(session)` 取得啟用中的 Admin／Owner 可信摘要，無效或未登入身分不授予管理權限。次權限須具備所屬主權限，頁面按鈕不是後端授權依據。
+
+風險掃描、警示狀態更新、保養紀錄和門檻設定不自動重試寫入；寫入結果不明時先讀取核對。未知資料顯示未知，不偽造統計。已完成 Node API／初始頁面渲染測試及隔離 HTTP E2E；正式帳號與真實瀏覽器互動驗收仍需實際環境。

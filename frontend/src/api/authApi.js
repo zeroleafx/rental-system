@@ -28,3 +28,19 @@ export async function getSessionStatus({ signal } = {}) {
     return { status: 'unavailable' };
   }
 }
+
+// Map only a server-confirmed active session to the existing management UI contract.
+// The backend remains the authorization authority for every request.
+export function managementIdentity(session) {
+  if (session?.status !== 'authenticated'
+      || !['Admin', 'Owner'].includes(session.role)
+      || !Array.isArray(session.permissions)
+      || !session.permissions.every(p => typeof p === 'string')) return null;
+  const permissions = session.permissions;
+  const parents = {
+    checkout_rentals: 'view_rentals', return_rentals: 'view_rentals',
+    manage_equipment: 'view_products_inventory', update_equipment: 'view_products_inventory',
+  };
+  return { role: session.role, is_active: true,
+    permissions: permissions.filter(p => !Object.hasOwn(parents, p) || permissions.includes(parents[p])) };
+}

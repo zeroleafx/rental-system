@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getSessionStatus, LOGIN_URL, PROFILE_URL, LOGOUT_URL } from '../src/api/authApi.js';
+import { getSessionStatus, managementIdentity, LOGIN_URL, PROFILE_URL, LOGOUT_URL } from '../src/api/authApi.js';
+
+import { hasRentalPermission } from '../src/api/adminBookingsApi.js';
+import { hasEquipmentPermission } from '../src/api/equipmentUnitsApi.js';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
 const identity = { username: 'demo', role: 'Admin', permissions: ['view_rentals'] };
@@ -49,4 +52,31 @@ test('account links stay on the same origin and logout is confirmation only', ()
   assert.equal(LOGIN_URL, '/account/login/?next=%2F');
   assert.equal(PROFILE_URL, '/account/profile/');
   assert.equal(LOGOUT_URL, '/account/rental-logout/');
+});
+
+test('server-confirmed session enables the existing rental and equipment management permission contracts', async t => {
+  const grants = ['view_rentals', 'checkout_rentals', 'return_rentals',
+    'view_products_inventory', 'manage_equipment', 'update_equipment'];
+  const spy = t.mock.method(globalThis, 'fetch', async () => json({ ...identity, permissions: grants }));
+  const session = await getSessionStatus();
+  const active = managementIdentity(session);
+  for (const permission of ['checkout_rentals', 'return_rentals']) assert.equal(hasRentalPermission(active, permission), true);
+  for (const permission of ['manage_equipment', 'update_equipment']) assert.equal(hasEquipmentPermission(active, permission), true);
+  assert.equal(spy.mock.callCount(), 1);
+  assert.equal(hasRentalPermission(managementIdentity({ ...session, permissions: ['checkout_rentals'] }), 'checkout_rentals'), false);
+  assert.equal(hasEquipmentPermission(managementIdentity({ ...session, permissions: ['update_equipment'] }), 'update_equipment'), false);
+  const owner = managementIdentity({ ...session, role: 'Owner', permissions: [] });
+  assert.equal(hasRentalPermission(owner, 'checkout_rentals'), true);
+  assert.equal(hasEquipmentPermission(owner, 'update_equipment'), true);
+});
+test('missing, rejected, inactive and customer sessions cannot activate management writes', () => {
+  for (const session of [null, { status: 'loading' }, { status: 'anonymous' },
+    { status: 'inactive' }, { status: 'unavailable' },
+    { status: 'authenticated', role: 'Customer', permissions: ['checkout_rentals'] },
+    { status: 'authenticated', role: 'Admin', permissions: null }]) {
+    const active = managementIdentity(session);
+    assert.equal(active, null);
+    assert.equal(hasRentalPermission(active, 'checkout_rentals'), false);
+    assert.equal(hasEquipmentPermission(active, 'update_equipment'), false);
+  }
 });

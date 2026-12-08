@@ -13,6 +13,8 @@ from app.routers import (
     bookings,
     equipment,
     equipment_units,
+    risks,
+    maintenance_risks,
 )
 
 
@@ -44,6 +46,8 @@ app.include_router(availability.router)
 app.include_router(bookings.router)
 
 app.include_router(admin_bookings.router)
+app.include_router(risks.router)
+app.include_router(maintenance_risks.router)
 
 
 @app.get("/api/health")

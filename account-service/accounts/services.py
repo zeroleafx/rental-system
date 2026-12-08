@@ -45,6 +45,13 @@ ADMIN_PERMISSION_GROUPS = (
         ),
     },
     {
+        "key": "risks",
+        "label": "主要權限：進入異常管理",
+        "permission_key": "view_risks",
+        "primary_label": "允許查看警示",
+        "secondary": (("manage_risks", "處理警示"),),
+    },
+    {
         "key": "logs",
         "label": "主要權限：進入日誌查詢",
         "permission_key": "view_logs",

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -369,3 +369,28 @@ class Payment(TimestampMixin, Base):
     )
     payment_type: Mapped[str] = mapped_column(String(30), default="credit", server_default="credit")
     paid_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class MaintenanceRecord(TimestampMixin, Base):
+    __tablename__ = "maintenance_records"
+    __table_args__ = (
+        UniqueConstraint("unit_id", "serviced_at", name="uq_maintenance_unit_time"),
+    )
+    maintenance_id: Mapped[int] = mapped_column(primary_key=True)
+    unit_id: Mapped[int] = mapped_column(ForeignKey("equipment_units.unit_id"), index=True)
+    performed_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    serviced_at: Mapped[datetime] = mapped_column(DateTime)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class MaintenancePolicy(Base):
+    __tablename__ = "maintenance_policies"
+    __table_args__ = (
+        CheckConstraint("calendar_days BETWEEN 1 AND 36500", name="ck_policy_calendar"),
+        CheckConstraint("usage_days BETWEEN 1 AND 36500", name="ck_policy_usage"),
+    )
+    category: Mapped[str] = mapped_column(String(100), primary_key=True)
+    calendar_days: Mapped[int] = mapped_column(Integer)
+    usage_days: Mapped[int] = mapped_column(Integer)
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime)

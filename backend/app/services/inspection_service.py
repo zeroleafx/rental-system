@@ -19,6 +19,7 @@ from app.schemas.inspection import (
 )
 
 from app.services import availability_service
+from app.services.risk_events import record_damage
 
 from app.services.transaction_service import (
     begin_write_transaction,
@@ -289,6 +290,7 @@ def create_inspection(
         db.add(inspection)
 
         db.flush()
+        record_damage(db, inspection)
 
         result = build_inspection_read(
             inspection,

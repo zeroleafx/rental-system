@@ -231,7 +231,7 @@ function BookingDetail({ bookingId, identity }) {
   </>;
 }
 
-// identity is intentionally null until the trusted account integration exists.
+// Without a server-confirmed management identity, writes remain disabled.
 export default function AdminBookingsPage({ bookingId, identity = null }) {
   return <section className="my-bookings admin-bookings" aria-label="管理員租借管理">
     <p className="booking-muted">管理作業 · 所有時間皆以台灣時間（UTC+8）顯示</p>

@@ -1,6 +1,6 @@
 # 租借管理角色與權限規格
 
-適用版本：`feature/rental-management`，Phase 9.8 已驗證程式碼快照（租借權限契約沿用 `ecf5ba9`），資料庫 `0005_maintenance_cycle`。
+適用版本：`feature/rental-management`，Phase 10.7 已驗證程式碼快照（租借權限契約沿用 `ecf5ba9`），資料庫 `0006_maintenance_records`。
 
 本文件描述目前實作的授權契約，以及帳號系統整合時需要確認的事項。與 [API.md](API.md) 搭配使用。不以舊分工表判定組員責任，也不修改其他模組的權限定義。
 
@@ -46,8 +46,16 @@
 | POST | /api/v1/admin/bookings/{booking_id}/checkout | 拒絕 | 拒絕 | 指定權限 | 允許 | checkout_rentals |
 | POST | /api/v1/admin/bookings/{booking_id}/return | 拒絕 | 拒絕 | 指定權限 | 允許 | return_rentals |
 | GET | /api/v1/admin/bookings/{booking_id}/events | 拒絕 | 拒絕 | 指定權限 | 允許 | view_rentals |
+| GET | /api/v1/alerts | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks |
+| PATCH | /api/v1/alerts/{alert_id} | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks |
+| POST | /api/v1/alerts/scan | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks |
+| GET | /api/v1/maintenance-policies | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks |
+| PUT | /api/v1/maintenance-policies/{category} | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks |
+| GET | /api/v1/equipment-units/{unit_id}/maintenance-records | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks |
+| POST | /api/v1/equipment-units/{unit_id}/maintenance-records | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks, view_products_inventory, update_equipment |
+| GET | /api/v1/equipment-units/{unit_id}/risk-assessment | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks |
 
-共 19 條路徑、21 個 HTTP 操作：4 個公開、1 個自身身分摘要、1 個 Customer 專屬、3 個本人端點、12 個管理權限端點。已設定 provider 的未登入拒絕通常為 401；預設未配置或服務不可用回 503；見第 5 節。
+共 26 條路徑、29 個 HTTP 操作：4 個公開、1 個自身身分摘要、1 個 Customer 專屬、3 個本人端點、20 個管理權限端點。已設定 provider 的未登入拒絕通常為 401；預設未配置或服務不可用回 503；見第 5 節。
 
 ## 3. 權限字典與帳號系統對應
 
@@ -58,9 +66,11 @@
 | view_rentals | 查詢全部租借訂單、管理員詳情及事件 | 3 |
 | checkout_rentals | 整筆訂單辦理借出 | 1 |
 | return_rentals | 整筆訂單辦理歸還 | 1 |
-| view_products_inventory | 查詢實體器材清單、單件資料及檢查歷史 | 3 |
+| view_products_inventory | 查詢實體器材清單、單件資料及檢查歷史；新增保養紀錄的必要權限之一 | 4 |
 | manage_equipment | 新增實體器材 | 1 |
-| update_equipment | 修改實體狀態、建立檢查、恢復出租 | 3 |
+| update_equipment | 修改實體狀態、建立檢查、恢復出租；新增保養紀錄的必要權限之一 | 4 |
+| view_risks | 讀取風險與保養資料、所有風險端點的共同前置權限 | 8 |
+| manage_risks | 更新警示、掃描、設定門檻及新增保養紀錄 | 4 |
 
 目前 FastAPI 使用的是精確字串集合比對，不自行推導權限階層或別名。例如：
 
@@ -82,10 +92,11 @@
 | view_rentals | return_rentals | 已使用 |
 | view_products_inventory | manage_equipment | 已使用 |
 | view_products_inventory | update_equipment | 已使用 |
+| view_risks | manage_risks | 已使用；須同時具備主權限 |
 
 主權限本身也用於對應讀取 API。帳號分支的管理頁面提供 `confirm_rentals` 測試操作，以 view_rentals 檢查該操作；這不代表 FastAPI 有付款確認 HTTP 端點，也不代表僅有查看權就能確認付款。
 
-Django 私有身分 API 從 AdminPermissions 讀取授權，僅輸出有效租借權限：次權限須同時具有所屬主權限，撤銷主權限則次權限不再有效。FastAPI 仍僅比對可信回應中的各端點指定權限，不自行推導階層。
+Django 私有身分 API 從 AdminPermissions 讀取授權，僅輸出允許清單中的有效租借及風險權限：次權限須同時具有所屬主權限，撤銷主權限則次權限不再有效。FastAPI 仍僅比對可信回應中的各端點指定權限，不自行推導階層。
 
 帳號分支的 view_users、view_logs 等其他模組權限，不在本租借 API 權限矩陣內，不推論其完整定義。
 
@@ -200,7 +211,7 @@ auth dependency 的錯誤回應具有 error_code、message、details（null）�
 
 Owner 也必須遵守這些條件。權限不等於資料庫任意更新能力。
 
-付款確認目前是內部 service，沒有公開 HTTP 端點，也沒有已定義的管理 permission 可替代金流驗證。日後的付款 callback 必須驗證可信金流通知；管理取消審核、退款、修改預約及風險警示授權尚待對應模組確定。不因帳號 UI 出現某權限就推論對應後端功能已完成。
+付款確認目前是內部 service，沒有公開 HTTP 端點，也沒有已定義的管理 permission 可替代金流驗證。日後的付款 callback 必須驗證可信金流通知；管理取消審核、退款、修改預約尚待對應模組確定；警示及保養授權如第 2 節。不因帳號 UI 出現某權限就推論對應後端功能已完成。
 
 ## 7. 前端整合指引
 
@@ -229,3 +240,6 @@ Owner 也必須遵守這些條件。權限不等於資料庫任意更新能力�
 既有測試位置：backend/tests/test_auth.py、test_equipment_units_api.py、test_bookings_api.py、test_admin_bookings_api.py、test_booking_service.py、test_booking_query_service.py、test_booking_cancel_service.py、test_admin_booking_service.py、test_checkout_service.py、test_return_service.py、test_inspection_service.py、test_maintenance_service.py。
 
 文件維護時需比對 API.md、OpenAPI 路由及實際 dependency/service；新增端點或調整 permission 時同步更新矩陣與測試。模擬 Sheets 的實際登入流程已驗證，不代表真實 Sheets 或正式部署驗收完成。
+
+
+Phase 10.7：Django 私有身分 API 與 React session 摘要已串接風險權限；撤銷 view_risks 時 manage_risks 不再有效。新增保養紀錄同時跨風險與庫存權限，不可僅以 manage_risks 授權。管理頁的操作按鈕以可信管理摘要判斷，但每次 HTTP 請求仍由後端獨立驗證。權限計數可能重疊（單一端點同時要求多個 permission）。

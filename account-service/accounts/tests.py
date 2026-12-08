@@ -60,6 +60,18 @@ class SessionIdentityTests(TestCase):
             "permissions": ["view_rentals", "checkout_rentals"],
         })
 
+    def test_risk_permissions_require_parent(self):
+        with patch("accounts.internal_auth._find_user_record", return_value=(None, 2, USER)):
+            for grants, expected in (
+                ({"manage_risks": True}, []),
+                ({"view_risks": True}, ["view_risks"]),
+                ({"view_risks": True, "manage_risks": True}, ["view_risks", "manage_risks"]),
+            ):
+                with patch("accounts.internal_auth.get_admin_permissions", return_value=grants):
+                    result = self.get_identity()
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.json()["permissions"], expected)
+
     def test_customer_and_owner_do_not_read_admin_grants(self):
         for role in ("Customer", "Owner"):
             with patch("accounts.internal_auth._find_user_record", return_value=(None, 2, {**USER, "role": role})):

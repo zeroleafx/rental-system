@@ -86,4 +86,6 @@ Phase 9.8: the isolated regression runner completed successfully on 2026-12-06, 
 
 The isolated project was removed without deleting the Dev or Demo volumes. No actual Google Sheets access, real credentials, externally published account service, or real payment gateway was used. The Phase 9.9 documentation update changes only Markdown files; it does not change the tested application or CI configuration.
 
-Remaining cross-module work: real Sheets acceptance, payment gateway integration, risk integration, and production deployment/acceptance. See [rental integration contract](../docs/rental/INTEGRATION.md).
+Phase 10.7: risk integration now uses view_risks and manage_risks in the private session contract; child grants require their parent. Maintenance record creation also requires view_products_inventory and update_equipment. The isolated regression and 305 HTTP E2E checks passed with actual Django sessions and simulated Sheets, not real credentials or a production migration.
+
+Remaining cross-module work: real Sheets acceptance, payment gateway integration, operational risk policy configuration and scheduling, statistics, and production deployment/acceptance. See [rental integration contract](../docs/rental/INTEGRATION.md).

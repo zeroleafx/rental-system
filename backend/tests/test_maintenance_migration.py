@@ -617,6 +617,8 @@ def test_alembic_schema_consistency(
 
     _, config = upgraded_database
 
+    # Schema comparison must target the current head, not historical 0005.
+    command.upgrade(config, "head")
     command.check(config)
 
 
@@ -854,8 +856,9 @@ def test_empty_database_round_trip(
 
             assert revision == OLD_REVISION
 
-        # 再次升級至 0005
+        # 再次升級至 0005，接著升級至目前 head
         command.upgrade(config, NEW_REVISION)
+        command.upgrade(config, "head")
 
         command.check(config)
 
@@ -873,7 +876,7 @@ def test_empty_database_round_trip(
                 text("PRAGMA foreign_key_check")
             ).all()
 
-        assert revision == NEW_REVISION
+        assert revision == "0006_maintenance_records"
         assert integrity == "ok"
         assert violations == []
 

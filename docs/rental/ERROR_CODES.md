@@ -1,6 +1,6 @@
 # 租借管理錯誤代碼規格
 
-基準：feature/rental-management，Phase 9.8 已驗證程式碼快照（租借業務錯誤沿用 ecf5ba9）。以已提供的 Router、Service、Auth dependency 原始碼為準；搭配 [API.md](API.md)、[PERMISSIONS.md](PERMISSIONS.md)、[STATE_TRANSITIONS.md](STATE_TRANSITIONS.md)。
+基準：feature/rental-management，Phase 10.7 已驗證程式碼快照（租借業務錯誤沿用 ecf5ba9）。以已提供的 Router、Service、Auth dependency 原始碼為準；搭配 [API.md](API.md)、[PERMISSIONS.md](PERMISSIONS.md)、[STATE_TRANSITIONS.md](STATE_TRANSITIONS.md)。
 
 ## 1. 回應約定
 
@@ -174,3 +174,21 @@ invalid_payment_amount、invalid_provider_trade_no、payment_not_found、payment
 ## 5. 維護與驗證
 
 本文件從提供的原始碼抽取固定 status/code 與訊息（含 router JSONResponse），彙整動態身分映射訊息及轉拋行為。修改錯誤契約時同步更新 API 與前端文件、相關測試；Phase 9.8 已完成完整後端回歸與隔離跨服務認證測試；Phase 9.9 僅更新文件，未改動業務程式。
+
+
+## 6. Phase 10 新增風險／保養錯誤
+
+| HTTP | error_code | 處理 |
+|---|---|---|
+| 404 | alert_not_found | 重新載入警示列表 |
+| 409 | invalid_status_transition | 重新讀取警示；不可重開 resolved |
+| 404 | equipment_category_not_found | 核對真實分類名稱 |
+| 404 | equipment_unit_not_found | 核對實體 ID |
+| 409 | maintenance_record_not_allowed | 確認當次維護週期及未還租借 |
+| 409 | maintenance_record_conflict | 核對既有紀錄與保養時間 |
+| 409 / 422 | invalid_service_time | 核對實際操作時間與維護起訖 |
+| 409 | user_identity_conflict | 人工核對外部身分映射 |
+| 422 | validation_error | 核對欄位及格式 |
+| 503 | database_unavailable | 寫入結果先核對，不自動重試 |
+
+風險 route 沿用 error_code、message、details 及身分相關 401/403/503；攔截的回應標記 Cache-Control: no-store。未攔截的框架／網路錯誤不保證同樣格式。詳見 [RISKS.md](RISKS.md)。

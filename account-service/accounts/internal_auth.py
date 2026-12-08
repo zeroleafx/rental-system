@@ -22,6 +22,7 @@ TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,128}")
 RENTAL_PERMISSIONS = (
     "view_rentals", "checkout_rentals", "return_rentals",
     "view_products_inventory", "manage_equipment", "update_equipment",
+    "view_risks", "manage_risks",
 )
 
 

@@ -1,0 +1,233 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  hasRiskPermission, alertChoices, listAlerts, listPolicies, listRiskCategories,
+  listMaintenanceRecords, getRiskAssessment, buildPolicy, buildMaintenanceRecord,
+  updateAlert, scanAlerts, savePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage,
+} from '../src/api/risksApi.js';
+
+const owner = { status: 'authenticated', role: 'Owner', permissions: [] };
+const admin = (...permissions) => ({ status: 'authenticated', role: 'Admin', permissions });
+const reader = admin('view_risks');
+const manager = admin('view_risks', 'manage_risks');
+const recorder = admin('view_risks', 'manage_risks', 'view_products_inventory', 'update_equipment');
+const now = '2026-01-01T00:00:00Z';
+const alert = (id = 20, status = 'open') => ({
+  alert_id: id, unit_id: 1, rental_id: null, alert_type: 'service_due',
+  severity: 'medium', status, message: '保養逾期', created_at: now,
+});
+const policy = { category: '相機', calendar_days: 90, usage_days: 30, updated_by: 2, updated_at: now };
+const record = (id = 4, unit = 1) => ({
+  maintenance_id: id, unit_id: unit, performed_by: 3, serviced_at: now, created_at: now, notes: null,
+});
+const unknown = { unit_id: 1, category: '相機', unit_status: 'maintenance', as_of: now,
+  maintenance_id: null, last_serviced_at: null, calendar_days_since_service: null,
+  usage_days_since_service: null, recent_damage: null, historical_max_damage: null,
+  policy: null, level: null, reasons: [], missing: ['recent_damage'], service_due: false, recommendation: '人工檢查' };
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
+const mock = (t, data, status) => t.mock.method(globalThis, 'fetch', async () => json(data, status));
+const error = code => ({ code });
+const page = (items, next_cursor = null) => ({ items, next_cursor });
+
+test('risk permission requires authenticated role and exact grants', () => {
+  for (const identity of [null, { ...owner, status: 'inactive' }, admin('manage_risks'),
+    { ...owner, role: 'Customer' }, { ...owner, status: 'loading' }, { ...owner, status: 'unavailable' }]) {
+    for (const action of ['read', 'manage', 'record', 'inventory']) assert.equal(hasRiskPermission(identity, action), false);
+  }
+  for (const action of ['read', 'manage', 'record', 'inventory']) assert.equal(hasRiskPermission(owner, action), true);
+  assert.equal(hasRiskPermission(reader), true);
+  assert.equal(hasRiskPermission(reader, 'manage'), false);
+  assert.equal(hasRiskPermission(manager, 'manage'), true);
+  assert.equal(hasRiskPermission(manager, 'record'), false);
+  assert.equal(hasRiskPermission(recorder, 'record'), true);
+  assert.equal(hasRiskPermission(admin('view_risks', 'view_products_inventory'), 'inventory'), true);
+  assert.equal(hasRiskPermission(admin('view_products_inventory'), 'inventory'), false);
+  assert.equal(hasRiskPermission(owner, 'unknown'), false);
+});
+test('alert transitions are restricted and immutable', () => {
+  assert.deepEqual(alertChoices('open'), ['investigating', 'resolved']);
+  assert.deepEqual(alertChoices('investigating'), ['resolved']);
+  assert.deepEqual(alertChoices('resolved'), []);
+  assert.deepEqual(alertChoices('__proto__'), []);
+  alertChoices('open').pop();
+  assert.equal(alertChoices('open').length, 2);
+});
+test('filtered alert pages use same-origin no-store GET and exact cursor', async t => {
+  const result = page([alert(20), alert(19)], 19);
+  const spy = t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/v1/alerts?limit=2&cursor=21&status=open&alert_type=service_due');
+    assert.equal(options.method, 'GET');
+    assert.equal(options.credentials, 'same-origin');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.body, undefined);
+    assert.equal(options.headers.Authorization, undefined);
+    return json(result);
+  });
+  assert.deepEqual(await listAlerts({ limit: 2, cursor: 21, status: 'open', type: 'service_due' }), result);
+  assert.equal(spy.mock.callCount(), 1);
+});
+test('reject invalid filters, pagination and IDs before request', async t => {
+  const spy = mock(t, []);
+  for (const opts of [{ limit: 0 }, { limit: 101 }, { cursor: 0 }, { cursor: '20' }, { limit: 1.5 }])
+    await assert.rejects(listAlerts(opts), error('invalid_pagination'));
+  for (const opts of [{ status: 'closed' }, { type: 'prototype' }])
+    await assert.rejects(listAlerts(opts), error('validation_error'));
+  for (const id of ['1.0', '01', '1/2', '', 0, 2 ** 53, true, null]) {
+    await assert.rejects(getRiskAssessment(id), error('invalid_unit_id'));
+    await assert.rejects(listMaintenanceRecords(id), error('invalid_unit_id'));
+  }
+  assert.equal(spy.mock.callCount(), 0);
+});
+test('reject malformed, duplicate, unordered or out-of-filter alert pages', async t => {
+  for (const data of [[], page([alert(), alert()]), page([alert(19), alert(20)]),
+    page([alert(21)]), page([alert()], 20), page([alert(), alert(19)], 18),
+    page([alert(20, 'resolved')]), page([{ ...alert(), alert_type: 'damage' }]),
+    page([{ ...alert(), unit_id: null }]), page([{ ...alert(), created_at: '2026-01-01' }])]) {
+    const spy = mock(t, data);
+    await assert.rejects(listAlerts({ limit: 2, cursor: 21, status: 'open', type: 'service_due' }), error('invalid_response'));
+    spy.mock.restore();
+  }
+  mock(t, page([]));
+  assert.deepEqual(await listAlerts(), page([]));
+});
+test('maintenance history checks exact unit and cursor order', async t => {
+  const result = page([record(4), record(3)], 3);
+  const spy = t.mock.method(globalThis, 'fetch', async path => {
+    assert.equal(path, '/api/v1/equipment-units/1/maintenance-records?limit=2&cursor=5');
+    return json(result);
+  });
+  assert.deepEqual(await listMaintenanceRecords('1', { limit: 2, cursor: 5 }), result);
+  spy.mock.restore();
+  for (const data of [page([record(4, 2)]), page([record(5)]), page([record(4), record(4)]),
+    page([{ ...record(), notes: 'x'.repeat(2001) }])]) {
+    const other = mock(t, data);
+    await assert.rejects(listMaintenanceRecords(1, { limit: 2, cursor: 5 }), error('invalid_response'));
+    other.mock.restore();
+  }
+});
+test('assessment preserves unknown fields and service_due independently', async t => {
+  const row = { ...unknown, service_due: true };
+  const spy = t.mock.method(globalThis, 'fetch', async path => {
+    assert.equal(path, '/api/v1/equipment-units/1/risk-assessment');
+    return json(row);
+  });
+  assert.deepEqual(await getRiskAssessment(1), row);
+  spy.mock.restore();
+  for (const a of [{ ...unknown, unit_id: 2 }, { ...unknown, level: 'low' }, { ...unknown, recent_damage: 4 },
+    { ...unknown, maintenance_id: 4 }, { ...unknown, policy: { ...policy, category: '鏡頭' } },
+    { ...unknown, missing: null }, { ...unknown, unit_status: 'broken' }]) {
+    const other = mock(t, a);
+    await assert.rejects(getRiskAssessment(1), error('invalid_response'));
+    other.mock.restore();
+  }
+});
+test('policy and public category reads preserve exact categories', async t => {
+  const spy = t.mock.method(globalThis, 'fetch', async path => json(path.endsWith('/equipment')
+    ? [{ category: '相機' }, { category: '相機' }, { category: '鏡頭' }] : [policy]));
+  assert.deepEqual(await listPolicies(), [policy]);
+  assert.deepEqual(new Set(await listRiskCategories()), new Set(['相機', '鏡頭']));
+  spy.mock.restore();
+  for (const rows of [[policy, policy], [{ ...policy, usage_days: 0 }], {}]) {
+    const other = mock(t, rows);
+    await assert.rejects(listPolicies(), error('invalid_response'));
+    other.mock.restore();
+  }
+});
+test('policy validation uses bounded strict integers, no identity fields', () => {
+  assert.deepEqual(buildPolicy({ calendar_days: '90', usage_days: 30, updated_by: 99 }), { calendar_days: 90, usage_days: 30 });
+  for (const value of ['', '01', '1e2', '1.0', true, 0, -1, 1.2, 36501, null])
+    assert.throws(() => buildPolicy({ calendar_days: value, usage_days: 1 }), error('invalid_policy'));
+});
+test('maintenance time is Taiwan time, invalid dates and future values fail', () => {
+  const cutoff = Date.parse('2026-01-01T00:01:00Z');
+  assert.deepEqual(buildMaintenanceRecord({ serviced_at: '2026-01-01T08:00', notes: '', performed_by: 9 }, cutoff),
+    { serviced_at: '2026-01-01T00:00:00.000Z', notes: null });
+  for (const value of ['2026-02-30T08:00', '2026-01-01T24:00', '2026-01-01T08:02', '2026-01-01T08:00Z', ''])
+    assert.throws(() => buildMaintenanceRecord({ serviced_at: value }, cutoff), error('invalid_service_time'));
+  assert.throws(() => buildMaintenanceRecord({ serviced_at: '2026-01-01T08:00', notes: 'x'.repeat(2001) }, cutoff), error('validation_error'));
+});
+test('forbidden mutations never fetch or lock', async t => {
+  const spy = mock(t, {});
+  await assert.rejects(updateAlert(alert(), 'resolved', reader), error('permission_denied'));
+  await assert.rejects(scanAlerts(reader), error('permission_denied'));
+  await assert.rejects(savePolicy('相機', policy, reader), error('permission_denied'));
+  await assert.rejects(addMaintenanceRecord(unknown, { serviced_at: '2026-01-01T08:00' }, manager), error('permission_denied'));
+  await assert.rejects(updateAlert(alert(11, 'resolved'), 'open', owner), error('invalid_status_transition'));
+  await assert.rejects(addMaintenanceRecord({ ...unknown, unit_status: 'available' }, {}, owner), error('maintenance_record_not_allowed'));
+  for (const category of ['.', '..', '/', 'a/b', 'a\\b', '', ' ']) await assert.rejects(savePolicy(category, policy, owner), error('invalid_category'));
+  assert.equal(spy.mock.callCount(), 0);
+  assert.equal(riskWriteBlocked('scan'), false);
+});
+test('alert update sends only status, retains definite rejection, locks malformed success', async t => {
+  const a = alert(31);
+  const spy = t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/v1/alerts/31');
+    assert.equal(options.method, 'PATCH');
+    assert.deepEqual(JSON.parse(options.body), { status: 'resolved' });
+    return json(alert(31, 'resolved'));
+  });
+  assert.deepEqual(await updateAlert(a, 'resolved', manager), alert(31, 'resolved'));
+  spy.mock.restore();
+  const reject = mock(t, { error_code: 'invalid_status_transition' }, 409);
+  await assert.rejects(updateAlert(a, 'resolved', owner), { code: 'invalid_status_transition', uncertain: false });
+  assert.equal(riskWriteBlocked('alert:31'), false);
+  reject.mock.restore();
+  const malformed = mock(t, alert(32, 'resolved'));
+  await assert.rejects(updateAlert(a, 'resolved', owner), { code: 'invalid_response', uncertain: true });
+  assert.equal(riskWriteBlocked('alert:31'), true);
+  await assert.rejects(updateAlert(a, 'resolved', owner), error('operation_blocked'));
+  assert.equal(malformed.mock.callCount(), 1);
+});
+test('policy mutation encodes category and never submits identity', async t => {
+  const spy = t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/v1/maintenance-policies/' + encodeURIComponent(policy.category));
+    assert.equal(options.method, 'PUT');
+    assert.deepEqual(JSON.parse(options.body), { calendar_days: 90, usage_days: 30 });
+    return json(policy);
+  });
+  assert.deepEqual(await savePolicy(policy.category, { ...policy, updated_by: 123 }, manager), policy);
+  assert.equal(spy.mock.callCount(), 1);
+});
+test('maintenance record sends exact time and notes; conflicts are definite', async t => {
+  const fields = { serviced_at: '2026-01-01T08:00', notes: '', performed_by: 123 };
+  const spy = t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/v1/equipment-units/1/maintenance-records');
+    assert.equal(options.method, 'POST');
+    assert.deepEqual(JSON.parse(options.body), { serviced_at: '2026-01-01T00:00:00.000Z', notes: null });
+    return json(record());
+  });
+  assert.deepEqual(await addMaintenanceRecord(unknown, fields, recorder), record());
+  spy.mock.restore();
+  mock(t, { error_code: 'maintenance_record_conflict' }, 409);
+  await assert.rejects(addMaintenanceRecord(unknown, fields, recorder), { code: 'maintenance_record_conflict', uncertain: false });
+  assert.equal(riskWriteBlocked('record:1'), false);
+});
+test('scan requires all three count fields; concurrent or unknown write outcome is locked', async t => {
+  let resolve;
+  const data = { overdue_created: 0, overlap_created: 2, service_due_created: 3 };
+  const spy = t.mock.method(globalThis, 'fetch', (path, options) => {
+    assert.equal(path, '/api/v1/alerts/scan');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.body, undefined);
+    return new Promise(r => { resolve = r; });
+  });
+  const first = scanAlerts(owner);
+  await assert.rejects(scanAlerts(owner), error('operation_blocked'));
+  resolve(json(data));
+  assert.deepEqual(await first, data);
+  assert.equal(riskWriteBlocked('scan'), false);
+  spy.mock.restore();
+  const malformed = mock(t, { overdue_created: 1, overlap_created: 0 });
+  await assert.rejects(scanAlerts(owner), { uncertain: true });
+  await assert.rejects(scanAlerts(owner), error('operation_blocked'));
+  assert.equal(malformed.mock.callCount(), 1);
+});
+test('network failures on writes remain uncertain; read retry still allowed', async t => {
+  const spy = t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  await assert.rejects(updateAlert(alert(99), 'resolved', owner), { code: 'network_error', uncertain: true });
+  assert.equal(riskWriteBlocked('alert:99'), true);
+  assert.match(riskErrorMessage({ uncertain: true }), /不要重複送出/);
+  spy.mock.restore();
+  mock(t, page([]));
+  assert.deepEqual(await listAlerts(), page([]));
+});

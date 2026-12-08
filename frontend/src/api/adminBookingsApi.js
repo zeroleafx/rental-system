@@ -56,8 +56,8 @@ export async function listBookingEvents(value, { limit = PAGE_SIZE, offset = 0, 
   return rows;
 }
 
-// A successful GET is not proof of write permission. Only the future trusted
-// identity adapter may supply this normalized capability snapshot.
+// A successful GET is not proof of write permission. The trusted session
+// adapter supplies this normalized capability snapshot.
 export function hasRentalPermission(identity, permission) {
   if (!['checkout_rentals', 'return_rentals'].includes(permission)) return false;
   if (identity?.is_active !== true) return false;

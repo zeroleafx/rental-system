@@ -1,9 +1,9 @@
 # 租借管理 API 規格
 
-- 適用後端版本：`feature/rental-management`，Phase 9.8 已驗證程式碼快照（租借業務契約沿用 `ecf5ba9`）
-- 資料庫版本：`0005_maintenance_cycle`
+- 適用後端版本：`feature/rental-management`，Phase 10.7 已驗證程式碼快照（租借業務契約沿用 `ecf5ba9`）
+- 資料庫版本：`0006_maintenance_records`
 - 規格依據：該版本的 OpenAPI、router、Pydantic schema 與 service 實作。
-- 範圍：已公開的 19 條路徑、21 個 HTTP 操作（含健康檢查）。本文件不是尚未實作功能的承諾，也不定義組員分工。
+- 範圍：已公開的 26 條路徑、29 個 HTTP 操作（含健康檢查）。本文件不是尚未實作功能的承諾，也不定義組員分工。
 
 ## 1. 共通約定
 
@@ -14,7 +14,7 @@
 | 業務 API 前綴 | `/api/v1` |
 | OpenAPI / Swagger | `/openapi.json`、`/docs`（後端） |
 | 請求 | JSON body（有 body 時使用 `Content-Type: application/json`） |
-| 回應 | JSON 物件或陣列；列表不是包含 `data` 或 `total` 的物件 |
+| 回應 | JSON 物件或陣列；一般租借列表為陣列；警示及保養紀錄使用 items / next_cursor 物件 |
 | 欄位命名 | snake_case |
 | ID | 路徑及指定 ID 參數為正整數，最大值 9223372036854775807 |
 | 日期時間 | ISO 8601，租借輸入必須附時區，例：`2030-01-10T10:00:00+08:00` 或 `2030-01-10T02:00:00Z`；下述時間回應以 UTC 表示 |
@@ -37,7 +37,7 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 | limit | integer | 50 | 1–100 |
 | offset | integer | 0 | 0–9223372036854775807 |
 
-回傳陣列，沒有總筆數與 next cursor。空結果為 `[]`。
+上述四個清單回傳陣列，沒有總筆數與 next cursor。空結果為 `[]`。警示及保養紀錄另採游標分頁，見第 14 節。
 
 ### 1.2 身分驗證
 
@@ -73,6 +73,14 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 | POST | `/api/v1/admin/bookings/{booking_id}/checkout` | checkout_rentals | 200 | BookingRead |
 | POST | `/api/v1/admin/bookings/{booking_id}/return` | return_rentals | 200 | BookingRead |
 | GET | `/api/v1/admin/bookings/{booking_id}/events` | view_rentals | 200 | RentalEventRead[] |
+| GET | `/api/v1/alerts` | view_risks | 200 | AlertPage |
+| PATCH | `/api/v1/alerts/{alert_id}` | view_risks, manage_risks | 200 | AlertRead |
+| POST | `/api/v1/alerts/scan` | view_risks, manage_risks | 200 | ScanCounts（JSON 物件） |
+| GET | `/api/v1/maintenance-policies` | view_risks | 200 | PolicyRead[] |
+| PUT | `/api/v1/maintenance-policies/{category}` | view_risks, manage_risks | 200 | PolicyRead |
+| GET | `/api/v1/equipment-units/{unit_id}/maintenance-records` | view_risks | 200 | RecordPage |
+| POST | `/api/v1/equipment-units/{unit_id}/maintenance-records` | view_risks, manage_risks, view_products_inventory, update_equipment | 200 | RecordRead |
+| GET | `/api/v1/equipment-units/{unit_id}/risk-assessment` | view_risks | 200 | RiskAssessment |
 
 權限字串大小寫與拼字需完全一致。借出與歸還端點各自檢查指定權限，不在此額外假定必須同時具有 `view_rentals`。Django 私有身分 API 依主次權限規則回傳有效權限；FastAPI 不自行推導其他權限。
 
@@ -532,7 +540,6 @@ details 可為 null 或物件；多數租借 service 錯誤使用 {}，器材目
 | 管理端取消審核／退款完成／修改預約 | 未公開 |
 | 器材型號新增／編輯／刪除及實體器材刪除 | 未公開於本版本 |
 | 部分借出／歸還、延長租期、換器材 | 未公開 |
-| 異常／風險規則與警示查詢 | 本分支未公開對應 API；模型存在不代表整合已完成 |
 | 管理概覽統計 | 未公開 |
 
 禁止為上述功能推測 URL 或從前端直接修改資料庫狀態。後續新增有關端點時應同步更新 OpenAPI、測試與文件。
@@ -566,4 +573,11 @@ $openapi.paths.PSObject.Properties | ForEach-Object {
 Invoke-RestMethod http://127.0.0.1:8000/api/health
 ```
 
-Phase 9 增加 GET /api/v1/auth/me，依既有路由清單共 19 paths、21 HTTP operations。OpenAPI 描述 schema 與路由；權限及服務限制同時以實際 router/service 為準。預設未配置帳號時受保護端點 503；已配置後依 session 與服務狀態分別回 401／403／503，不應繞過驗證。新增端點或修改契約時須同步更新本文件。
+Phase 9 增加 GET /api/v1/auth/me；Phase 10 再增加 7 條風險／保養路徑、8 個操作，合計 26 paths、29 HTTP operations。OpenAPI 描述 schema 與路由；權限及服務限制同時以實際 router/service 為準。預設未配置帳號時受保護端點 503；已配置後依 session 與服務狀態分別回 401／403／503，不應繞過驗證。新增端點或修改契約時須同步更新本文件。
+
+
+## 14. 風險與保養 API
+
+第 2 節的八個操作均要求可信管理身分，並回傳 Cache-Control: no-store。警示列表與保養紀錄使用 limit（預設 50，1–100）及正整數 cursor；依各自 ID 遞減排序，下一頁傳回上一頁 next_cursor，沒有下一頁時為 null。警示可另以 status、alert_type 篩選。所有操作成功均為 200；掃描不接受身分欄位。
+
+完整的 request、response、狀態轉換、保養時間、門檻及安全限制見 [RISKS.md](RISKS.md)。前端不得從警示自行修改租借、付款、器材狀態或假造保養紀錄。掃描目前由授權管理員手動觸發，未部署排程器。

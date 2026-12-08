@@ -40,6 +40,7 @@ from app.schemas.booking import (
 
 from app.services import availability_service
 
+from app.services.risk_events import record_overdue
 from app.services.transaction_service import (
     begin_write_transaction,
 )
@@ -914,6 +915,7 @@ def return_booking(
 
             # 更新租借狀態
 
+            record_overdue(db, rental, now)
             rental.status = "returned"
 
             # 已退役器材不得重新啟用
