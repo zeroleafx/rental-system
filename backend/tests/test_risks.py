@@ -4,12 +4,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.testclient import TestClient
-from sqlalchemy import Table, Column, Integer, String, DateTime, select, event
-from sqlalchemy.orm import Session
+from sqlalchemy import Table, Column, Integer, String, DateTime, MetaData, select, event
+from sqlalchemy.orm import Session, registry
 from sqlalchemy.exc import IntegrityError
-from app.database import Base, make_engine
+from app.database import make_engine
 from app.risk_models import Alert, Inspection
-from app.schemas.risks import InspectionCreate
 from app.services.risk_rules import is_overdue, RiskInput, MaintenanceThresholds, assess_risk
 from app.services.risk_service import AlertPolicy, scan_overdue, record_overlap, record_service_risk
 from app.routers.risks import create_risks_router
@@ -21,18 +20,25 @@ THRESHOLDS = {'camera': MaintenanceThresholds(90, 30)}
 
 
 @pytest.fixture
-def env(tmp_path):
-    # If real rental models have since been registered, do not replace them or
-    # silently pretend this fixture represents those models. Run in isolation.
-    if 'equipment_units' in Base.metadata.tables or 'rentals' in Base.metadata.tables:
-        pytest.fail('此測試需獨立的 metadata；請先協調新租借模型的正式測試 fixture')
-    units = Table('equipment_units', Base.metadata, Column('unit_id', Integer, primary_key=True))
-    rentals = Table('rentals', Base.metadata, Column('rental_id', Integer, primary_key=True),
+def env(tmp_path, monkeypatch):
+    # Copy only candidate tables into an independent metadata, never mutate Base.
+    metadata = MetaData()
+    units = Table('equipment_units', metadata, Column('unit_id', Integer, primary_key=True))
+    rentals = Table('rentals', metadata, Column('rental_id', Integer, primary_key=True),
                     Column('unit_id', Integer, nullable=False), Column('end_at', DateTime, nullable=False),
                     Column('status', String, nullable=False))
+    # Map copies, so ORM flush can resolve foreign keys without touching shared Base.
+    from app.services import risk_service
+    import sys
+    mapper_registry = registry(metadata=metadata)
+    for original in (Inspection, Alert):
+        clone = type(original.__name__, (), {})
+        mapper_registry.map_imperatively(clone, original.__table__.to_metadata(metadata))
+        monkeypatch.setattr(risk_service, original.__name__, clone)
+        monkeypatch.setattr(sys.modules[__name__], original.__name__, clone)
     engine = make_engine(f'sqlite:///{tmp_path}/test.db')
     try:
-        Base.metadata.create_all(engine, tables=[units, rentals, Inspection.__table__, Alert.__table__])
+        metadata.create_all(engine)
         with engine.begin() as c:
             c.execute(units.insert(), [{'unit_id':1},{'unit_id':2}])
             c.execute(rentals.insert(), [{'rental_id':1,'unit_id':1,'end_at':(NOW-timedelta(hours=1)).replace(tzinfo=None),'status':'checked_out'}])
@@ -47,12 +53,11 @@ def env(tmp_path):
                 raise HTTPException(403)
         app = FastAPI()
         app.include_router(create_risks_router(require_admin=test_admin, policy=POLICY, db_dependency=get_test_db))
-        with TestClient(app, headers={'X-Test-Role':'admin'}) as client:
+        with TestClient(app, headers={'X-Test-Role':'admin','X-Auth-Request':'1','Idempotency-Key':'12345678-1234-4234-8234-123456789abc'}) as client:
             yield SimpleNamespace(engine=engine, client=client, units=units, rentals=rentals)
     finally:
         engine.dispose()
-        Base.metadata.remove(rentals)
-        Base.metadata.remove(units)
+        mapper_registry.dispose()
 
 
 def payload(**kwargs):
@@ -93,7 +98,7 @@ def test_invalid_inspection(env,changes,code):
         assert not list(db.scalars(select(Inspection))) and not list(db.scalars(select(Alert)))
 
 
-def test_T18_scan_twice(env):
+def test_t18_scan_twice(env):
     with Session(env.engine) as db:
         first=scan_overdue(db,NOW,POLICY); assert len(first)==1 and first[0].alert_type=='overdue'
         db.commit(); assert scan_overdue(db,NOW,POLICY)==[]
@@ -109,7 +114,7 @@ def test_overlap(env,rid):
         assert alert.alert_type=='overlap' and alert.rental_id==rid
 
 
-def test_T16_service_due(env):
+def test_t16_service_due(env):
     with Session(env.engine) as db:
         kwargs=dict(unit_id=1,service_cycle_key='cycle_1',data=RiskInput('camera',91,20,0,0,'available'),thresholds=THRESHOLDS,now=NOW,policy=POLICY)
         assert record_service_risk(db,**kwargs).service_due
@@ -117,19 +122,19 @@ def test_T16_service_due(env):
         rows=list(db.scalars(select(Alert))); assert len(rows)==1 and rows[0].alert_type=='service_due'
 
 
-def test_T17_missing():
+def test_t17_missing():
     result=assess_risk(RiskInput('camera',None,0,0,0,'available'),THRESHOLDS)
     assert result.level is None and 'calendar_days_since_service' in result.missing
 
 
-def test_T30_risk_threshold():
+def test_t30_risk_threshold():
     result=assess_risk(RiskInput('camera',90,31,0,0,'available'),THRESHOLDS)
     assert result.level=='medium' and result.reasons==('usage_threshold_exceeded',)
     assert assess_risk(RiskInput('camera',90,30,0,0,'available'),THRESHOLDS).level=='low'
     assert assess_risk(RiskInput('camera',1,1,2,2,'available'),THRESHOLDS).level=='high'
 
 
-def test_T21_T22_alert_list_patch(env):
+def test_t21_t22_alert_list_patch(env):
     assert env.client.post('/api/v1/inspections',json=payload()).status_code==201
     r=env.client.get('/api/v1/alerts'); assert r.status_code==200
     item=r.json()[0]; assert item['status']=='open' and item['alert_type']=='damage'
@@ -140,7 +145,7 @@ def test_T21_T22_alert_list_patch(env):
     assert env.client.patch(f"/api/v1/alerts/{item['alert_id']}",json={'status':'open'}).status_code==400
 
 
-def test_T23_T24_alert_errors(env):
+def test_t23_t24_alert_errors(env):
     assert env.client.patch('/api/v1/alerts/99',json={'status':'unknown'}).status_code==422
     assert env.client.patch('/api/v1/alerts/99',json={'status':'resolved'}).status_code==404
 
@@ -154,16 +159,16 @@ def test_auth(env,role,code):
     assert env.client.patch('/api/v1/alerts/1',json={'status':'resolved'}).status_code==code
 
 
-def test_T27_timezone():
+def test_t27_timezone():
     assert not is_overdue(status='checked_out',end_at=NOW.astimezone(timezone(timedelta(hours=8))),now=NOW)
 
 
-def test_T28_valid(env):
+def test_t28_valid(env):
     r=env.client.post('/api/v1/inspections',json=payload(rental_id=None,damage_level=0))
     assert r.status_code==201 and r.json()['rental_id'] is None
 
 
-def test_T29_rollback(env):
+def test_t29_rollback(env):
     def fail_alert(mapper,conn,target):
         raise IntegrityError('test-only',{},Exception('test failure'))
     event.listen(Alert,'before_insert',fail_alert)
@@ -174,6 +179,7 @@ def test_T29_rollback(env):
         event.remove(Alert,'before_insert',fail_alert)
     with Session(env.engine) as db:
         assert not list(db.scalars(select(Inspection))) and not list(db.scalars(select(Alert)))
+    assert env.client.post('/api/v1/inspections',json=payload()).status_code==201
 
 
 def test_current_schema_fails_closed(tmp_path):
@@ -241,15 +247,15 @@ def test_concurrent_dedup(env):
 
 
 @pytest.mark.parametrize('value',['1760000000','0001-01-01T00:00:00+08:00','9999-12-31T23:59:59-08:00'],ids=['epoch-string','utc-underflow','utc-overflow'])
-def test_R04_strict_timestamp(env,value):
-    with TestClient(env.client.app,headers={'X-Test-Role':'admin'},raise_server_exceptions=False) as c:
+def test_r04_strict_timestamp(env,value):
+    with TestClient(env.client.app,headers={'X-Test-Role':'admin','X-Auth-Request':'1','Idempotency-Key':'12345678-1234-4234-8234-123456789abc'},raise_server_exceptions=False) as c:
         r=c.post('/api/v1/inspections',json=payload(inspected_at=value))
     assert r.status_code==422
     with Session(env.engine) as db:
         assert not list(db.scalars(select(Inspection))) and not list(db.scalars(select(Alert)))
 
 
-def test_R05_stale_status_update(env):
+def test_r05_stale_status_update(env):
     from app.schemas.risks import AlertUpdate
     from app.services.risk_service import update_alert, RiskError
     assert env.client.post('/api/v1/inspections',json=payload()).status_code==201
@@ -264,7 +270,7 @@ def test_R05_stale_status_update(env):
     assert env.client.get('/api/v1/alerts').json()[0]['status']=='resolved'
 
 
-def test_R06_sql_text_is_literal(env):
+def test_r06_sql_text_is_literal(env):
     text="<script>alert(1)</script> ' OR 1=1 --"
     r=env.client.post('/api/v1/inspections',json=payload(notes=text))
     assert r.status_code==201 and r.json()['notes']==text
@@ -273,7 +279,225 @@ def test_R06_sql_text_is_literal(env):
         assert len(list(db.scalars(select(Inspection))))==1
 
 
-def test_R07_extra_patch_fields(env):
+def test_r07_extra_patch_fields(env):
     assert env.client.post('/api/v1/inspections',json=payload()).status_code==201
     assert env.client.patch('/api/v1/alerts/1',json={'status':'resolved','severity':'low','role':'admin'}).status_code==422
     assert env.client.get('/api/v1/alerts').json()[0]['status']=='open'
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize('count', [0, 100, 101, 1001])
+def test_cursor_pagination(env, count):
+    with env.engine.begin() as conn:
+        if count:
+            conn.execute(Alert.__table__.insert(), [dict(alert_id=i, unit_id=1, rental_id=1,
+                alert_type='damage', severity='medium', status='resolved' if i % 2 else 'open',
+                message='test', created_at=NOW.replace(tzinfo=None)) for i in range(1, count+1)])
+    seen = []
+    params = {'limit': 100}
+    while True:
+        response = env.client.get('/api/v1/alerts/page', params=params)
+        assert response.status_code == 200
+        page = response.json()
+        assert len(page['items']) <= 100
+        seen.extend(row['alert_id'] for row in page['items'])
+        if page['next_before_id'] is None:
+            break
+        params['before_id'] = page['next_before_id']
+    assert seen == list(range(count, 0, -1))
+    assert env.client.get('/api/v1/alerts').status_code == (503 if count > 100 else 200)
+    filtered = env.client.get('/api/v1/alerts/page', params={'status':'resolved','alert_type':'damage','severity':'medium'}).json()
+    assert all(row['status']=='resolved' for row in filtered['items'])
+    assert env.client.get('/api/v1/alerts/page', params={'limit':101}).status_code==422
+    assert env.client.get('/api/v1/alerts/page', params={'before_id':0}).status_code==422
+
+
+@pytest.mark.contract
+def test_idempotency_replay_and_conflict(env):
+    first = env.client.post('/api/v1/inspections', json=payload())
+    second = env.client.post('/api/v1/inspections', json=payload(inspected_at='2026-11-26T20:00:00+08:00'))
+    assert first.status_code == second.status_code == 201
+    assert first.json() == second.json()
+    assert env.client.post('/api/v1/inspections', json=payload(notes='different')).status_code == 409
+    third = env.client.post('/api/v1/inspections', json=payload(), headers={'Idempotency-Key':'12345678-1234-4234-8234-123456789abd'})
+    assert third.status_code == 201 and third.json()['inspection_id'] != first.json()['inspection_id']
+    with Session(env.engine) as db:
+        assert len(list(db.scalars(select(Inspection)))) == len(list(db.scalars(select(Alert)))) == 2
+
+
+def test_concurrent_inspection_replay(env):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    barrier = Barrier(2)
+    def worker():
+        with TestClient(env.client.app, headers=dict(env.client.headers)) as client:
+            barrier.wait(timeout=5)
+            return client.post('/api/v1/inspections', json=payload())
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: worker(), range(2)))
+    assert [r.status_code for r in responses] == [201, 201]
+    assert responses[0].json() == responses[1].json()
+    with Session(env.engine) as db:
+        assert len(list(db.scalars(select(Inspection)))) == len(list(db.scalars(select(Alert)))) == 1
+
+
+@pytest.mark.security
+def test_write_header_key_and_page_permissions(env):
+    with TestClient(env.client.app, headers={'X-Test-Role':'admin'}) as client:
+        assert client.post('/api/v1/inspections', json=payload()).status_code == 403
+        assert client.patch('/api/v1/alerts/1', json={'status':'resolved'}).status_code == 403
+        assert client.post('/api/v1/inspections', json=payload(), headers={'X-Auth-Request':'1'}).status_code == 422
+        assert client.post('/api/v1/inspections', json=payload(), headers={'X-Auth-Request':'1','Idempotency-Key':'invalid'}).status_code == 422
+    for headers, expected in [({},401),({'X-Test-Role':'customer'},403)]:
+        with TestClient(env.client.app, headers=headers) as client:
+            assert client.get('/api/v1/alerts/page').status_code == expected
+    with Session(env.engine) as db:
+        assert not list(db.scalars(select(Inspection)))
+
+
+@pytest.mark.security
+def test_main_cookie_auth_integration(env, monkeypatch):
+    # Runs on an integration checkout containing main's real account module.
+    # No test-role dependency on this router. Rental tables remain isolated candidates.
+    from importlib.util import find_spec
+    if find_spec('app.routers.auth') is None:
+        pytest.skip('main 的會員模組尚未合併')
+    from app.routers import auth
+    from app.database import get_db
+    from app.models import Role, User, AuthSession
+    for model in (Role, User, AuthSession):
+        model.__table__.create(env.engine)
+    monkeypatch.setenv('AUTH_SECURE_COOKIE', 'false')
+    def test_db():
+        with Session(env.engine) as db:
+            yield db
+    app = FastAPI()
+    app.dependency_overrides[get_db] = test_db
+    app.include_router(auth.router)
+    app.include_router(create_risks_router(require_admin=auth.require_admin,
+        require_write_header=auth.require_request_header, policy=POLICY))
+    headers = {'X-Auth-Request':'1','Idempotency-Key':'12345678-1234-4234-8234-123456789abc'}
+    credentials = {'username':'risk_test_user','password':'example-test-only-password'}
+    with TestClient(app) as client:
+        assert client.get('/api/v1/alerts/page').status_code == 401
+        assert client.post('/api/v1/inspections',json=payload(),headers=headers).status_code == 401
+        assert client.post('/api/v1/auth/register',json=credentials,headers=headers).status_code == 201
+        assert client.post('/api/v1/auth/login',json=credentials,headers=headers).status_code == 200
+        assert client.get('/api/v1/alerts/page').status_code == 403
+        assert client.post('/api/v1/inspections',json=payload(),headers=headers).status_code == 403
+        assert client.post('/api/v1/auth/logout',headers=headers).status_code == 204
+        # Provision the test admin in the temporary database, not through a public role API.
+        with Session(env.engine) as db:
+            role = Role(name='admin')
+            db.add(role)
+            db.flush()
+            db.scalar(select(User).where(User.username==credentials['username'])).role_id = role.id
+            db.commit()
+        login = client.post('/api/v1/auth/login',json=credentials,headers=headers)
+        assert login.status_code == 200 and 'HttpOnly' in login.headers['set-cookie']
+        assert login.json()['role'] == 'admin'
+        token = client.cookies['rental_session']
+        assert client.get('/api/v1/alerts/page').status_code == 200
+        assert client.post('/api/v1/inspections',json=payload()).status_code == 403
+        assert client.post('/api/v1/inspections',json=payload(),headers=headers).status_code == 201
+        assert client.patch('/api/v1/alerts/1',json={'status':'resolved'}).status_code == 403
+        assert client.patch('/api/v1/alerts/1',json={'status':'resolved'},headers=headers).status_code == 200
+        assert client.post('/api/v1/auth/logout',headers=headers).status_code == 204
+        client.cookies.set('rental_session',token)
+        assert client.get('/api/v1/alerts/page').status_code == 401
+        assert client.post('/api/v1/inspections',json=payload(),headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize('variant', ['missing_table', 'missing_column', 'no_unique',
+    'ordinary_index', 'partial_unique', 'composite_unique', 'expression_unique', 'unique_index'])
+def test_round2_actual_inspection_key_schema(env, variant):
+    """Reject incomplete schema before INSERT, including misleading indexes."""
+    from app.services.risk_service import RiskError, require_schema
+    with env.engine.begin() as conn:
+        conn.exec_driver_sql('ALTER TABLE inspections RENAME TO old_inspections')
+        if variant != 'missing_table':
+            columns = 'inspection_id,unit_id,rental_id,inspected_at,damage_level,notes,usage_days_since_service'
+            if variant != 'missing_column':
+                columns += ',request_key'
+            conn.exec_driver_sql(f'CREATE TABLE inspections AS SELECT {columns} FROM old_inspections WHERE 0')
+        conn.exec_driver_sql('DROP TABLE old_inspections')
+        ddl = {
+            'ordinary_index': 'CREATE INDEX candidate_key ON inspections(request_key)',
+            'partial_unique': 'CREATE UNIQUE INDEX candidate_key ON inspections(request_key) WHERE request_key IS NOT NULL',
+            'composite_unique': 'CREATE UNIQUE INDEX candidate_key ON inspections(request_key,unit_id)',
+            'expression_unique': 'CREATE UNIQUE INDEX candidate_key ON inspections(lower(request_key))',
+            'unique_index': 'CREATE UNIQUE INDEX candidate_key ON inspections(request_key)',
+        }.get(variant)
+        if ddl:
+            conn.exec_driver_sql(ddl)
+    with Session(env.engine) as db:
+        if variant == 'unique_index':
+            require_schema(db, 'equipment_units', 'rentals', 'inspections', 'alerts')
+        else:
+            with pytest.raises(RiskError) as exc:
+                require_schema(db, 'equipment_units', 'rentals', 'inspections', 'alerts')
+            assert (exc.value.status, exc.value.code) == (503, 'risks_schema_unavailable')
+    if variant != 'unique_index':
+        result = env.client.post('/api/v1/inspections', json=payload())
+        assert result.status_code == 503
+        assert result.json()['error_code'] == 'risks_schema_unavailable'
+        with env.engine.connect() as conn:
+            assert conn.exec_driver_sql('SELECT count(*) FROM alerts').scalar() == 0
+            if variant != 'missing_table':
+                assert conn.exec_driver_sql('SELECT count(*) FROM inspections').scalar() == 0
+
+
+def test_round2_unique_index_supports_real_replay(env):
+    """An independent full unique index is an equivalent conflict target."""
+    with env.engine.begin() as conn:
+        conn.exec_driver_sql('DROP TABLE inspections')
+        conn.exec_driver_sql('''CREATE TABLE inspections (
+            inspection_id INTEGER PRIMARY KEY, request_key VARCHAR(36), unit_id INTEGER NOT NULL,
+            rental_id INTEGER, inspected_at DATETIME NOT NULL, damage_level INTEGER NOT NULL,
+            notes TEXT NOT NULL, usage_days_since_service INTEGER NOT NULL)''')
+        conn.exec_driver_sql('CREATE UNIQUE INDEX candidate_key ON inspections(request_key)')
+    first = env.client.post('/api/v1/inspections', json=payload())
+    second = env.client.post('/api/v1/inspections', json=payload())
+    assert first.status_code == second.status_code == 201
+    assert first.json() == second.json()
+    with Session(env.engine) as db:
+        assert len(list(db.scalars(select(Inspection)))) == 1
+        assert len(list(db.scalars(select(Alert)))) == 1
+
+
+def test_round2_database_failure_not_misclassified(env):
+    from sqlalchemy.exc import OperationalError
+    def fail_catalog(conn, cursor, statement, parameters, context, executemany):
+        if 'pragma_index_list' in statement:
+            raise OperationalError(statement, parameters, Exception('database unavailable'))
+    event.listen(env.engine, 'before_cursor_execute', fail_catalog)
+    try:
+        result = env.client.post('/api/v1/inspections', json=payload())
+        assert result.status_code == 500
+        assert result.json()['error_code'] == 'database_error'
+    finally:
+        event.remove(env.engine, 'before_cursor_execute', fail_catalog)
+
+
+@pytest.mark.contract
+def test_round2_pending_integer_contract(env):
+    """Document the current backend range; R10 requires team approval to align JS."""
+    safe = 2**53 - 1
+    unsafe = 2**53
+    with env.engine.begin() as conn:
+        conn.execute(env.units.insert(), [{'unit_id':safe}, {'unit_id':unsafe}])
+        conn.execute(Alert.__table__.insert(), [dict(alert_id=n, unit_id=1, rental_id=1,
+            alert_type='damage', severity='medium', status='open', message='boundary',
+            created_at=NOW.replace(tzinfo=None)) for n in (safe, unsafe)])
+    first = env.client.get('/api/v1/alerts/page', params={'limit':1}).json()
+    assert first['items'][0]['alert_id'] == first['next_before_id'] == unsafe
+    assert env.client.get('/api/v1/alerts/page', params={'before_id':unsafe}).json()['items'][0]['alert_id'] == safe
+    for n in (safe, unsafe):
+        assert env.client.patch(f'/api/v1/alerts/{n}', json={'status':'resolved'}).status_code == 200
+        r = env.client.post('/api/v1/inspections', json=payload(unit_id=n, rental_id=None,
+            usage_days_since_service=n, damage_level=0), headers={'Idempotency-Key':f'12345678-1234-4234-8234-123456789ab{int(n==unsafe)}'})
+        assert r.status_code == 201 and r.json()['unit_id'] == r.json()['usage_days_since_service'] == n
+    for n in (0, -1, 2**63):
+        assert env.client.get('/api/v1/alerts/page', params={'before_id':n}).status_code == 422
+        assert env.client.patch(f'/api/v1/alerts/{n}', json={'status':'resolved'}).status_code == 422
+        assert env.client.post('/api/v1/inspections', json=payload(unit_id=n)).status_code == 422

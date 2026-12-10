@@ -71,3 +71,8 @@ class AlertRead(BaseModel):
 class AlertUpdate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     status: AlertStatus
+
+
+class AlertPage(BaseModel):
+    items: list[AlertRead]
+    next_before_id: int | None

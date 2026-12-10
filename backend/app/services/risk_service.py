@@ -3,9 +3,10 @@ Never creates tables, changes rental/unit status, or makes a reservation decisio
 """
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from sqlalchemy import MetaData, Table, inspect, select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from app.risk_models import Alert, Inspection
 from app.schemas.risks import InspectionCreate, AlertUpdate, utc_from_db
@@ -58,6 +59,33 @@ def require_schema(db: Session, *names: str) -> None:
     for name in names:
         if not inspector.has_table(name) or not required[name] <= {c['name'] for c in inspector.get_columns(name)}:
             raise RiskError(503, 'risks_schema_unavailable', '異常模組資料表尚未完成整合')
+    if 'inspections' in names:
+        require_inspection_key(db)
+
+
+def require_inspection_key(db: Session) -> None:
+    """Verify the *actual* SQLite conflict target, not ORM metadata.
+
+    Call require_schema with all four tables during integration readiness.
+    On each inspection write, a single lightweight catalog query also catches
+    missing/changed indexes without caching stale schema readiness or reflecting
+    the entire table. Never auto-migrate; DB errors propagate normally.
+    """
+    connection = db.connection()
+    if connection.dialect.name != 'sqlite':
+        raise RiskError(503, 'risks_schema_unavailable', '尚未確認資料庫重送協定')
+    # Exclude partial, composite and expression indexes: none can guarantee
+    # uniqueness of request_key for every non-null key or match ON CONFLICT.
+    unique_key = connection.exec_driver_sql("""
+        SELECT 1 FROM pragma_index_list('inspections') AS idx
+        WHERE idx."unique" = 1 AND idx.partial = 0
+          AND (SELECT count(*) FROM pragma_index_info(idx.name)) = 1
+          AND EXISTS (SELECT 1 FROM pragma_index_info(idx.name) AS col
+                      WHERE col.name = 'request_key')
+        LIMIT 1
+    """).scalar()
+    if unique_key is None:
+        raise RiskError(503, 'risks_schema_unavailable', '檢查請求識別碼唯一約束尚未完成整合')
 
 
 def table(db: Session, name: str) -> Table:
@@ -94,14 +122,24 @@ def existing_event(db: Session, kind: str, unit_id: int, rental_id: int | None, 
     return db.scalars(q.order_by(Alert.alert_id).limit(1)).first()
 
 
-def create_inspection(db: Session, data: InspectionCreate, policy: AlertPolicy, now: datetime) -> Inspection:
+def create_inspection(db: Session, data: InspectionCreate, policy: AlertPolicy,
+                      now: datetime, request_key: str) -> Inspection:
     require_schema(db, 'inspections', 'alerts')
-    validate_target(db, data.unit_id, data.rental_id)
     values = data.model_dump()
     values['inspected_at'] = naive_utc(data.inspected_at)
-    item = Inspection(**values)
-    db.add(item)
-    db.flush()
+    # SQLite unique key arbitrates concurrent submissions, including across processes.
+    # The caller commits inspection and its alert together, or rolls both back.
+    validate_target(db, data.unit_id, data.rental_id)
+    statement = (sqlite_insert(Inspection).values(**values, request_key=request_key)
+                 .on_conflict_do_nothing(index_elements=['request_key'])
+                 .returning(Inspection.inspection_id))
+    inserted_id = db.execute(statement).scalar_one_or_none()
+    if inserted_id is None:
+        item = db.scalars(select(Inspection).where(Inspection.request_key == request_key)).one()
+        if any(getattr(item, key) != value for key, value in values.items()):
+            raise RiskError(409, 'idempotency_conflict', '同一請求識別碼不可用於不同檢查內容')
+        return item
+    item = db.get(Inspection, inserted_id)
     if data.damage_level >= 2 or (data.damage_level == 1 and policy.damage_1):
         message = f'檢查 #{item.inspection_id}：損耗等級 {data.damage_level}；' + ('需人工檢查' if data.damage_level >= 2 else '輕微損耗')
         add_alert(db, kind='damage', severity=policy.damage_severity[data.damage_level], unit_id=data.unit_id,
@@ -185,6 +223,21 @@ def list_alerts(db: Session, policy: AlertPolicy) -> list[Alert]:
     if len(rows) > policy.list_limit:
         raise RiskError(503, 'pagination_required', '警示數量已超出列表上限，需確認分頁規格')
     return rows
+
+
+def page_alerts(db: Session, policy: AlertPolicy, *, limit: int, before_id: int | None = None,
+                alert_type: str | None = None, status: str | None = None,
+                severity: str | None = None) -> tuple[list[Alert], int | None]:
+    require_schema(db, 'alerts', 'equipment_units', 'rentals')
+    limit = min(limit, policy.list_limit)
+    query = select(Alert)
+    if before_id is not None:
+        query = query.where(Alert.alert_id < before_id)
+    for column, value in ((Alert.alert_type, alert_type), (Alert.status, status), (Alert.severity, severity)):
+        if value is not None:
+            query = query.where(column == value)
+    rows = list(db.scalars(query.order_by(Alert.alert_id.desc()).limit(limit + 1)))
+    return rows[:limit], rows[limit - 1].alert_id if len(rows) > limit else None
 
 
 def update_alert(db: Session, alert_id: int, data: AlertUpdate, policy: AlertPolicy) -> Alert:

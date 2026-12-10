@@ -14,6 +14,8 @@ class Inspection(Base):
         CheckConstraint('usage_days_since_service >= 0', name='ck_inspections_usage_days'),
     )
     inspection_id: Mapped[int] = mapped_column(primary_key=True)
+    # Nullable for legacy records; all new API writes require a unique key.
+    request_key: Mapped[str | None] = mapped_column(String(36), unique=True)
     unit_id: Mapped[int] = mapped_column(ForeignKey('equipment_units.unit_id'), index=True)
     rental_id: Mapped[int | None] = mapped_column(ForeignKey('rentals.rental_id'), index=True)
     inspected_at: Mapped[datetime] = mapped_column(DateTime)
