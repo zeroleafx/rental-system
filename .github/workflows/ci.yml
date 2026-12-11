@@ -1,0 +1,93 @@
+name: Four-layer CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  checks:
+    name: Four-layer checks and integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install -r backend/requirements.txt -r backend/requirements-ci.txt
+          python -m pip check
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: 1 - Check imports, migrations and API contract
+        working-directory: backend
+        run: |
+          ruff check --select F82 app tests
+          python -m pytest -q --ignore=tests/test_api_conventions.py --strict-markers -m "contract"
+
+      - name: 2 - Test functional and boundary cases
+        working-directory: backend
+        run: python -m pytest -q --strict-markers -m "not contract and not security"
+
+      - name: 3 - Check backend code and naming
+        working-directory: backend
+        run: ruff check --select E9,F,N802,N806 app tests
+
+      - name: 3 - Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: 4 - Check backend security and data exposure
+        working-directory: backend
+        run: |
+          bandit -q -r app -ll
+          python -m pytest -q --strict-markers -m "security"
+
+      - name: 4 - Scan tracked source for secrets
+        run: |
+          scan_dir="$(mktemp -d)"
+          trap 'rm -rf "$scan_dir"' EXIT
+          git archive HEAD | tar -x -C "$scan_dir"
+          docker run --rm \
+            --mount "type=bind,source=$scan_dir,target=/repo,readonly" \
+            ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact /repo
+
+      - name: Start Docker Compose services
+        run: docker compose up --build --detach --wait --wait-timeout 120
+
+      - name: Verify frontend, API proxy and SQLite
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-all-errors http://127.0.0.1:5173/ > /dev/null
+          curl --fail --silent --show-error http://127.0.0.1:5173/api/health | python -c 'import json, sys; assert json.load(sys.stdin) == {"status": "ok", "database": "connected"}'
+          curl --fail --silent --show-error http://127.0.0.1:5173/api/v1/equipment | python -c 'import json, sys; assert isinstance(json.load(sys.stdin), list)'
+
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=100
+
+      - name: Clean up CI containers and database
+        if: always()
+        run: docker compose down --volumes

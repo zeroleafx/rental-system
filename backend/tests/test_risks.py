@@ -286,6 +286,77 @@ def test_r07_extra_patch_fields(env):
 
 
 @pytest.mark.contract
+def test_candidate_risk_openapi_contract(env):
+    """Check the unmounted candidate router, even before main is integrated."""
+    import re
+
+    spec = env.client.app.openapi()
+    # Same naming rule as main's test_api_conventions; headers are excluded.
+    snake_case = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
+    http_methods = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
+    expected = {
+        "/api/v1/alerts": ("get", set(), set(), "200", "AlertRead", None),
+        "/api/v1/alerts/page": (
+            "get", {"limit", "before_id", "alert_type", "status", "severity"},
+            set(), "200", "AlertPage", None,
+        ),
+        "/api/v1/inspections": ("post", set(), set(), "201", "InspectionRead", "InspectionCreate"),
+        "/api/v1/alerts/{alert_id}": ("patch", set(), {"alert_id"}, "200", "AlertRead", "AlertUpdate"),
+    }
+    assert set(spec["paths"]) == set(expected)
+    for path, (method, queries, path_fields, status, response_name, request_name) in expected.items():
+        operations = spec["paths"][path]
+        assert path.startswith("/api/v1/")
+        assert set(re.findall(r"\{([^}]+)\}", path)) == path_fields
+        assert set(operations) & http_methods == {method}
+        operation = operations[method]
+        parameters = operations.get("parameters", []) + operation.get("parameters", [])
+        for location, fields in (("query", queries), ("path", path_fields)):
+            names = {param["name"] for param in parameters if param["in"] == location}
+            assert names == fields, (path, location)
+            assert all(snake_case.fullmatch(name) for name in names)
+        response = operation["responses"][status]["content"]["application/json"]["schema"]
+        if path == "/api/v1/alerts":
+            assert response["type"] == "array"
+            response = response["items"]
+        assert response["$ref"] == f"#/components/schemas/{response_name}"
+        if request_name is None:
+            assert "requestBody" not in operation
+        else:
+            body = operation["requestBody"]["content"]["application/json"]["schema"]
+            assert body["$ref"] == f"#/components/schemas/{request_name}"
+
+    schemas = spec["components"]["schemas"]
+    inspection_fields = {"unit_id", "rental_id", "inspected_at", "damage_level", "notes", "usage_days_since_service"}
+    expected_fields = {
+        "InspectionCreate": inspection_fields,
+        "InspectionRead": inspection_fields | {"inspection_id"},
+        "AlertRead": {"alert_id", "unit_id", "rental_id", "alert_type", "severity", "status", "message", "created_at"},
+        "AlertPage": {"items", "next_before_id"},
+        "AlertUpdate": {"status"},
+    }
+    for name, fields in expected_fields.items():
+        assert set(schemas[name]["properties"]) == fields, name
+    assert schemas["AlertPage"]["properties"]["items"]["items"]["$ref"] == "#/components/schemas/AlertRead"
+
+    def check_schema_fields(node, location):
+        # Match main's recursive schema-property check without importing its app.
+        if isinstance(node, list):
+            for index, value in enumerate(node):
+                check_schema_fields(value, f"{location}[{index}]")
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                if key == "properties":
+                    for field in value:
+                        assert snake_case.fullmatch(field), f"{location}: {field}"
+                if key not in {"example", "examples", "default", "enum"}:
+                    check_schema_fields(value, f"{location}.{key}")
+
+    check_schema_fields(spec["paths"], "paths")
+    check_schema_fields(schemas, "schemas")
+
+
+@pytest.mark.contract
 @pytest.mark.parametrize('count', [0, 100, 101, 1001])
 def test_cursor_pagination(env, count):
     with env.engine.begin() as conn:
@@ -362,31 +433,69 @@ def test_main_cookie_auth_integration(env, monkeypatch):
     from importlib.util import find_spec
     if find_spec('app.routers.auth') is None:
         pytest.skip('main 的會員模組尚未合併')
-    from app.routers import auth
+    from app.routers import auth, equipment
     from app.database import get_db
-    from app.models import Role, User, AuthSession
-    for model in (Role, User, AuthSession):
+    from app.models import Role, User, AuthSession, Equipment
+
+    for model in (Role, User, AuthSession, Equipment):
         model.__table__.create(env.engine)
+    with Session(env.engine) as db:
+        db.add(Equipment(equipment_id=42, name='Integration fixture', category='camera',
+                         daily_rate=100, description='Test only', is_listed=True))
+        db.commit()
     monkeypatch.setenv('AUTH_SECURE_COOKIE', 'false')
+
     def test_db():
         with Session(env.engine) as db:
             yield db
+
     app = FastAPI()
     app.dependency_overrides[get_db] = test_db
     app.include_router(auth.router)
+    app.include_router(equipment.router)
     app.include_router(create_risks_router(require_admin=auth.require_admin,
         require_write_header=auth.require_request_header, policy=POLICY))
     headers = {'X-Auth-Request':'1','Idempotency-Key':'12345678-1234-4234-8234-123456789abc'}
     credentials = {'username':'risk_test_user','password':'example-test-only-password'}
+    customer = {'username':'risk_test_customer','password':'example-customer-test-only'}
+
+    def assert_denied(client, status, alert_id=1):
+        requests = [
+            ('GET', '/api/v1/alerts', {}),
+            ('GET', '/api/v1/alerts/page', {}),
+            ('POST', '/api/v1/inspections', {'json': payload(), 'headers': headers}),
+            ('PATCH', f'/api/v1/alerts/{alert_id}', {'json': {'status':'resolved'}, 'headers': headers}),
+        ]
+        for method, path, options in requests:
+            response = client.request(method, path, **options)
+            assert response.status_code == status, (method, path, response.status_code)
+            assert response.json()['error_code'] == ('unauthenticated' if status == 401 else 'forbidden')
+            assert set(response.json()) == {'error_code','message','details'}
+            assert response.headers['cache-control'] == 'no-store'
+
+    def assert_counts(inspections, alerts, status=None):
+        with Session(env.engine) as db:
+            assert len(list(db.scalars(select(Inspection)))) == inspections
+            rows = list(db.scalars(select(Alert)))
+            assert len(rows) == alerts
+            if status is not None:
+                assert rows[0].status == status
+            assert db.execute(select(env.rentals.c.status)).scalar_one() == 'checked_out'
+
     with TestClient(app) as client:
-        assert client.get('/api/v1/alerts/page').status_code == 401
-        assert client.post('/api/v1/inspections',json=payload(),headers=headers).status_code == 401
-        assert client.post('/api/v1/auth/register',json=credentials,headers=headers).status_code == 201
-        assert client.post('/api/v1/auth/login',json=credentials,headers=headers).status_code == 200
-        assert client.get('/api/v1/alerts/page').status_code == 403
-        assert client.post('/api/v1/inspections',json=payload(),headers=headers).status_code == 403
+        public = client.get('/api/v1/equipment')
+        assert public.status_code == 200
+        assert public.json() == [client.get('/api/v1/equipment/42').json()]
+        assert public.json()[0]['equipment_id'] == 42
+        assert_denied(client, 401)
+        assert_counts(0, 0)
+        for account in (credentials, customer):
+            assert client.post('/api/v1/auth/register',json=account,headers=headers).status_code == 201
+        assert client.post('/api/v1/auth/login',json=customer,headers=headers).status_code == 200
+        assert_denied(client, 403)
+        assert_counts(0, 0)
         assert client.post('/api/v1/auth/logout',headers=headers).status_code == 204
-        # Provision the test admin in the temporary database, not through a public role API.
+        # Provision only the isolated test admin; no public role API or default account.
         with Session(env.engine) as db:
             role = Role(name='admin')
             db.add(role)
@@ -395,17 +504,44 @@ def test_main_cookie_auth_integration(env, monkeypatch):
             db.commit()
         login = client.post('/api/v1/auth/login',json=credentials,headers=headers)
         assert login.status_code == 200 and 'HttpOnly' in login.headers['set-cookie']
+        assert 'SameSite=strict' in login.headers['set-cookie']
         assert login.json()['role'] == 'admin'
+        assert set(login.json()) == {'user_id','username','role'}
         token = client.cookies['rental_session']
-        assert client.get('/api/v1/alerts/page').status_code == 200
-        assert client.post('/api/v1/inspections',json=payload()).status_code == 403
-        assert client.post('/api/v1/inspections',json=payload(),headers=headers).status_code == 201
-        assert client.patch('/api/v1/alerts/1',json={'status':'resolved'}).status_code == 403
-        assert client.patch('/api/v1/alerts/1',json={'status':'resolved'},headers=headers).status_code == 200
+        assert client.get('/api/v1/auth/me').json() == login.json()
+        assert client.get('/api/v1/alerts').json() == []
+        assert client.get('/api/v1/alerts/page').json() == {'items': [], 'next_before_id': None}
+        # Supply a valid idempotency key even when omitting the CSRF header.
+        no_csrf = {'Idempotency-Key': headers['Idempotency-Key']}
+        assert client.post('/api/v1/inspections',json=payload(),headers=no_csrf).status_code == 403
+        assert_counts(0, 0)
+        created = client.post('/api/v1/inspections',json=payload(),headers=headers)
+        assert created.status_code == 201
+        replay = client.post('/api/v1/inspections',json=payload(),headers=headers)
+        assert replay.status_code == 201 and replay.json() == created.json()
+        assert_counts(1, 1, 'open')
+        listing = client.get('/api/v1/alerts')
+        page = client.get('/api/v1/alerts/page')
+        assert listing.status_code == page.status_code == 200
+        assert listing.json() == page.json()['items']
+        alert_id = listing.json()[0]['alert_id']
+        path = f'/api/v1/alerts/{alert_id}'
+        assert client.patch(path,json={'status':'resolved'}).status_code == 403
+        assert_counts(1, 1, 'open')
+        assert client.patch(path,json={'status':'resolved'},headers=headers).status_code == 200
+        assert_counts(1, 1, 'resolved')
         assert client.post('/api/v1/auth/logout',headers=headers).status_code == 204
+        client.cookies.clear()
+        assert_denied(client, 401, alert_id)
+        # A previously valid cookie is rejected by the real server after revocation.
         client.cookies.set('rental_session',token)
-        assert client.get('/api/v1/alerts/page').status_code == 401
-        assert client.post('/api/v1/inspections',json=payload(),headers=headers).status_code == 401
+        assert_denied(client, 401, alert_id)
+        client.cookies.clear()
+        assert client.post('/api/v1/auth/login',json=customer,headers=headers).status_code == 200
+        assert_denied(client, 403, alert_id)
+        assert_counts(1, 1, 'resolved')
+        assert client.get('/api/v1/equipment').json() == public.json()
+        assert client.get('/api/v1/equipment/42').json() == public.json()[0]
 
 
 @pytest.mark.parametrize('variant', ['missing_table', 'missing_column', 'no_unique',

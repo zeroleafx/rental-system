@@ -1,6 +1,6 @@
-# 風險管理模組：第一、二輪修正與整合契約
+# 風險管理模組：修正歷程與整合契約
 
-基準：`feature/risks` / `89f27ed40ada421920525a426ce270847b816674`。GitHub 已核對同一提交；`main` 快照為 `9e2c152`。本文件的 API、欄位與政策皆為候選，尚非核准的正式資料庫規格。正式路由與首頁入口仍未掛載。
+歷史修正基準：`feature/risks` / `89f27ed40ada421920525a426ce270847b816674`；當時 `main` 快照為 `9e2c152`。最新核對基準及證據見本文末節「第二輪跨模組串接」；第一輪的獨立 worktree 方案僅為歷史紀錄，不再執行。本文件的 API、欄位與政策皆為候選，尚非核准的正式資料庫規格。正式路由與首頁入口仍未掛載。
 
 ## 使用方式
 
@@ -206,3 +206,228 @@ git diff --cached --check
 ### 第三輪交付及回退
 
 相對第二輪，新增 `frontend/tests/build_risk_workspace.mjs`；修改 `.github/workflows/risks-ci.yml`、`frontend/tests/risk_workspace_browser.html`、`docs/RISKS.md`。無需刪除既有檔案。回退時備份，使用第二輪差異包恢復這三個修改檔，僅在回退時移除本輪新增的 build 檢查檔；已提交則使用 `git revert`。本輪沒有 schema 或正式資料異動。若正式資料已寫入，不自行回退 migration，須停寫、備份並由 DB 負責人核准復原方案。
+
+
+## 第一輪跨模組串接（2026-12-10；與上方個人修正輪次不同）
+
+### G01／G02：來源與可回復整合狀態
+
+GitHub API 唯讀確認如下（完整 SHA）：
+
+| 來源 | SHA |
+|---|---|
+| main | `9e2c152b61388e2dfd669dc3a9a0b30f0ec5dd08` |
+| feature/risks | `82e48c9a3003ba5ed7dfb5d3d150b86e1bcab25e` |
+| feature/rental-database | `b5285150841697be1144c4f1631ece20f3337cf6` |
+| main/Risk 共同基準 | `9fd315a630977e46a7514fe7039d68d7e83e01ff` |
+
+直接 GitHub git 連線因 DNS 失敗。原上傳 ZIP 的 Risk HEAD 為 `89f27ed`，不是新遠端。以該提交加前三輪差異包重建 Risk tree，`git write-tree` 結果與遠端 `01147f722030e7c2831682bbf612e33f1018bcad` 完全相同，並以 GitHub commit metadata 重建及驗證既有 commit object 的完整 SHA（非建立新提交）。main 與租借分支的本地物件 SHA 也符合上述遠端結果。
+
+在原 ZIP 解壓的獨立副本中使用 `git worktree add -b integration/risks /tmp/risk-merged 82e48c9`、`git merge --no-commit --no-ff origin/main`：自動合併無衝突，停止在未提交 merge。合併後 index tree 為 `8f86f6bcd29573f76f4411b6f54fa7c94715b03a`（tree SHA，不是 integration commit SHA）；HEAD 仍是 `82e48c9`，MERGE_HEAD 是 `9e2c152`。未提交、推送、PR 或 merge main。租借分支相對共同基準僅新增 9 個 `.pyc`，沒有可串接的租借程式，不合併該分支。原 ZIP 與使用者工作區未修改。
+
+已閱讀 main 的 README、DATABASE 文件、Risk 文件、兩個共用 workflow 與 PR 範本。main 的實際 migration/OpenAPI 優先於過時的 README/DATABASE 初稿文字。
+
+合併基準 `git status --short`（index staged；均為 main 原有變更，不是本輪手改檔案，亦不納入差異 ZIP）：
+
+```text
+A  .github/pull_request_template.md
+A  .github/workflows/ci.yml
+A  .github/workflows/development-standards.yml
+A  .gitignore
+M  backend/app/main.py
+M  backend/app/models.py
+A  backend/app/routers/auth.py
+M  backend/app/routers/equipment.py
+A  backend/migrations/versions/0003_auth_sessions.py
+A  backend/requirements-ci.txt
+A  backend/tests/test_api_conventions.py
+A  backend/tests/test_auth.py
+M  backend/tests/test_database.py
+A  backend/tests/test_equipment_api.py
+M  compose.yaml
+M  frontend/src/main.jsx
+A  frontend/src/pages/AccountPage.jsx
+M  frontend/src/pages/CustomerHome.jsx
+M  frontend/src/pages/EquipmentAvailability.jsx
+M  frontend/src/pages/EquipmentDetailPage.jsx
+M  frontend/src/pages/EquipmentListPage.jsx
+M  frontend/src/pages/EquipmentPhoto.jsx
+M  frontend/src/pages/rental.css
+M  frontend/src/rental-theme.css
+```
+
+本輪相對上述合併基準的 worktree diff（未暫存）：
+
+```text
+ M .github/workflows/risks-ci.yml
+ M backend/tests/test_risks.py
+ M docs/RISKS.md
+```
+
+僅這三個既有檔案修改。無新增、無刪除。共用 `main.py`、`main.jsx`、`models.py`、migration、Compose、套件與 main CI 均只來自原樣合併，不作額外修改；共用檔案修改授權未取得，正式 Risk 不啟用。`git diff --check` 及 `git diff --cached --check` 通過。
+
+### R01–R06 狀態（跨模組企畫書編號）
+
+| 編號 | 結果 | 實際內容與證據 |
+|---|---|---|
+| G01 | 完成（隔離副本） | SHA 核對、真實 no-commit merge、零衝突；未改使用者工作區。 |
+| G02 | 完成 | 僅 Risk 測試、Risk CI、本文；沒有正式資料表、其他人業務修改或自動推送。 |
+| R01 | 候選會員整合通過 | 擴充 `test_main_cookie_auth_integration`，真實 auth、equipment router 與隔離候選 Risk router 共存。四 API 均驗證 401/403，管理員合法讀寫、缺 CSRF 標頭（POST 仍帶有效 UUID）拒絕、同 key 重送、登出、舊 Cookie 撤銷、顧客不能讀取已有警示；資料筆數與狀態不被拒絕操作修改，器材清單及明細不變。僅暫存測試帳號及資料。 |
+| R02 | 部分完成 | Risk CI 新增 integration/risks push/PR 觸發；合併後有 main requirements-ci 時安裝其鎖定工具、執行 API contract、兩組 Ruff 及 Bandit；保留所有既有測試、Node/R13/Chromium/build，不改 main CI。GitHub 新 run 尚未觸發，本機品質工具及前端依賴受阻。 |
+| R03 | 候選準備完成 | 四 API 契約見上；候選 `RiskManagementPage({auth,transitions})` 只允許有效管理員帳號、以 user_id key 卸載舊 workspace；工作區既有取消、epoch、防止舊回應及清空邏輯保留；同源 Cookie 客戶端保留。未更動頁面；main 初始 account=undefined，正式掛載須由入口負責人處理登入載入狀態。器材 `equipment_id` 不當 `unit_id`；fixture 仍僅預覽、統計僅當頁。真實 DOM 本輪未通過環境驗證。 |
+| R04 | 阻塞 | 實際 main migration 無 equipment_units、rentals、inspections、alerts。DB/器材/租借/整合負責人未核准欄位、外鍵、事件鍵、整數、政策與 migration；不得建立正式 schema。 |
+| R05 | 阻塞 | 正式租借資料、事件交易後通知、逾期掃描與保養門檻未提供。既有四規則保留、候選測試通過；不是正式事件驗收。 |
+| R06 | 阻塞 | 真實 schema 與政策未核准，正式 Router、Hash 導覽、Dashboard 未掛載；實際 OpenAPI 已確認無 Risk endpoints。 |
+
+待組員交付：器材負責人提供實體 unit_id 與 equipment_id 關聯、狀態/保養日期/使用天數；租借負責人提供正式分支 SHA、租單 ID、unit_id、起訖/歸還時間與狀態、拒絕交易後可靠事件來源；DB/整合負責人核准共用表、外鍵、UTC、ID 策略、anomalies 與 alerts 定位、request_key nullable 單欄唯一約束及遷移順序；會員/首頁負責人確認 Cookie、管理員、X-Auth-Request、Hash 導覽與載入狀態。核准 AlertPolicy 的 damage_1、damage_severity、overdue_severity、overlap_severity、service_severity、transitions、list_limit，保養門檻與 Dashboard 全體統計契約。R10/R11 個人階段仍待整數及人工核對決策，不保存登入或敏感備註到瀏覽器。
+
+### V01–V03 本輪實際輸出摘要
+
+環境 Linux、Git 2.47.3、Python 3.13.5、pytest 9.0.2、FastAPI 0.128.2、SQLAlchemy 2.0.50、Alembic 1.18.4、Node 22.16.0、Playwright Python 1.57.0。所有資料庫使用獨立暫存路徑（DATABASE_URL 指向暫存檔）；非原正式資料。使用現有套件，非 CI 鎖定 Python 3.12／pytest 8.4.2。下列是本次執行，未混用前輪 CI。
+
+| 驗證 | 實際命令與結果 |
+|---|---|
+| V01 依賴安裝 | `python -m pip install --disable-pip-version-check --retries 0 --timeout 3 -r requirements.txt -r requirements-ci.txt playwright`：失敗，無法取得 pytest==8.4.2。 |
+| V01 完整後端 | `python -m pytest -q --strict-markers`：`71 passed, 8 subtests passed in 15.91s`，0 失敗、0 skip。包含 main auth、equipment、既有 migration 及 Risk 測試。 |
+| V01 真實 Cookie | `python -m pytest -q --strict-markers -k test_main_cookie_auth_integration`：`1 passed, 70 deselected in 3.31s`。 |
+| V01 main 契約 | `python -m pytest -q --strict-markers tests/test_api_conventions.py`：`1 passed in 0.50s`。另將候選 router 獨立產生 OpenAPI，用 main 的 snake_case/schema 檢查函式核對四個 `/api/v1` 路徑，通過。 |
+| V01 migration | 在全新暫存 DB 執行 `python -m alembic upgrade head`、`python -m alembic current`、`python -m alembic check`：`0003_auth (head)`；`No new upgrade operations detected.`；既有 main migration 回歸含 downgrade/upgrade 通過。不是 Risk migration。 |
+| V01 Ruff/Bandit | `python -m ruff check --select F82 app tests`、`python -m ruff check --select E9,F,N802,N806 app tests`、`python -m bandit -q -r app -ll` 均因 No module named ruff/bandit 無法執行檢查。未降低規則。 |
+| V02 Node | `node --test tests/risks.test.mjs`：40 tests, 40 pass, 0 fail, 0 skipped。 |
+| V02 npm | `npm ci --offline --no-audit --no-fund`：ENOTCACHED，vite-8.3.5.tgz 無快取；另嘗試 `npm ci --fetch-retries=0 --fetch-timeout=5000 --no-audit --no-fund`，npm 回報 Exit handler never called。未改 lockfile。 |
+| V02 R13 | `node tests/build_risk_workspace.mjs`：ERR_MODULE_NOT_FOUND（vite）。未完成。 |
+| V02 build | `npm run build`：vite not found。未完成。 |
+| V02 Chromium | `python -m pytest -q tests/test_risk_workspace_browser.py`：3 errors，Vite test server exited（fixture setup）；0 項 DOM 測試執行成功。未另下載 Chromium（前置依賴不成立）。 |
+| V03 環境／Git 檢查 | 依 main CI 對 index 檔名檢查：無 tracked .env、.db、.pyc、node_modules 等；無不必要檔案、無純行尾差異。這不是 Gitleaks secret scan。 |
+| V03 Docker/Gitleaks | 工具不存在，未執行 Compose、代理 HTTP、Gitleaks、容器 migration 或正式四類事件。GitHub CI 尚未執行本輪版本。 |
+
+實際 main 暫存資料庫 tables：`alembic_version, anomalies, auth_sessions, equipment, order_items, orders, products, roles, stock_movements, users`。實際正式 OpenAPI：`/api/health`、`/api/v1/auth/login`、`/api/v1/auth/logout`、`/api/v1/auth/me`、`/api/v1/auth/register`、`/api/v1/equipment`、`/api/v1/equipment/{equipment_id}`。
+
+四層判定：契約層（既有 main migration/API 與候選 Risk API 通過，正式 Risk schema 阻塞）；邏輯層（71 後端、40 Node 通過，正式租借事件阻塞）；品質層（差異核對通過，Ruff/R13/build/DOM 阻塞）；安全層（Cookie、CSRF、撤銷、資料隔離與檔名檢查通過，Bandit/Gitleaks/Docker 未驗證）。D01 交付差異與證據；D02 部分完成，尚不符合正式 Merge/部署門檻。需至少一位組員審核、共用授權與整合 CI 通過。
+
+### 第一輪歷史方案：套用差異與復原（不再執行）
+
+> 歷史紀錄：使用者已選擇在原 `feature/risks` 分支完成未提交 merge 並套用第一輪三檔；以下 worktree、merge 及第一輪回退步驟僅供追溯。第二輪請依本文最末節操作，不重做 merge、不建立新分支。
+
+本 ZIP 僅包含上述三個檔案，基準是 `82e48c9` 合併 `9e2c152` 的未啟用整合版本，**不是前三輪累計包，也不包含 main 合併檔案**。先備份未提交及未追蹤資料，於原 repo 核對下列命令。若來源 SHA 更新，先重比對，不盲目套用。不要覆蓋原工作樹。
+
+```sh
+git status --short
+git branch --show-current
+git remote -v
+git fetch origin
+git log -1 --oneline origin/main
+git log -1 --oneline origin/feature/risks
+git worktree add -b integration/risks ../rental-system-integration origin/feature/risks
+cd ../rental-system-integration
+git merge --no-commit --no-ff origin/main
+git status --short
+git write-tree
+```
+
+僅新路徑及分支不存在時執行 worktree add；若已存在先核對現有狀態。確認 merge 無衝突且 tree 符合基準後，解壓本 ZIP 到新 worktree 根目錄。`git diff --name-status` 應只有上述三檔；勿 `git add .`。完成審查與測試才由使用者決定是否提交整合 merge（此 ZIP 不替你提交或 push）。未完成 merge 欲復原時，先另存本輪三檔與所有未提交資料，確認只有預期差異後，使用 `git merge --abort`；若需單獨回退本輪改動，備份後只將這三檔恢復至 `82e48c9` 內容，勿批次 reset。若 merge 已提交，另由負責人安排 revert，不強推。未套用正式 Risk migration；若日後已有正式資料，先停寫、備份、核准遷移復原方案。
+
+使用者本機續驗：依企畫書 V01/V02 使用 Python 3.12、Node 22、實際 requirements-ci，執行全部上述命令與 `python -m playwright install chromium`（Linux CI 用 `--with-deps`）。Docker 前先確認 5173/8000 未占用、使用全新 `risks-integration` Compose project 與獨立 volume（compose.yaml 的 sqlite_data 由 project namespace 分隔），核對沒有指向原資料庫，再執行 `docker compose -p risks-integration up --build -d`、`ps`、`exec backend alembic current`、`exec backend alembic check`，測試 localhost:5173、代理 `/api/health`、`/api/v1/equipment`、登入/器材及 fixture 預覽；正式 Risk 不應啟用。測試後 `docker compose -p risks-integration down`，不加 -v。依 main CI 進行 Gitleaks 與其餘四層檢查。
+
+
+## 第二輪跨模組串接（2026-12-10；R07–R10、V04–V07、D03–D04）
+
+### R07：基準與 Git 狀態
+
+依第二輪企畫書第 1–2 頁，使用者選擇在原 `feature/risks` 直接合併 main；`HEAD=82e48c9`、`MERGE_HEAD=9e2c152`、尚未提交，已套用第一輪 `risks-ci.yml`、`test_risks.py`、`RISKS.md`。本輪只收到新 PDF，未收到企畫書所述較新的完整 ZIP，不能直接驗證使用者本機的分支、index 或未提交內容。此次沿用第一輪已存在的隔離工作樹（其分支名是 `integration/risks`，不是使用者分支），唯讀核對如下，再複製工作檔至另一暫存目錄進行測試；未再次 merge、未建立 Git 分支、未提交或推送，也未變更原副本 index。
+
+實際前輪隔離副本的核對輸出：
+
+```text
+$ git branch --show-current
+integration/risks
+$ git rev-parse HEAD MERGE_HEAD
+82e48c9a3003ba5ed7dfb5d3d150b86e1bcab25e
+9e2c152b61388e2dfd669dc3a9a0b30f0ec5dd08
+$ git write-tree
+8f86f6bcd29573f76f4411b6f54fa7c94715b03a
+$ git diff --name-status
+M .github/workflows/risks-ci.yml
+M backend/tests/test_risks.py
+M docs/RISKS.md
+```
+
+三檔逐一與第一輪差異 ZIP 比對，位元組完全相同；`git ls-files -u` 無項目，`git -c core.whitespace=cr-at-eol diff --cached --check`、`git diff --check` 均 exit 0。合併 tree 與 PDF 基準相同，並非 merge commit SHA。原始 `rental-system.zip` 是舊快照，不視為此次本機最新 ZIP。第二輪差異以這三檔已套用後的完整合併內容為基準，而非直接與 HEAD 比較。
+
+### 本輪實際修改與 R 編號
+
+| 編號 | 狀態 | 證據／限制 |
+|---|---|---|
+| R07 | 隔離基準核對完成 | 使用既有合併副本；本機真實狀態仍由使用者確認。 |
+| R08 | 完成 | `backend/tests/test_risks.py` 新增 `@pytest.mark.contract` 的 `test_candidate_risk_openapi_contract`；以既有隔離測試 app 自動取得 OpenAPI，沿用 main 的 snake_case 正則及等效遞迴 schema 欄名檢查，不依賴 main app import。四候選路徑、HTTP methods、query/path 欄位、成功 JSON request/response schema 引用、欄位及分頁 items 引用均有斷言；GET 不含 request body。未變更任何正式 endpoint、政策或既有測試。 |
+| R09 | 完成 | 更新本文件，舊 worktree/merge 流程標為歷史；本輪證據及套用方式如下。 |
+| R10 | 阻塞 | 未取得新共用契約或授權。保留第一輪 R04–R06；不掛正式 Risk API、頁面或 Dashboard，不新增 migration、假資料或正式政策。 |
+
+相對第一輪已套用基準的本輪差異（僅兩個既有檔案，無新增／刪除）：
+
+```text
+M backend/tests/test_risks.py
+M docs/RISKS.md
+```
+
+第一輪 `risks-ci.yml` 保持原樣，完整 pytest 已包含新的 contract 測試，無須額外 workflow。共用 CI、套件、lockfile、正式入口、migration、其他組員功能與 Risk 核心程式均不修改。
+
+### V04–V07：第二輪實際驗證（非前輪 CI）
+
+環境：Linux、Git 2.47.3、Python 3.13.5、pytest 9.0.2、FastAPI 0.128.2、SQLAlchemy 2.0.50、Alembic 1.18.4、httpx 0.28.1、Playwright 1.57.0、Node 22.16.0、npm 10.9.2。使用現有 Python 依賴（非 CI 鎖定的 Python 3.12／pytest 8.4.2）；DATABASE_URL 指向新暫存 SQLite 檔。測試前未複製 Windows node_modules、原 DB 或 cache。
+
+| 項目 | 實際執行及結果 |
+|---|---|
+| V04 安裝 | `python -m pip install --disable-pip-version-check --retries 0 --timeout 3 -r requirements.txt -r requirements-ci.txt playwright`：exit 1，`No matching distribution found for pytest==8.4.2`。另嘗試安裝 `ruff==0.12.12 bandit==1.8.6`：exit 1，`No matching distribution found for ruff==0.12.12`。 |
+| V04 修改前完整後端 | `python -m pytest -q --strict-markers`：`71 passed, 8 subtests passed in 16.37s`。 |
+| V04 修改後完整後端 | 同命令：`72 passed, 8 subtests passed in 19.02s`，0 failed、0 skipped。 |
+| V04 真實會員 | `python -m pytest -v --strict-markers -k test_main_cookie_auth_integration`：`1 passed, 71 deselected in 3.71s`。未跳過；保留候選四端點權限、CSRF、重送、撤銷、器材共存。 |
+| V04 正式契約 | `python -m pytest -q --strict-markers tests/test_api_conventions.py`：`1 passed in 0.54s`。 |
+| V04 候選契約 | `python -m pytest -q --strict-markers tests/test_risks.py -k test_candidate_risk_openapi_contract`：`1 passed, 62 deselected in 0.89s`。 |
+| V04 暫存 DB | `python -m alembic upgrade head`、`python -m alembic current`、`python -m alembic check`：exit 0；`0003_auth (head)`、`No new upgrade operations detected.`。僅既有 main schema。 |
+| V04 品質、安全 | `python -m ruff check --select F82 app tests`、`python -m ruff check --select E9,F,N802,N806 app tests`、`python -m bandit -q -r app -ll`：均 exit 1，`No module named ruff`／`No module named bandit`。未執行到實際掃描，不能判定程式 lint 或安全通過。 |
+| V05 npm | `npm ci --fetch-retries=0 --fetch-timeout=3000 --no-audit --no-fund --cache <temporary-cache>`：exit 1，`npm error Exit handler never called!`；未改 lockfile。 |
+| V05 Node | `node --test tests/risks.test.mjs`：40 tests、40 pass、0 fail、0 skipped。 |
+| V05 R13 | `node tests/build_risk_workspace.mjs`：exit 1，`ERR_MODULE_NOT_FOUND`（vite/index.js）。 |
+| V05 Vite | `npm run build`：exit 127，`vite: not found`。 |
+| V05 DOM | `python -m pytest -q tests/test_risk_workspace_browser.py`：3 setup errors，`Failed: Vite test server exited`，0 DOM assertions 通過。`python -m playwright install chromium` 未另執行（Vite 前置依賴未安裝）。 |
+| V06 CI | 未推送或開 PR，無本輪 CI run。保留三套原 workflow；完整後端／候選 contract／main contract 已重跑，Ruff、Bandit、建置與整合 CI 仍未驗證。 |
+| V07 環境檔 | 依 Development Standards CI 的 index 路徑規則檢查，tracked env files = 0；本輪兩個檔案也非環境檔，無新增禁止檔名。此非 secrets 掃描。 |
+| V07 Docker/Gitleaks | `command -v docker` 與 `command -v gitleaks` 均不可用；未啟動容器、未測代理 HTTP／瀏覽器正式入口、未做 Gitleaks。掃描時必須包含待交付兩檔，不能只掃舊 HEAD。 |
+
+四層：契約（main 與候選 OpenAPI、既有 migration 通過；正式 Risk schema 待核准）；邏輯（72 後端＋8 子測試、40 Node 通過）；品質（Git 基準核對、差異檢查完成，Ruff/R13/build/DOM 阻塞）；安全（候選權限、CSRF、撤銷、隔離測試及檔名檢查通過，Bandit/Gitleaks/Docker 阻塞）。沒有證據顯示需要重寫核心功能，但仍未達本輪全部驗收及正式串接門檻。
+
+### D03：現在的套用方式（不重做 merge）
+
+在使用者原 `feature/risks` 專案根目錄先備份未提交／未追蹤資料與兩個將被覆蓋的檔案，再執行：
+
+```sh
+git status --short
+git branch --show-current
+git rev-parse HEAD MERGE_HEAD
+git write-tree
+git diff --name-status
+git -c core.whitespace=cr-at-eol diff --cached --check
+git diff --check
+```
+
+如果尚未提交、且第一輪三檔尚未暫存，預期與上方 SHA／tree／三檔 diff 一致（本機分支應為 `feature/risks`）。若第一輪三檔已暫存，tree 會不同，應比對實際暫存內容，而非強制回到舊 tree。若 merge 已提交，MERGE_HEAD 不存在屬正常；改用 `git show -s --format=%P HEAD`（或檢查實際 merge commit）確認父提交及已套用內容；若有其他變更，先人工比對，不覆蓋。不要重建分支、不要重複 merge，不要取消已在 index 的 main 合併內容。
+
+確認兩個檔案仍為第一輪差異包版本後，解壓第二輪 ZIP 到原專案根目錄，僅覆蓋 `backend/tests/test_risks.py`、`docs/RISKS.md`。本輪不需要刪除檔案。若第一輪三檔尚未暫存，解壓後相對合併 index 的 `git diff --name-status` 仍是三檔，而非兩檔；其中 CI 是第一輪異動，非本輪異動。先依 PDF V04/V05 完成驗收，再由使用者逐檔暫存（包含尚未暫存的第一輪 CI）：
+
+```sh
+git add -- .github/workflows/risks-ci.yml backend/tests/test_risks.py docs/RISKS.md
+git status --short
+git -c core.whitespace=cr-at-eol diff --cached --check
+git diff --check
+git diff --cached --stat
+git diff --cached
+```
+
+不要使用 `git add .`、`reset --hard`、批次 restore 或強推。只有使用者審查及測試後才決定 merge commit／push feature/risks；PR 須另外授權，main 合併須團隊審核。若回退本輪，只以備份或第一輪差異 ZIP 的兩檔恢復內容（若已暫存，按需同步這兩檔的 index），保留 main 合併與第一輪 CI；不執行 merge --abort 來回退第二輪。沒有正式 Risk migration；若日後已寫正式資料，需停寫、備份並由 DB 負責人核准遷移復原。
+
+### D04：剩餘驗收及交接
+
+使用 Python 3.12、Node 22，在有網路的本機或核准 CI 依 V04/V05 原命令重跑；不得以測試跳過或修改 lockfile 取代。V06/V07 需在既有 main CI 及 Development Standards CI 執行，或由使用者手動等效驗收。Docker 使用新的 Compose project / 測試 volume，確認 port 5173/8000 無衝突且不指向原資料後，執行企畫書 `docker compose -p risks-integration up --build -d`、`ps`、`exec backend alembic current`、`exec backend alembic check`，驗證首頁、器材清單明細、登入登出、代理 `/api/health`、`/api/v1/equipment`、Risk 預覽及正式 API 未掛載；完成後 `docker compose -p risks-integration down`（不加 -v）。Gitleaks 必須掃描含實際待交付內容的暫存副本，而非僅舊 HEAD；可使用原 CI 的掃描方式在已核准暫存／提交版本執行。不得輸出真實秘密。
+
+R10 等待器材負責人（unit_id 與 equipment_id 關聯、狀態、保養來源）、租借負責人（正式分支/SHA、租借 schema/狀態/時間與事件）、DB/整合負責人（外鍵、唯一性、UTC、安全整數、AlertPolicy、migration、Dashboard 契約）、會員與首頁負責人（正式 Cookie、CSRF、導覽及授權）。未獲新授權時正式 Risk 維持未啟用。R08/R09 無需再次重構，D03 交付兩檔；D04 尚未滿足停止驗收條件（環境與跨組依賴阻塞），不是正式整合完成。

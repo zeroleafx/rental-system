@@ -80,7 +80,7 @@ export function EquipmentPhoto({ name, showCredit = false }) {
     <figure className="equipment-photo">
       <img src={photo.src} alt={showCredit ? name : ''} loading={showCredit ? 'eager' : 'lazy'}
         referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-      {showCredit && (
+      {showCredit && photo.file && photo.author && (
         <figcaption>
           {photo.caption && <span>{photo.caption} </span>}
           <a href={`https://commons.wikimedia.org/wiki/File:${photo.file}`}>照片：{photo.author}</a>

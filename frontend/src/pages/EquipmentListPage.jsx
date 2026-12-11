@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { EquipmentPhoto } from './EquipmentPhoto.jsx';
 import { formatRate, useEquipment } from './equipmentData.js';
 import './equipment.css';
+
+const EMPTY_ITEMS = [];
 
 function searchText(value) {
   return value.normalize('NFKC').toLowerCase().replace(/[–—]/g, '-');
@@ -9,9 +11,12 @@ function searchText(value) {
 
 export default function EquipmentListPage({ filters, onFiltersChange }) {
   const { result, retry } = useEquipment();
-  const items = result.items ?? [];
-  const categories = [...new Set(items.map(item => item.category))]
-    .sort((left, right) => left.localeCompare(right, 'zh-TW'));
+  const items = result.items ?? EMPTY_ITEMS;
+  const categories = useMemo(
+    () => [...new Set(items.map(item => item.category))]
+      .sort((left, right) => left.localeCompare(right, 'zh-TW')),
+    [items],
+  );
   const terms = searchText(filters.query).trim().split(/\s+/).filter(Boolean);
   const filteredItems = items.filter(item => {
     const name = searchText(item.name);
