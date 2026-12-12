@@ -12,8 +12,8 @@ const labels = {
 };
 const roleLabels = { Customer: '顧客', Admin: '管理員', Owner: '系統擁有者' };
 
-export default function LocalAccountPage({ session, refreshSession, permissionsPage = false }) {
-  const [register, setRegister] = useState(false);
+export default function LocalAccountPage({ session, refreshSession, permissionsPage = false, initialRegister = false }) {
+  const [register, setRegister] = useState(initialRegister);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');

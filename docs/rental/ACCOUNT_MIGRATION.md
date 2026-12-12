@@ -1,3 +1,5 @@
+> Integration note: `compose.yaml` defaults to local authentication for the upstream account workflow, with loopback origin `http://127.0.0.1:5173`. Set `RENTAL_BROWSER_ORIGIN` to the exact browser origin (including localhost vs 127.0.0.1). The application itself still defaults to Django when the environment is unset. Explicitly select Django and configure its provider when needed.
+
 # 新版帳號系統整合：資料庫遷移（Phase 12.2）
 
 ## 基準與範圍

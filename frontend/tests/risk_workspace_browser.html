@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>Risk workspace browser regression (test only)</title></head>
+<body><div id="root"></div>
+<script type="module">
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {RiskWorkspace} from '../src/pages/risks/RiskManagementPage.js';
+import {createRisksApi} from '../src/services/risksApi.js';
+import '../src/styles/risks.css';
+const root=createRoot(document.getElementById('root'));
+const calls=[];
+// Controlled transport: never uses real accounts or writes any database.
+const client=createRisksApi((url,options)=>new Promise((resolve,reject)=>{
+  calls.push({url,options,resolve,reject});
+}),{timeoutMs:3500});
+const setAccount=key=>root.render(key===null?React.createElement('p',null,'登出測試'):
+  React.createElement(RiskWorkspace,{key,accountKey:key,client,transitions:{open:['resolved']}}));
+window.riskTest={
+  calls:()=>calls.map(({url,options})=>({url,method:options.method,body:options.body,key:options.headers['Idempotency-Key'],aborted:options.signal.aborted})),
+  respond:(i,status,data,stall=false)=>calls[i].resolve(stall?{status,ok:status<400,json:()=>new Promise(()=>{})}:new Response(JSON.stringify(data),{status})),
+  lose:i=>calls[i].reject(new Error('simulated response loss')),
+  setAccount,
+};
+setAccount(1);
+</script></body></html>

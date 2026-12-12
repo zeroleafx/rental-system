@@ -50,7 +50,7 @@ function App() {
   const riskSection = hash === '#admin/risks/policies' ? 'policies'
     : hash === '#admin/risks/units' || isRiskUnitDetail ? 'units' : 'alerts';
   const riskUnitId = isRiskUnitDetail ? hash.slice('#admin/risks/units/'.length) : null;
-  const isAccount = hash === '#account' || hash === '#account/permissions';
+  const isAccount = ['#account', '#account/permissions', '#login', '#register'].includes(hash);
   const view = isAccount ? 'account' : hash === '#equipment' || isEquipmentDetail
     ? 'equipment'
     : hash === '#bookings' || isBookingDetail ? 'bookings'
@@ -125,7 +125,7 @@ function App() {
         : <EquipmentListPage filters={filters} onFiltersChange={setFilters} />)}
       {restricted && <RestrictedPage session={session} accountLink={accountLink} onRetry={refreshSession} />}
       {view === 'bookings' && !restricted && <MyBookingsPage key={sessionKey + (bookingId ?? 'list')} bookingId={bookingId} />}
-      {isAccount && !restricted && <LocalAccountPage session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />}
+      {isAccount && !restricted && <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />}
       {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} />}
       {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + (adminBookingId ?? 'list')} bookingId={adminBookingId} identity={identity} />}
       {isAdminUnits && !restricted && <EquipmentUnitsPage key={sessionKey + (unitId ?? 'list')} unitId={unitId} identity={identity} />}
