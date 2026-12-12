@@ -1,0 +1,50 @@
+name: Risk module regression
+on:
+  pull_request:
+    branches: [main, feature/risks, integration/risks]
+  push:
+    branches: [feature/risks, integration/risks]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  risks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r backend/requirements.txt pytest httpx playwright
+      - name: Install shared CI tools when main is present
+        if: ${{ hashFiles('backend/requirements-ci.txt') != '' }}
+        run: python -m pip install -r backend/requirements-ci.txt
+      - run: python -m pytest -q --strict-markers
+        working-directory: backend
+      - name: Shared contract, lint and security checks on integrated checkout
+        if: ${{ hashFiles('backend/requirements-ci.txt') != '' }}
+        working-directory: backend
+        run: |
+          python -m pytest -q --strict-markers tests/test_api_conventions.py
+          python -m ruff check --select F82 app tests
+          python -m ruff check --select E9,F,N802,N806 app tests
+          python -m bandit -q -r app -ll
+      - run: npm ci
+        working-directory: frontend
+      - run: node --test tests/risks.test.mjs
+        working-directory: frontend
+      - name: Risk-only production-mode bundle check (no deployable output)
+        run: node tests/build_risk_workspace.mjs
+        working-directory: frontend
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m pytest -q tests/test_risk_workspace_browser.py
+        working-directory: frontend
+      - name: Default application build (does not prove Risk integration)
+        run: npm run build
+        working-directory: frontend
