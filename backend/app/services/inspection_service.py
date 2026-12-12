@@ -1,5 +1,7 @@
 
 from datetime import timezone
+import re
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +30,7 @@ from app.services.transaction_service import (
 from app.services.user_service import (
     UserIdentityError,
     sync_authenticated_user,
+    find_authenticated_user,
 )
 
 
@@ -188,12 +191,22 @@ def build_inspection_read(
     )
 
 
+def normalize_request_key(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
+        raise InspectionServiceError(422, "invalid_idempotency_key", "請求識別碼必須為 UUID")
+    return str(UUID(value))
+
+
 # 建立器材檢查紀錄
 def create_inspection(
     db: Session,
     identity: AuthenticatedUser,
     unit_id: int,
     inspection_data: InspectionCreate,
+    request_key: str | None = None,
+    expected_cycle: int | None = None,
 ) -> InspectionRead:
 
     validate_inspection_permission(
@@ -201,9 +214,28 @@ def create_inspection(
         "update_equipment",
     )
 
+    request_key = normalize_request_key(request_key)
+    if expected_cycle is not None and (request_key is None or not 1 <= expected_cycle <= 2**63 - 1):
+        raise InspectionServiceError(422, "invalid_inspection_cycle", "檢查週期識別不正確")
+
     try:
 
         begin_write_transaction(db)
+
+        if request_key is not None:
+            previous = db.scalar(select(Inspection).where(Inspection.request_key == request_key))
+            if previous is not None:
+                actor = find_authenticated_user(db, identity)
+                same = (actor is not None and actor.id == previous.inspector_id
+                        and previous.unit_id == unit_id
+                        and (expected_cycle is None or previous.maintenance_cycle == expected_cycle)
+                        and all(getattr(previous, name) == value
+                                for name, value in inspection_data.model_dump(mode="json").items()))
+                if not same:
+                    raise InspectionServiceError(409, "idempotency_conflict", "請求識別碼與原檢查不符")
+                result = build_inspection_read(previous)
+                db.rollback()
+                return result
 
         now = availability_service.utc_now()
 
@@ -257,6 +289,9 @@ def create_inspection(
                 "器材尚未建立有效的維護週期",
             )
 
+        if expected_cycle is not None and expected_cycle != unit.maintenance_cycle:
+            raise InspectionServiceError(409, "inspection_cycle_mismatch", "器材維護週期已變更")
+
         if now < unit.maintenance_started_at:
 
             raise InspectionServiceError(
@@ -272,6 +307,7 @@ def create_inspection(
         )
 
         inspection = Inspection(
+            request_key=request_key,
             unit_id=unit_id,
             rental_id=inspection_data.rental_id,
             inspector_id=inspector.id,

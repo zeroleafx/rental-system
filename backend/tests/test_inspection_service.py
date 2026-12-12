@@ -1,6 +1,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import pytest
 
@@ -1260,3 +1261,98 @@ def test_concurrent_same_inspector(engine):
     assert count_records(engine, User) == 2
 
     assert count_records(engine, Inspection) == 2
+
+
+KEY = str(uuid5(NAMESPACE_URL, "inspection-service-replay-test"))
+
+
+def keyed(engine, key=KEY, identity=None, unit=1, cycle=1, **payload):
+    with Session(engine) as db:
+        return create_inspection(db, identity or make_identity(), unit, make_payload(**payload),
+                                 request_key=key, expected_cycle=cycle)
+
+
+def test_keyed_replay_preserves_record_and_damage_alert_after_cycle_change(engine):
+    from app.models import Alert
+    first = keyed(engine, inspection_result="failed", damage_level=3)
+    assert keyed(engine, key=KEY.upper(), inspection_result="failed", damage_level=3) == first
+    with Session(engine) as db:
+        unit = db.get(EquipmentUnit, 1)
+        unit.maintenance_cycle = 2
+        unit.unit_status = "available"
+        db.commit()
+    assert keyed(engine, inspection_result="failed", damage_level=3) == first
+    assert count_records(engine, Inspection) == 1
+    assert count_records(engine, Alert) == 1
+    assert get_unit_status(engine) == "available"
+
+
+@pytest.mark.security
+@pytest.mark.parametrize("change", [
+    {"identity": make_identity(number=101)}, {"unit": 4}, {"cycle": 2},
+    {"notes": "changed"}, {"damage_level": 1}, {"inspection_result": "failed"},
+    {"usage_days_since_service": 0}, {"rental_id": 1},
+])
+def test_key_reuse_conflict_is_generic(engine, change):
+    keyed(engine)
+    with pytest.raises(InspectionServiceError) as exc:
+        keyed(engine, **change)
+    assert exc.value.status_code == 409
+    assert exc.value.error_code == "idempotency_conflict"
+    assert count_records(engine, Inspection) == 1
+
+
+@pytest.mark.security
+def test_replay_requires_current_permission(engine):
+    keyed(engine)
+    for who in (make_identity(role=UserRole.ADMIN), make_identity(is_active=False)):
+        with pytest.raises(InspectionServiceError) as exc:
+            keyed(engine, identity=who)
+        assert exc.value.status_code == 403
+    assert count_records(engine, Inspection) == 1
+
+
+def test_uncommitted_request_cannot_land_in_new_cycle(engine):
+    with Session(engine) as db:
+        db.get(EquipmentUnit, 1).maintenance_cycle = 2
+        db.commit()
+    with pytest.raises(InspectionServiceError) as exc:
+        keyed(engine)
+    assert exc.value.error_code == "inspection_cycle_mismatch"
+    assert count_records(engine, Inspection) == 0
+    assert keyed(engine, cycle=2).maintenance_cycle == 2
+
+
+def test_concurrent_same_key_creates_one_record_and_alert(engine):
+    from app.models import Alert
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rows = list(pool.map(lambda _: keyed(engine, inspection_result="failed", damage_level=2), range(2)))
+    assert rows[0] == rows[1]
+    assert count_records(engine, Inspection) == 1
+    assert count_records(engine, Alert) == 1
+
+
+def test_key_rolled_back_with_inspection_and_alert(engine, monkeypatch):
+    from app.models import Alert
+    real = inspection_service.record_damage
+
+    def fail(db, inspection):
+        real(db, inspection)
+        db.flush()
+        raise RuntimeError("simulated failure")
+
+    monkeypatch.setattr(inspection_service, "record_damage", fail)
+    with pytest.raises(RuntimeError):
+        keyed(engine, inspection_result="failed", damage_level=2)
+    assert count_records(engine, Inspection) == count_records(engine, Alert) == 0
+    monkeypatch.setattr(inspection_service, "record_damage", real)
+    keyed(engine, inspection_result="failed", damage_level=2)
+    assert count_records(engine, Inspection) == count_records(engine, Alert) == 1
+
+
+def test_distinct_keys_and_unkeyed_legacy_are_distinct(engine):
+    first = keyed(engine)
+    second = keyed(engine, key=str(uuid4()))
+    third = inspect_unit(engine)
+    fourth = inspect_unit(engine)
+    assert len({row.inspection_id for row in (first, second, third, fourth)}) == 4

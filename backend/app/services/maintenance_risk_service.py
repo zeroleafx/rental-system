@@ -172,6 +172,9 @@ def assessment(db, unit_id, now=None):
     result = assess_risk(RiskInput(category, calendar, usage, recent, maximum, unit.unit_status), policies)
     return RiskAssessment(unit_id=unit_id, category=category, unit_status=unit.unit_status,
                           as_of=now.replace(tzinfo=timezone.utc), maintenance_id=last.maintenance_id if last else None,
+                          maintenance_cycle=unit.maintenance_cycle,
+                          maintenance_started_at=(unit.maintenance_started_at.replace(tzinfo=timezone.utc)
+                                                  if unit.maintenance_started_at is not None else None),
                           last_serviced_at=baseline.replace(tzinfo=timezone.utc) if baseline else None,
                           calendar_days_since_service=calendar, usage_days_since_service=usage,
                           recent_damage=recent, historical_max_damage=maximum,

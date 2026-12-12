@@ -32,6 +32,43 @@ def record_overdue(db: Session, rental: Rental, now):
                    rental_id=rental.rental_id, message='器材超過預定歸還期限')
 
 
+_OVERDUE_BATCH_SIZE = 500
+
+
+def _scan_overdue(db: Session, now):
+    """Scan under the caller's write lock, without per-rental dedup queries."""
+    already_reported = select(Alert.alert_id).where(
+        Alert.alert_type == 'overdue',
+        Alert.unit_id == Rental.unit_id,
+        Alert.rental_id == Rental.rental_id,
+    ).correlate(Rental).exists()
+    candidates = select(Rental.rental_id, Rental.unit_id, Rental.end_at).where(
+        Rental.status == 'checked_out', Rental.end_at < now, ~already_reported,
+    ).order_by(Rental.rental_id)
+    last_id = None
+    created = 0
+    while True:
+        page = candidates.limit(_OVERDUE_BATCH_SIZE)
+        if last_id is not None:
+            page = page.where(Rental.rental_id > last_id)
+        rows = db.execute(page).all()
+        if not rows:
+            return created
+
+        # SQLite can compare legacy timestamp strings with different precision
+        # lexically. Preserve record_overdue's strict Python time boundary.
+        alerts = [
+            Alert(alert_type='overdue', severity='medium', unit_id=unit_id,
+                  rental_id=rental_id, message='器材超過預定歸還期限', status='open')
+            for rental_id, unit_id, end_at in rows if end_at < now
+        ]
+        db.add_all(alerts)
+        db.flush()
+        created += len(alerts)
+        # Advance even when every row in this page was excluded by Python.
+        last_id = rows[-1].rental_id
+
+
 def record_damage(db: Session, inspection: Inspection):
     if inspection.damage_level < 2:
         return False
@@ -47,11 +84,8 @@ def scan_risks(db: Session):
     try:
         begin_write_transaction(db)
         now = availability.utc_now()
-        overdue = overlap = 0
-        for rental in db.scalars(select(Rental).where(
-            Rental.status == 'checked_out', Rental.end_at < now
-        )).all():
-            overdue += record_overdue(db, rental, now)
+        overdue = _scan_overdue(db, now)
+        overlap = 0
         active = or_(Rental.status == 'checked_out', and_(
             Rental.status.in_(availability.OCCUPYING_RENTAL_STATUSES),
             Booking.status.in_(availability.OCCUPYING_BOOKING_STATUSES),

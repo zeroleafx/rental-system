@@ -11,6 +11,19 @@ const tag = value => text(value, 100) && value.trim().length > 0;
 const date = value => typeof value === 'string' && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value)
   && Number.isFinite(Date.parse(value));
 
+// Older read responses may omit both fields; never invent a cycle or start time.
+export const validMaintenanceMetadata = row =>
+  (row.maintenance_cycle === undefined && row.maintenance_started_at === undefined)
+  || (safe(row.maintenance_cycle) && (row.maintenance_started_at === null || date(row.maintenance_started_at)));
+export function taipeiSecondsInput(value) {
+  if (!date(value)) return '';
+  const shifted = new Date(Date.parse(value) + 8 * 3600000);
+  if (!Number.isFinite(shifted.getTime())) return '';
+  const local = shifted.toISOString().slice(0, 19);
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(local) ? local : '';
+}
+export const formatTaipeiSeconds = value => taipeiSecondsInput(value).replace('T', ' ') || '—';
+
 function integer(value, min, code) {
   const n = typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value) ? Number(value) : value;
   if (!safe(n, min)) throw new ApiError(code);
@@ -20,7 +33,7 @@ function integer(value, min, code) {
 export const parseUnitId = value => integer(value, 1, 'invalid_unit_id');
 const parseEquipmentId = value => integer(value, 1, 'invalid_equipment_id');
 const validUnit = row => row && safe(row.unit_id, 1) && safe(row.equipment_id, 1)
-  && tag(row.asset_tag) && UNIT_STATUSES.includes(row.unit_status);
+  && tag(row.asset_tag) && UNIT_STATUSES.includes(row.unit_status) && validMaintenanceMetadata(row);
 const uniqueRows = (rows, validate, key) => Array.isArray(rows) && rows.every(validate)
   && new Set(rows.map(row => row[key])).size === rows.length;
 const nullableInt = (value, min) => value === null || safe(value, min);
@@ -106,9 +119,36 @@ export function buildInspection(fields) {
 }
 
 const pending = new Set(), uncertain = new Set();
+const inspectionAttempts = new Map();
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', event => {
+    if (inspectionAttempts.size) { event.preventDefault(); event.returnValue = ''; }
+  });
+}
+const marker = id => 'rental.inspection.pending.' + id;
+// No inspection contents, notes, session tokens or keys are stored in browser storage.
+// Mark a pending unit across reloads; only an in-memory attempt can be replayed.
+function marked(id) {
+  try { return globalThis.sessionStorage?.getItem(marker(id)) === '1'; } catch { return false; }
+}
+function mark(id, value) {
+  if (value) globalThis.sessionStorage?.setItem(marker(id), '1');
+  else globalThis.sessionStorage?.removeItem(marker(id));
+}
+const actor = identity => typeof identity?.username === 'string' && identity.username && ['local', 'django'].includes(identity.mode)
+  ? JSON.stringify([identity.mode, identity.username]) : null;
+export function canRetryInspection(id, identity) {
+  const attempt = inspectionAttempts.get(id);
+  return Boolean(attempt && !attempt.conflict && !pending.has(unitKey(id)) && actor(identity) === attempt.actor
+    && hasEquipmentPermission(identity, 'update_equipment'));
+}
+export function inspectionRetryRequired(id) {
+  return inspectionAttempts.has(id) || marked(id);
+}
+
 const unitKey = id => `unit:${id}`;
 const assetKey = value => `asset:${value.trim()}`;
-export const unitWriteBlocked = id => pending.has(unitKey(id)) || uncertain.has(unitKey(id));
+export const unitWriteBlocked = id => pending.has(unitKey(id)) || uncertain.has(unitKey(id)) || inspectionRetryRequired(id);
 export const creationBlocked = value => typeof value === 'string' && (pending.has(assetKey(value)) || uncertain.has(assetKey(value)));
 
 const conflicts = new Set([
@@ -117,13 +157,13 @@ const conflicts = new Set([
   'inspection_rental_unit_mismatch', 'rental_not_returned', 'invalid_maintenance_cycle',
   'invalid_maintenance_time', 'invalid_inspection_time', 'inspection_cycle_mismatch',
   'inspection_not_passed', 'stale_inspection', 'equipment_damage_not_acceptable',
-  'maintenance_cycle_overflow', 'invalid_equipment_unit_status',
+  'maintenance_cycle_overflow', 'invalid_equipment_unit_status', 'inspection_actor_mismatch',
 ]);
 const notFound = new Set(['equipment_not_found', 'equipment_unit_not_found', 'rental_not_found']);
 
 async function write(key, identity, permission, path, options, validate) {
   if (!hasEquipmentPermission(identity, permission)) throw new ApiError('permission_denied', { status: 403 });
-  if (pending.has(key) || uncertain.has(key)) throw new ApiError('operation_blocked', { uncertain: true });
+  if (pending.has(key) || uncertain.has(key) || (key.startsWith('unit:') && inspectionRetryRequired(Number(key.slice(5))))) throw new ApiError('operation_blocked', { uncertain: true });
   pending.add(key);
   try {
     const row = await requestJson(path, options);
@@ -158,16 +198,65 @@ export async function changeUnitStatus(unit, target, identity) {
     row => validUnit(row) && row.unit_id === id && row.equipment_id === unit.equipment_id && row.asset_tag === unit.asset_tag && row.unit_status === target);
 }
 
+async function sendInspection(id, attempt) {
+  const key = unitKey(id);
+  if (pending.has(key)) throw new ApiError('operation_blocked', { uncertain: true });
+  const wasUncertain = attempt.uncertain;
+  pending.add(key);
+  try {
+    const row = await requestJson(`${base}/${id}/inspections`, {
+      method: 'POST', body: attempt.body, idempotencyKey: attempt.key, inspectionCycle: attempt.cycle,
+      inspectionActor: encodeURIComponent(attempt.actor),
+    });
+    const body = attempt.body;
+    if (!(validInspection(row, id) && row.maintenance_cycle === attempt.cycle
+      && Object.keys(body).every(name => row[name] === body[name]))) {
+      throw new ApiError('invalid_response', { uncertain: true });
+    }
+    mark(id, false);
+    inspectionAttempts.delete(id);
+    return row;
+  } catch (error) {
+    const definite = error instanceof ApiError && (!error.uncertain
+      || (error.status === 404 && notFound.has(error.code))
+      || (error.status === 409 && conflicts.has(error.code))
+      || (error.status === 422 && ['invalid_idempotency_key', 'invalid_inspection_cycle', 'invalid_inspection_actor'].includes(error.code)));
+    // A later rejection cannot prove that an earlier, ambiguous write did not commit.
+    // A key conflict is also not permission to allocate a new key automatically.
+    if (definite && !wasUncertain && error.code !== 'idempotency_conflict') {
+      mark(id, false);
+      inspectionAttempts.delete(id);
+      throw new ApiError(error.code, { status: error.status });
+    }
+    attempt.uncertain = true;
+    if (error.code === 'idempotency_conflict') attempt.conflict = true;
+    throw new ApiError('inspection_retry_required', { status: error.status, uncertain: true });
+  } finally {
+    pending.delete(key);
+  }
+}
+
 export async function createInspection(unit, fields, identity) {
   const id = parseUnitId(unit?.unit_id);
+  if (!hasEquipmentPermission(identity, 'update_equipment')) throw new ApiError('permission_denied', { status: 403 });
   if (unit.unit_status !== 'maintenance') throw new ApiError('invalid_status_transition');
+  if (unitWriteBlocked(id)) throw new ApiError('operation_blocked', { uncertain: true });
   const body = buildInspection(fields);
-  return write(unitKey(id), identity, 'update_equipment', `${base}/${id}/inspections`,
-    { method: 'POST', body },
-    row => validInspection(row, id) && safe(row.maintenance_cycle, 1)
-      && row.rental_id === body.rental_id && row.damage_level === body.damage_level
-      && row.inspection_result === body.inspection_result && row.notes === body.notes
-      && row.usage_days_since_service === body.usage_days_since_service);
+  if (!safe(unit.maintenance_cycle, 1)) throw new ApiError('invalid_maintenance_cycle');
+  const account = actor(identity);
+  if (!account) throw new ApiError('authentication_required');
+  if (!globalThis.crypto?.randomUUID) throw new ApiError('idempotency_unavailable');
+  const attempt = { key: globalThis.crypto.randomUUID(), actor: account, cycle: unit.maintenance_cycle, body, uncertain: false };
+  try { mark(id, true); } catch { throw new ApiError('idempotency_unavailable'); }
+  inspectionAttempts.set(id, attempt);
+  return sendInspection(id, attempt);
+}
+
+export async function retryInspection(unitId, identity) {
+  const id = parseUnitId(unitId);
+  if (!hasEquipmentPermission(identity, 'update_equipment')) throw new ApiError('permission_denied', { status: 403 });
+  if (!canRetryInspection(id, identity)) throw new ApiError('operation_blocked', { uncertain: true });
+  return sendInspection(id, inspectionAttempts.get(id));
 }
 
 export async function releaseEquipmentUnit(unit, latest, identity) {
@@ -179,6 +268,7 @@ export async function releaseEquipmentUnit(unit, latest, identity) {
 }
 
 export function equipmentUnitErrorMessage(error) {
+  if (error?.code === 'inspection_retry_required') return '檢查結果尚未確認；請使用原檢查安全重送，不要建立新檢查。';
   if (error?.uncertain) return '無法確認操作結果，請先重新查詢器材及檢查紀錄並核對，勿重複送出。';
   const messages = {
     authentication_required: '請先登入有管理權限的帳號。',
@@ -189,6 +279,8 @@ export function equipmentUnitErrorMessage(error) {
     invalid_unit_status: '器材狀態不正確。',
     invalid_status_transition: '目前器材狀態不允許此操作。',
     invalid_asset_tag: '資產編號必須為 1 至 100 個字元。',
+    inspection_actor_mismatch: '登入帳號已變更，請重新確認目前帳號。',
+    idempotency_unavailable: '目前瀏覽器無法安全建立檢查識別碼，請勿送出。',
     invalid_inspection: '檢查欄位格式不符，通過僅允許損壞程度 0 或 1。',
     invalid_pagination: '分頁參數不正確。',
     duplicate_asset_tag: '此實體器材編號已存在。',

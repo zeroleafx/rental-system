@@ -1,7 +1,8 @@
 
+from datetime import datetime, timezone
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 
 class UnitStatus(str, Enum):
@@ -44,6 +45,15 @@ class EquipmentUnitRead(BaseModel):
     equipment_id: int
     asset_tag: str
     unit_status: UnitStatus
+    maintenance_cycle: int = Field(ge=0)
+    maintenance_started_at: AwareDatetime | None
+
+    @field_validator("maintenance_started_at", mode="before")
+    @classmethod
+    def stored_time(cls, value):
+        if isinstance(value, datetime) and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
 
 class EquipmentUnitError(BaseModel):

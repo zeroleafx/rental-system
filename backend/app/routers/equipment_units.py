@@ -1,10 +1,13 @@
 
+import json
 from typing import Annotated
+from urllib.parse import unquote
 
 from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Header,
     Path,
     Query,
     Request,
@@ -249,13 +252,38 @@ def create_inspection_endpoint(
     inspection_data: InspectionCreate,
     identity: InspectionIdentity,
     db: DatabaseSession,
+    idempotency_key: Annotated[list[str] | None, Header()] = None,
+    inspection_cycle: Annotated[list[str] | None, Header(alias="X-Inspection-Cycle")] = None,
+    inspection_actor: Annotated[list[str] | None, Header(alias="X-Inspection-Actor")] = None,
 ):
 
+    if idempotency_key is not None and len(idempotency_key) != 1:
+        raise InspectionServiceError(422, "invalid_idempotency_key", "僅允許一個請求識別碼")
+    # A browser's stale view must not submit an uncommitted retry under a newly
+    # signed-in account. This is a precondition, never an identity source.
+    if inspection_actor is not None:
+        try:
+            if idempotency_key is None or len(inspection_actor) != 1 or len(inspection_actor[0]) > 1600:
+                raise ValueError("Invalid actor precondition")
+            actor = json.loads(unquote(inspection_actor[0], errors="strict"))
+        except (ValueError, UnicodeError):
+            raise InspectionServiceError(422, "invalid_inspection_actor", "檢查操作者識別不正確") from None
+        mode = "local" if identity.local_user_id is not None else "django"
+        if actor != [mode, identity.username]:
+            raise InspectionServiceError(409, "inspection_actor_mismatch", "登入帳號已變更")
+    cycle = None
+    if inspection_cycle is not None:
+        if (len(inspection_cycle) != 1 or not inspection_cycle[0].isascii()
+                or not inspection_cycle[0].isdigit() or len(inspection_cycle[0]) > 19):
+            raise InspectionServiceError(422, "invalid_inspection_cycle", "檢查週期識別不正確")
+        cycle = int(inspection_cycle[0])
     return create_inspection(
         db=db,
         identity=identity,
         unit_id=unit_id,
         inspection_data=inspection_data,
+        request_key=idempotency_key[0] if idempotency_key is not None else None,
+        expected_cycle=cycle,
     )
 
 # 查詢器材歷史檢查紀錄

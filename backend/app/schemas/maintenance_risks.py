@@ -69,6 +69,8 @@ class RiskAssessment(BaseModel):
     category: str
     unit_status: str
     as_of: AwareDatetime
+    maintenance_cycle: int = Field(ge=0)
+    maintenance_started_at: AwareDatetime | None
     maintenance_id: int | None
     last_serviced_at: AwareDatetime | None
     calendar_days_since_service: int | None

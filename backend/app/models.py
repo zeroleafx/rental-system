@@ -52,6 +52,25 @@ class User(TimestampMixin, Base):
     )
 
 
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    expires_at: Mapped[int] = mapped_column(Integer, index=True)
+
+
+class AdminPermission(Base):
+    """Explicit local grants; authentication/authorization is handled separately."""
+
+    __tablename__ = "admin_permissions"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    permission_key: Mapped[str] = mapped_column(String(100), primary_key=True)
+
+
 class Product(TimestampMixin, Base):
     __tablename__ = "products"
     __table_args__ = (CheckConstraint("price_minor >= 0", name="ck_products_price"),)
@@ -269,6 +288,8 @@ class Inspection(Base):
             name="ck_inspections_maintenance_cycle",
         ),
     )
+
+    request_key: Mapped[str | None] = mapped_column(String(36), unique=True, index=True)
 
     inspection_id: Mapped[int] = mapped_column(
         primary_key=True

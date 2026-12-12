@@ -175,18 +175,20 @@ AvailabilityRead：
 
 ## 5. 實體器材管理
 
-EquipmentUnitRead（四欄必定回傳）：
+EquipmentUnitRead（六欄必定回傳）：
 
 ```json
 {
   "unit_id": 21,
   "equipment_id": 1,
   "asset_tag": "CAM-021",
-  "unit_status": "available"
+  "unit_status": "available",
+  "maintenance_cycle": 0,
+  "maintenance_started_at": null
 }
 ```
 
-unit_id、equipment_id 為整數，asset_tag 為字串。unit_status 為 available（可供分配）、maintenance（維護）、retired（退役）之一。`available` 不等於任意時段有空；借出中由 Rental.status 追蹤，不是 unit_status 額外列舉值。maintenance_cycle、maintenance_started_at 目前不在 EquipmentUnitRead 回傳。
+unit_id、equipment_id 為整數，asset_tag 為字串。unit_status 為 available（可供分配）、maintenance（維護）、retired（退役）之一。`available` 不等於任意時段有空；借出中由 Rental.status 追蹤，不是 unit_status 額外列舉值。maintenance_cycle 是累計維護週期（0 表示尚未進入維護）；maintenance_started_at 是本次維護開始時間（UTC 帶時區），無目前或已知開始時間時為 null。兩欄由後端提供，非寫入欄位。
 
 ### GET /api/v1/equipment-units
 
@@ -584,6 +586,20 @@ Phase 9 增加 GET /api/v1/auth/me；Phase 10 再增加 7 條風險／保養路�
 
 ## 14. 風險與保養 API
 
-第 2 節的八個操作均要求可信管理身分，並回傳 Cache-Control: no-store。警示列表與保養紀錄使用 limit（預設 50，1–100）及正整數 cursor；依各自 ID 遞減排序，下一頁傳回上一頁 next_cursor，沒有下一頁時為 null。警示可另以 status、alert_type 篩選。所有操作成功均為 200；掃描不接受身分欄位。
+第 2 節的八個操作均要求可信管理身分，並回傳 Cache-Control: no-store。警示列表與保養紀錄使用 limit（預設 50，1–100）及正整數 cursor；依各自 ID 遞減排序，下一頁傳回上一頁 next_cursor，沒有下一頁時為 null。警示可另以 status、alert_type、severity（low / medium / high）篩選；三者可組合，先篩選再分頁。未指定 severity 時仍回傳其他既有嚴重程度。所有操作成功均為 200；掃描不接受身分欄位。
 
 完整的 request、response、狀態轉換、保養時間、門檻及安全限制見 [RISKS.md](RISKS.md)。前端不得從警示自行修改租借、付款、器材狀態或假造保養紀錄。掃描目前由授權管理員手動觸發，未部署排程器。
+
+### 檢查寫入冪等性（Phase 12.8.7.5）
+
+既有 POST 檢查端點支援單一選填 Header `Idempotency-Key`（標準帶連字號 UUID，大小寫正規化）；新前端每次新檢查使用 UUID v4。舊客戶端不帶鍵仍可建立紀錄，但不具冪等保證，不可盲目重送。沒有新增另一個檢查端點。
+
+新版前端一併送出 `X-Inspection-Cycle`（畫面取得的正整數週期）與 `X-Inspection-Actor`（URL 編碼 JSON 字串陣列：[登入模式, 帳號名稱]）。兩者皆為操作前置條件，不是授權來源；不得覆寫伺服器身分或週期。兩者僅能搭配冪等鍵。未帶週期的舊呼叫仍依伺服器現況檢查。
+
+- 第一次有效請求：201，建立一筆檢查；若損壞程度達門檻，風險警示與檢查同一交易寫入。
+- 同一鍵、同一可信任檢查人、同一器材及同一正規化五個 body 欄位（如提供週期也必須與原紀錄一致）：201 與原始 InspectionRead 完全相同；不新增檢查／警示，不更新器材，也不重設時間或週期。即使器材已恢復出租或進入新週期亦同；舊檢查仍不可解除新週期維護。
+- 同鍵不同人／器材／資料／指定週期：409 `idempotency_conflict`，不揭露原紀錄。鍵無效或重複 Header：422 `invalid_idempotency_key`；週期格式錯誤：422 `invalid_inspection_cycle`；操作者格式錯誤：422 `invalid_inspection_actor`；新寫入週期不符：409 `inspection_cycle_mismatch`；帳號前置條件不符：409 `inspection_actor_mismatch`。
+- 每次請求（包含重播）仍經原登入與權限驗證；不得以鍵代替權限。失敗交易不占用鍵。SQLite 寫入交易鎖與唯一索引共同防止並行重複建立。
+- Migration `0010_inspection_idempotency` 僅增加 nullable `inspections.request_key` 及唯一索引；歷史紀錄為 NULL，API 回應不公開鍵。已有非 NULL 鍵時禁止降級，避免遺失重送保護。
+
+前後端應一起部署，避免由舊後端忽略新 Header。重送的保證限於同一鍵，並非所有內容相同的檢查都自動去重。

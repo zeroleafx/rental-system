@@ -46,7 +46,7 @@ from app.services.transaction_service import (
 
 from app.services.user_service import (
     UserIdentityError,
-    get_user_by_external_id,
+    find_authenticated_user,
     sync_authenticated_user,
 )
 
@@ -1180,10 +1180,7 @@ def list_my_bookings(
             "訂單分頁參數錯誤",
         )
 
-    user = get_user_by_external_id(
-        db,
-        identity.external_user_id,
-    )
+    user = find_authenticated_user(db, identity)
 
     # 尚未建立過租借訂單的使用者，
     # 直接回傳空清單，不建立本機帳號。
@@ -1262,10 +1259,7 @@ def get_my_booking(
             "此帳號已停用",
         )
 
-    user = get_user_by_external_id(
-        db,
-        identity.external_user_id,
-    )
+    user = find_authenticated_user(db, identity)
 
     if user is None:
 
@@ -1322,10 +1316,7 @@ def cancel_my_booking(
 
         now = availability_service.utc_now()
 
-        user = get_user_by_external_id(
-            db,
-            identity.external_user_id,
-        )
+        user = find_authenticated_user(db, identity)
 
         if user is None:
 

@@ -193,3 +193,16 @@ invalid_payment_amount、invalid_provider_trade_no、payment_not_found、payment
 | 503 | database_unavailable | 寫入結果先核對，不自動重試 |
 
 風險 route 沿用 error_code、message、details 及身分相關 401/403/503；攔截的回應標記 Cache-Control: no-store。未攔截的框架／網路錯誤不保證同樣格式。詳見 [RISKS.md](RISKS.md)。
+
+### 檢查冪等性（Phase 12.8.7.5）
+
+| HTTP | error_code | 處理 |
+|---|---|---|
+| 422 | `invalid_idempotency_key` | UUID Header 格式不正確或重複 |
+| 422 | `invalid_inspection_cycle` | 週期 Header 格式錯誤或未搭配冪等鍵 |
+| 422 | `invalid_inspection_actor` | 操作者前置條件格式錯誤或未搭配冪等鍵 |
+| 409 | `idempotency_conflict` | 原鍵與請求人、器材、內容或原週期不符，不揭露原紀錄；人工核對 |
+| 409 | `inspection_cycle_mismatch` | 新檢查指定週期與目前週期不符 |
+| 409 | `inspection_actor_mismatch` | 目前登入帳號與瀏覽器原檢查不符 |
+
+連線中斷或不明寫入結果後的拒絕不能證明原請求未提交。僅以原鍵、安全凍結的相同資料重送；不得自動產生新鍵。

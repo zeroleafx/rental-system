@@ -7,9 +7,14 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import ValidationError
 
-from fastapi import Request
+from fastapi import Depends, Request
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
-from app.auth.schemas import AuthenticatedUser
+from app.auth import local
+from app.database import get_db
+
+from app.auth.schemas import AuthenticatedUser, UserRole
 
 
 class AuthenticationUnavailableError(Exception):
@@ -18,6 +23,10 @@ class AuthenticationUnavailableError(Exception):
 
 class AuthenticationOriginError(Exception):
     """Cookie-authenticated write did not originate from the configured browser."""
+
+
+class AuthenticationRoleError(Exception):
+    """Stored role is not recognized."""
 
 
 class AuthProvider(ABC):
@@ -90,7 +99,48 @@ class DjangoAuthProvider(AuthProvider):
             raise AuthenticationUnavailableError() from exc
 
 
-def get_auth_provider() -> AuthProvider:
+class LocalAuthProvider(AuthProvider):
+    def __init__(self, db: Session, browser_origin: str):
+        self.db = db
+        self.browser_origin = browser_origin
+
+    def authenticate(self, request: Request) -> AuthenticatedUser | None:
+        if not local.request_token(request):
+            return None
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            if request.headers.getlist("origin") != [self.browser_origin]:
+                raise AuthenticationOriginError()
+        try:
+            # Use a short independent read session; rental writes must start
+            # BEGIN IMMEDIATE before any queries on their own session.
+            with Session(bind=self.db.get_bind()) as auth_db:
+                row = local.session_account(auth_db, request)
+                if row is None:
+                    return None
+                account, role_name = row
+                role = local.ROLE_NAMES.get(role_name)
+                if role is None:
+                    raise AuthenticationRoleError()
+                permissions = (
+                    local.effective_grants(local.stored_grants(auth_db, account.id))
+                    if role == UserRole.ADMIN else frozenset()
+                )
+                return AuthenticatedUser(local_user_id=account.id, username=account.username,
+                                         role=role, is_active=account.is_active,
+                                         permissions=permissions)
+        except (SQLAlchemyError, ValidationError) as exc:
+            raise AuthenticationUnavailableError() from exc
+
+
+def get_auth_provider(db: Session = Depends(get_db)) -> AuthProvider:
+    # Never fall back to Django in local or unknown modes.
+    if local.local_mode():
+        try:
+            return LocalAuthProvider(db, local.configured_origin())
+        except local.LocalAuthUnavailable:
+            return UnavailableAuthProvider()
+    if os.getenv("RENTAL_AUTH_MODE", "django") != "django":
+        return UnavailableAuthProvider()
     endpoint = os.environ.get("RENTAL_ACCOUNT_AUTH_URL", "")
     token = os.environ.get("RENTAL_ACCOUNT_SERVICE_TOKEN", "")
     browser_origin = os.environ.get("RENTAL_BROWSER_ORIGIN", "")

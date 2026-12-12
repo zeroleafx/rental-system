@@ -5,6 +5,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, field_validator
 
 AlertStatus = Literal['open', 'investigating', 'resolved']
 AlertType = Literal['overlap', 'overdue', 'damage', 'service_due']
+AlertSeverityFilter = Literal['low', 'medium', 'high']
 
 
 class AlertRead(BaseModel):

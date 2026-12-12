@@ -1,5 +1,5 @@
 import { ApiError, requestJson } from './apiClient.js';
-import { parseUnitId, UNIT_STATUSES } from './equipmentUnitsApi.js';
+import { parseUnitId, UNIT_STATUSES, validMaintenanceMetadata, taipeiSecondsInput } from './equipmentUnitsApi.js';
 
 const base = '/api/v1';
 export const PAGE_SIZE = 20;
@@ -60,7 +60,7 @@ function pageQuery(limit, cursor) {
   return q;
 }
 
-export async function listAlerts({ status = '', type = '', limit = PAGE_SIZE, cursor = null, signal } = {}) {
+export async function listAlerts({ status = '', type = '', severity = '', limit = PAGE_SIZE, cursor = null, signal } = {}) {
   const q = pageQuery(limit, cursor);
   if (status) {
     if (!Object.hasOwn(ALERT_STATUSES, status)) throw new ApiError('validation_error');
@@ -70,9 +70,14 @@ export async function listAlerts({ status = '', type = '', limit = PAGE_SIZE, cu
     if (!Object.hasOwn(ALERT_TYPES, type)) throw new ApiError('validation_error');
     q.set('alert_type', type);
   }
+  if (severity !== '') {
+    if (typeof severity !== 'string' || !Object.hasOwn(LEVELS, severity)) throw new ApiError('validation_error');
+    q.set('severity', severity);
+  }
   const data = await requestJson(base + '/alerts?' + q, { signal });
   return validatePage(data, 'alert_id', row => alertValid(row)
-    && (!status || row.status === status) && (!type || row.alert_type === type), limit, cursor);
+    && (!status || row.status === status) && (!type || row.alert_type === type)
+    && (!severity || row.severity === severity), limit, cursor);
 }
 
 export async function listPolicies({ signal } = {}) {
@@ -99,7 +104,7 @@ export async function getRiskAssessment(value, { signal } = {}) {
   const id = parseUnitId(value);
   const row = await requestJson(base + '/equipment-units/' + id + '/risk-assessment', { signal });
   if (!row || row.unit_id !== id || !categoryValid(row.category) || !UNIT_STATUSES.includes(row.unit_status)
-      || !date(row.as_of) || !nullable(row.maintenance_id, 1)
+      || !date(row.as_of) || !validMaintenanceMetadata(row) || !nullable(row.maintenance_id, 1)
       || (row.last_serviced_at !== null && !date(row.last_serviced_at))
       || (row.maintenance_id === null) !== (row.last_serviced_at === null)
       || !nullable(row.calendar_days_since_service) || !nullable(row.usage_days_since_service)
@@ -124,16 +129,31 @@ export function buildPolicy(fields) {
   return { calendar_days: days(fields?.calendar_days), usage_days: days(fields?.usage_days) };
 }
 
-export function buildMaintenanceRecord(fields, now = Date.now()) {
+// Use a fresh assessment rather than the browser clock. This is a suggestion, not a write.
+export function maintenanceReferenceInput(current, latest) {
+  if (!current || !latest || current.unit_id !== latest.unit_id
+      || current.unit_status !== 'maintenance' || latest.unit_status !== 'maintenance'
+      || !integer(current.maintenance_cycle, 1) || current.maintenance_cycle !== latest.maintenance_cycle
+      || !date(current.maintenance_started_at) || current.maintenance_started_at !== latest.maintenance_started_at) {
+    throw new ApiError('maintenance_reference_changed');
+  }
+  const value = taipeiSecondsInput(latest.as_of);
+  if (!value || Date.parse(value + '+08:00') < Date.parse(latest.maintenance_started_at)) {
+    throw new ApiError('maintenance_reference_too_early');
+  }
+  return value;
+}
+
+export function buildMaintenanceRecord(fields) {
   let value = fields?.serviced_at;
   // datetime-local explicitly denotes Taiwan time, not the browser timezone.
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value)) {
-    throw new ApiError('invalid_service_time');
+    throw new ApiError('invalid_service_time_format');
   }
   if (value.length === 16) value += ':00';
   const ms = Date.parse(value + '+08:00');
-  if (!Number.isFinite(ms) || new Date(ms + 8 * 3600000).toISOString().slice(0, 19) !== value || ms > now) {
-    throw new ApiError('invalid_service_time');
+  if (!Number.isFinite(ms) || new Date(ms + 8 * 3600000).toISOString().slice(0, 19) !== value) {
+    throw new ApiError('invalid_service_time_format');
   }
   const notes = fields.notes ?? null;
   if (notes !== null && !text(notes, 2000)) throw new ApiError('validation_error');
@@ -217,7 +237,11 @@ export function riskErrorMessage(error) {
     invalid_policy: '兩個保養門檻均須為 1 至 36500 的整數。',
     invalid_category: '器材分類名稱無效，或不能用於單一路徑區段。',
     validation_error: '輸入欄位格式不符。',
-    invalid_service_time: '保養時間須包含有效台灣時間，不得晚於現在，並符合維護及實際租借時間範圍。',
+    invalid_service_time_format: '保養時間格式不正確，請輸入有效的台灣日期及時間。',
+    invalid_service_time: error?.status === 409 ? '後端拒絕：保養時間早於已記錄的實際租借活動。'
+      : '後端拒絕：保養完成時間必須不早於本次維護開始，且不得晚於伺服器現在時間。',
+    maintenance_reference_changed: '器材維護週期或狀態已有變動，請重新確認資料。',
+    maintenance_reference_too_early: '伺服器時間尚未達本次維護開始後的有效整秒，請稍後再取得時間。',
     invalid_status_transition: '此警示狀態不能進行這項變更，請重新查詢。',
     alert_not_found: '找不到指定警示。',
     equipment_category_not_found: '找不到指定器材分類。',

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   hasRiskPermission, alertChoices, listAlerts, listPolicies, listRiskCategories,
   listMaintenanceRecords, getRiskAssessment, buildPolicy, buildMaintenanceRecord,
-  updateAlert, scanAlerts, savePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage,
+  updateAlert, scanAlerts, savePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage, maintenanceReferenceInput,
 } from '../src/api/risksApi.js';
 
 const owner = { status: 'authenticated', role: 'Owner', permissions: [] };
@@ -70,13 +70,36 @@ test('reject invalid filters, pagination and IDs before request', async t => {
   const spy = mock(t, []);
   for (const opts of [{ limit: 0 }, { limit: 101 }, { cursor: 0 }, { cursor: '20' }, { limit: 1.5 }])
     await assert.rejects(listAlerts(opts), error('invalid_pagination'));
-  for (const opts of [{ status: 'closed' }, { type: 'prototype' }])
+  for (const opts of [{ status: 'closed' }, { type: 'prototype' }, ...['HIGH', 'unknown', '__proto__', ' high', null, false].map(severity => ({ severity }))])
     await assert.rejects(listAlerts(opts), error('validation_error'));
   for (const id of ['1.0', '01', '1/2', '', 0, 2 ** 53, true, null]) {
     await assert.rejects(getRiskAssessment(id), error('invalid_unit_id'));
     await assert.rejects(listMaintenanceRecords(id), error('invalid_unit_id'));
   }
   assert.equal(spy.mock.callCount(), 0);
+});
+test('severity filter combines with existing filters and cursor', async t => {
+  const high = { ...alert(20), severity: 'high' };
+  const result = page([high], 20);
+  const spy = t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/v1/alerts?limit=1&cursor=21&status=open&alert_type=service_due&severity=high');
+    assert.equal(options.method, 'GET');
+    return json(result);
+  });
+  assert.deepEqual(await listAlerts({ limit: 1, cursor: 21, status: 'open', type: 'service_due', severity: 'high' }), result);
+  assert.equal(spy.mock.callCount(), 1);
+});
+test('severity must match the response and clearing it preserves legacy rows', async t => {
+  const spy = mock(t, page([alert()]));
+  await assert.rejects(listAlerts({ severity: 'high' }), error('invalid_response'));
+  spy.mock.restore();
+  const legacy = page([{ ...alert(), severity: 'legacy' }]);
+  const read = t.mock.method(globalThis, 'fetch', async path => {
+    assert.equal(path, '/api/v1/alerts?limit=20');
+    return json(legacy);
+  });
+  assert.deepEqual(await listAlerts({ severity: '' }), legacy);
+  assert.equal(read.mock.callCount(), 1);
 });
 test('reject malformed, duplicate, unordered or out-of-filter alert pages', async t => {
   for (const data of [[], page([alert(), alert()]), page([alert(19), alert(20)]),
@@ -138,13 +161,13 @@ test('policy validation uses bounded strict integers, no identity fields', () =>
   for (const value of ['', '01', '1e2', '1.0', true, 0, -1, 1.2, 36501, null])
     assert.throws(() => buildPolicy({ calendar_days: value, usage_days: 1 }), error('invalid_policy'));
 });
-test('maintenance time is Taiwan time, invalid dates and future values fail', () => {
-  const cutoff = Date.parse('2026-01-01T00:01:00Z');
-  assert.deepEqual(buildMaintenanceRecord({ serviced_at: '2026-01-01T08:00', notes: '', performed_by: 9 }, cutoff),
+test('maintenance time is Taiwan time and invalid dates fail', () => {
+
+  assert.deepEqual(buildMaintenanceRecord({ serviced_at: '2026-01-01T08:00', notes: '', performed_by: 9 }),
     { serviced_at: '2026-01-01T00:00:00.000Z', notes: null });
-  for (const value of ['2026-02-30T08:00', '2026-01-01T24:00', '2026-01-01T08:02', '2026-01-01T08:00Z', ''])
-    assert.throws(() => buildMaintenanceRecord({ serviced_at: value }, cutoff), error('invalid_service_time'));
-  assert.throws(() => buildMaintenanceRecord({ serviced_at: '2026-01-01T08:00', notes: 'x'.repeat(2001) }, cutoff), error('validation_error'));
+  for (const value of ['2026-02-30T08:00', '2026-01-01T24:00', '2026-01-01T08:00Z', ''])
+    assert.throws(() => buildMaintenanceRecord({ serviced_at: value }), error('invalid_service_time_format'));
+  assert.throws(() => buildMaintenanceRecord({ serviced_at: '2026-01-01T08:00', notes: 'x'.repeat(2001) }), error('validation_error'));
 });
 test('forbidden mutations never fetch or lock', async t => {
   const spy = mock(t, {});
@@ -230,4 +253,81 @@ test('network failures on writes remain uncertain; read retry still allowed', as
   spy.mock.restore();
   mock(t, page([]));
   assert.deepEqual(await listAlerts(), page([]));
+});
+
+
+test('maintenance time does not depend on browser clock', t => {
+  t.mock.method(Date, 'now', () =>
+    Date.parse('2026-12-10T07:34:27Z'));
+
+  assert.deepEqual(
+    buildMaintenanceRecord({
+      serviced_at: '2026-12-10T16:14:00',
+      notes: ''
+    }),
+    {
+      serviced_at: '2026-12-10T08:14:00.000Z',
+      notes: null
+    }
+  );
+});
+
+test('maintenance future time is validated by backend', async t => {
+  t.mock.method(Date, 'now', () =>
+    Date.parse('2026-12-10T07:34:27Z'));
+
+  const spy = t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/v1/equipment-units/1/maintenance-records');
+    assert.equal(options.method, 'POST');
+    assert.deepEqual(JSON.parse(options.body), {
+      serviced_at: '2026-12-10T08:14:00.000Z',
+      notes: null
+    });
+
+    return new Response(
+      JSON.stringify({ error_code: 'invalid_service_time' }),
+      {
+        status: 422,
+        headers: { 'Content-Type': 'application/json' }
+      }
+    );
+  });
+
+  await assert.rejects(
+    addMaintenanceRecord(
+      unknown,
+      { serviced_at: '2026-12-10T16:14:00' },
+      recorder
+    ),
+    { code: 'invalid_service_time', uncertain: false }
+  );
+
+  assert.equal(spy.mock.callCount(), 1);
+  assert.equal(riskWriteBlocked('record:1'), false);
+});
+
+
+test('fresh maintenance reference is Taiwan time, does not round into future or accept a changed cycle', () => {
+  const current = { ...unknown, maintenance_cycle: 2, maintenance_started_at: '2026-01-01T00:00:00.900Z' };
+  const latest = { ...current, as_of: '2026-01-01T00:00:01.999Z' };
+  assert.equal(maintenanceReferenceInput(current, latest), '2026-01-01T08:00:01');
+  assert.throws(() => maintenanceReferenceInput(current, { ...latest, as_of: '2026-01-01T00:00:00.999Z' }), error('maintenance_reference_too_early'));
+  for (const changed of [{ unit_id: 2 }, { maintenance_cycle: 3 }, { maintenance_started_at: null }, { unit_status: 'available' }])
+    assert.throws(() => maintenanceReferenceInput(current, { ...latest, ...changed }), error('maintenance_reference_changed'));
+});
+test('assessment accepts additive metadata but rejects corrupt or partial metadata', async t => {
+  const row = { ...unknown, maintenance_cycle: 1, maintenance_started_at: now };
+  const spy = mock(t, row);
+  assert.deepEqual(await getRiskAssessment(1), row);
+  spy.mock.restore();
+  for (const invalid of [{ maintenance_cycle: -1 }, { maintenance_started_at: '2026-01-01T00:00:00' }, { maintenance_cycle: undefined }]) {
+    const other = mock(t, { ...row, ...invalid });
+    await assert.rejects(getRiskAssessment(1), error('invalid_response'));
+    other.mock.restore();
+  }
+});
+test('local format, server time range and rental conflict feedback are distinct', () => {
+  assert.match(riskErrorMessage({code:'invalid_service_time_format'}), /格式/);
+  assert.match(riskErrorMessage({code:'invalid_service_time', status:422}), /伺服器/);
+  assert.match(riskErrorMessage({code:'invalid_service_time', status:409}), /實際租借活動/);
 });

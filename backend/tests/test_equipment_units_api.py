@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta
+from uuid import uuid4
 
 import pytest
 
@@ -159,11 +161,14 @@ def test_create_unit_api(client):
         "equipment_id",
         "asset_tag",
         "unit_status",
+        "maintenance_cycle",
+        "maintenance_started_at",
     }
 
     assert data["equipment_id"] == 1
     assert data["asset_tag"] == "CAM-001"
     assert data["unit_status"] == "available"
+    assert data["maintenance_started_at"] is None
 
 
 @pytest.mark.contract
@@ -353,7 +358,12 @@ def test_status_update_api(client):
     )
 
     assert response.status_code == 200
-    assert response.json()["unit_status"] == "maintenance"
+    data = response.json()
+    assert data["unit_status"] == "maintenance"
+    assert data["maintenance_cycle"] == 1
+    started = datetime.fromisoformat(data["maintenance_started_at"])
+    assert started.utcoffset() == timedelta(0)
+    assert client.get(f"{BASE_URL}/{unit['unit_id']}").json() == data
 
 
 @pytest.mark.contract
@@ -2246,12 +2256,15 @@ def test_release_api_success(client):
     assert data["unit_id"] == unit_id
 
     assert data["unit_status"] == "available"
+    assert data["maintenance_started_at"] is None
 
     assert set(data) == {
         "unit_id",
         "equipment_id",
         "asset_tag",
         "unit_status",
+        "maintenance_cycle",
+        "maintenance_started_at",
     }
 
     state = get_release_unit_state(unit_id)
@@ -3008,3 +3021,58 @@ def test_release_api_openapi(client):
     assert schema["$ref"] == (
         "#/components/schemas/EquipmentUnitRead"
     )
+
+
+@pytest.mark.contract
+def test_inspection_idempotency_header_replay(client):
+    unit_id = prepare_inspection_unit(client)
+    set_identity(make_inspection_admin())
+    url = inspection_url(unit_id)
+    headers = {"Idempotency-Key": str(uuid4()), "X-Inspection-Cycle": "1"}
+    first = client.post(url, json=inspection_payload(), headers=headers)
+    assert first.status_code == 201
+    replay = client.post(url, json=inspection_payload(), headers=headers)
+    assert replay.status_code == 201
+    assert replay.json() == first.json()
+    assert "request_key" not in replay.json()
+    conflict = client.post(url, json={**inspection_payload(), "notes": "changed"}, headers=headers)
+    assert conflict.status_code == 409
+    assert conflict.json()["error_code"] == "idempotency_conflict"
+    assert inspection_record_count() == 1
+    set_identity(make_identity(UserRole.CUSTOMER))
+    assert client.post(url, json=inspection_payload(), headers=headers).status_code == 403
+
+
+DUPLICATE_HEADER_KEY = str(uuid4())
+
+
+@pytest.mark.parametrize("headers,code", [
+    ([("Idempotency-Key", "")], "invalid_idempotency_key"),
+    ([("Idempotency-Key", "not-a-uuid")], "invalid_idempotency_key"),
+    ([("Idempotency-Key", DUPLICATE_HEADER_KEY),
+      ("Idempotency-Key", DUPLICATE_HEADER_KEY)], "invalid_idempotency_key"),
+    ([("X-Inspection-Cycle", "1")], "invalid_inspection_cycle"),
+    ([("Idempotency-Key", DUPLICATE_HEADER_KEY),
+      ("X-Inspection-Cycle", "0")], "invalid_inspection_cycle"),
+])
+def test_invalid_inspection_headers_do_not_write(client, headers, code):
+    unit_id = prepare_inspection_unit(client)
+    set_identity(make_inspection_admin())
+    response = client.post(inspection_url(unit_id), json=inspection_payload(), headers=headers)
+    assert response.status_code == 422
+    assert response.json()["error_code"] == code
+    assert inspection_record_count() == 0
+
+
+@pytest.mark.security
+def test_stale_browser_actor_cannot_create_inspection_under_new_account(client):
+    unit_id = prepare_inspection_unit(client)
+    set_identity(make_inspection_admin())
+    response = client.post(inspection_url(unit_id), json=inspection_payload(), headers={
+        "Idempotency-Key": str(uuid4()),
+        "X-Inspection-Cycle": "1",
+        "X-Inspection-Actor": "%5B%22django%22%2C%22different-user%22%5D",
+    })
+    assert response.status_code == 409
+    assert response.json()["error_code"] == "inspection_actor_mismatch"
+    assert inspection_record_count() == 0

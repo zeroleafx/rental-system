@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { formatTaipeiTime } from '../api/rentalApi.js';
-import { parseUnitId, listEquipmentUnits, unitStatusLabel } from '../api/equipmentUnitsApi.js';
+import { parseUnitId, listEquipmentUnits, unitStatusLabel, formatTaipeiSeconds } from '../api/equipmentUnitsApi.js';
 import {
   ALERT_TYPES, ALERT_STATUSES, LEVELS, alertChoices, hasRiskPermission, listAlerts,
   listPolicies, listRiskCategories, listMaintenanceRecords, getRiskAssessment,
-  updateAlert, scanAlerts, savePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage,
+  updateAlert, scanAlerts, savePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage, maintenanceReferenceInput,
 } from '../api/risksApi.js';
 import './my-bookings.css';
 import './admin-bookings.css';
@@ -107,15 +107,37 @@ function Severity({ value, assessment = false }) {
   </span>;
 }
 
+// Counts are derived only from the validated, currently displayed page.
+export function AlertPageSummary({ items }) {
+  return <section aria-label="本頁警示統計">
+    <h2>本頁警示統計</h2>
+    <p className="booking-muted">本頁共 {items.length} 筆（依目前篩選與分頁，不是全系統總數）。</p>
+    <h3>依處理狀態</h3>
+    <div className="risk-metrics">
+      {Object.entries(ALERT_STATUSES).map(([k, v]) => <article className="booking-card" key={k}>
+        <span>{v}（本頁）</span><strong>{items.filter(row => row.status === k).length}</strong>
+      </article>)}
+    </div>
+    <h3>依警示類型</h3>
+    <div className="risk-metrics">
+      {Object.entries(ALERT_TYPES).map(([k, v]) => <article className="booking-card" key={k}>
+        <span>{v}（本頁）</span><strong>{items.filter(row => row.alert_type === k).length}</strong>
+      </article>)}
+    </div>
+  </section>;
+}
+
 function AlertsPanel({ session }) {
   const [status, setStatus] = useState('');
   const [type, setType] = useState('');
+  const [severity, setSeverity] = useState('');
   const [cursors, setCursors] = useState([null]);
   const [confirm, setConfirm] = useState(null);
   const action = useAction();
   const manage = hasRiskPermission(session, 'manage');
   const cursor = cursors.at(-1);
-  const state = useRead(JSON.stringify([status, type, cursor]), signal => listAlerts({ status, type, cursor, signal }));
+  const state = useRead(JSON.stringify([status, type, severity, cursor]),
+    signal => listAlerts({ status, type, severity, cursor, signal }));
   const page = state.data;
   function reset() {
     setCursors([null]); setConfirm(null); state.refresh();
@@ -153,14 +175,13 @@ function AlertsPanel({ session }) {
       <label>處理狀態<select value={status} disabled={action.busy} onChange={e => changeFilter(setStatus, e.target.value)}>
         <option value="">全部狀態</option>{Object.entries(ALERT_STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select></label>
+      <label>警示嚴重程度<select value={severity} disabled={action.busy} onChange={e => changeFilter(setSeverity, e.target.value)}>
+        <option value="">全部嚴重程度</option>{Object.entries(LEVELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+      </select></label>
     </section>
     <ReadStatus state={state}/><Feedback action={action}/>
     {page && <>
-      <div className="risk-metrics">
-        {Object.entries(ALERT_STATUSES).map(([k, v]) => <article className="booking-card" key={k}>
-          <span>{v}（本頁）</span><strong>{page.items.filter(row => row.status === k).length}</strong>
-        </article>)}
-      </div>
+      <AlertPageSummary items={page.items}/>
       {!page.items.length && <p className="booking-card">沒有符合條件的警示。</p>}
       {page.items.map(row => <article className="booking-card" key={row.alert_id}>
         <div className="risk-row"><h2>#{row.alert_id} · {ALERT_TYPES[row.alert_type]}</h2>
@@ -194,8 +215,10 @@ function AssessmentCard({ assessment: a }) {
     <div className="risk-row"><h2>器材 #{a.unit_id} · {a.category}</h2><Severity value={a.level} assessment/></div>
     <div className="risk-row"><span className="booking-status">{unitStatusLabel(a.unit_status)}</span>
       {a.service_due && <span className="risk-badge risk-medium">已超過保養門檻</span>}</div>
-    <p className="booking-muted">評估時間：{time(a.as_of)}。由後端規則評估，非故障機率。</p>
+    <p className="booking-muted">評估時間（UTC+8）：{formatTaipeiSeconds(a.as_of)}。由後端規則評估，非故障機率。</p>
     <dl className="booking-facts">
+      <div><dt>維護週期</dt><dd>{known(a.maintenance_cycle)}</dd></div>
+      <div><dt>本次維護開始（UTC+8）</dt><dd>{a.maintenance_started_at === null && a.unit_status !== 'maintenance' ? '目前無維護' : formatTaipeiSeconds(a.maintenance_started_at)}</dd></div>
       <div><dt>最近保養完成</dt><dd>{time(a.last_serviced_at)}</dd></div>
       <div><dt>日曆天數</dt><dd>{known(a.calendar_days_since_service)}</dd></div>
       <div><dt>實際使用天數</dt><dd>{known(a.usage_days_since_service)}</dd></div>
@@ -241,6 +264,32 @@ function UnitLookup({ session }) {
   </>;
 }
 
+// Pure presentation: unauthorized viewers never receive mutation controls in the DOM.
+export function MaintenanceRecordEditor({ a, allowed, blocked, busy, usable, reference,
+  fields, confirmed, fillReference, update, setConfirmed, submit }) {
+  return (
+      <section className="booking-card">
+        <h2>{allowed ? '新增保養完成紀錄' : '保養紀錄權限'}</h2>
+        <p className="booking-muted">僅記錄已完成的實際保養。時間以台灣時間輸入，後端驗證維護開始及租借時間；不會自動解除維護或改變檢查結果。</p>
+        {!allowed && <p className="booking-muted">僅可查看保養歷史。新增紀錄需要風險查看、風險管理、庫存查看與器材更新權限。</p>}
+        {allowed && a.unit_status !== 'maintenance' && <p className="booking-muted">器材未處於維護中，不可新增保養紀錄。</p>}
+        {blocked && !busy && <p className="booking-error" role="alert">此器材已有結果待核對的保養寫入。</p>}
+        {allowed && a.unit_status === 'maintenance' && <form onSubmit={submit}>
+          <p className="booking-muted">伺服器時間參考（UTC+8）：{formatTaipeiSeconds(reference ?? a.as_of)}（查詢當下，非即時時鐘）</p>
+          <button className="booking-secondary" type="button" disabled={!usable || !a.maintenance_started_at || !a.maintenance_cycle}
+            onClick={fillReference}>取得最新伺服器時間並帶入</button>
+          <label className="unit-field">實際保養完成時間（台灣 UTC+8）<input type="datetime-local" step="1" required disabled={!usable}
+            value={fields.serviced_at} onChange={e => update('serviced_at', e.target.value)}/></label>
+          <label className="unit-field">備註（選填）<textarea maxLength={2000} disabled={!usable} value={fields.notes}
+            onChange={e => update('notes', e.target.value)} rows={3}/></label>
+          <label className="booking-confirm"><input type="checkbox" disabled={!usable} checked={confirmed}
+            onChange={e => setConfirmed(e.target.checked)}/>我已確認保養實際完成，並確認輸入時間。</label>
+          <button className="primary" disabled={!usable || !confirmed || !fields.serviced_at} type="submit">登記保養完成</button>
+        </form>}
+      </section>
+  );
+}
+
 function UnitPanel({ unitId, session }) {
   const [cursors, setCursors] = useState([null]);
   const [fields, setFields] = useState({ serviced_at: '', notes: '' });
@@ -251,10 +300,33 @@ function UnitPanel({ unitId, session }) {
   const history = useRead(JSON.stringify([unitId, cursor]), signal => listMaintenanceRecords(unitId, { cursor, signal }));
   const a = assessment.data;
   const allowed = hasRiskPermission(session, 'record');
+  const [reference, setReference] = useState(null);
+  const cycleKey = a ? JSON.stringify([a.unit_id, a.maintenance_cycle, a.maintenance_started_at, a.unit_status]) : null;
+  const latestAccess = useRef(null);
+  latestAccess.current = { allowed, cycleKey };
+  // Losing write permission or changing cycle invalidates the previous draft.
+  useEffect(() => {
+    setFields({ serviced_at: '', notes: '' }); setConfirmed(false); setReference(null);
+  }, [allowed, cycleKey]);
   const blocked = a && riskWriteBlocked('record:' + a.unit_id);
   const usable = Boolean(a && history.data && allowed && a.unit_status === 'maintenance' && !blocked && !action.busy);
   function reset() {
-    setCursors([null]); setConfirmed(false); assessment.refresh(); history.refresh();
+    setCursors([null]); setConfirmed(false); setReference(null); assessment.refresh(); history.refresh();
+  }
+  function fillReference() {
+    if (!usable) return;
+    setConfirmed(false);
+    setReference(null);
+    action.run(async () => {
+      const fresh = await getRiskAssessment(unitId);
+      return { value: maintenanceReferenceInput(a, fresh), asOf: fresh.as_of };
+    }, result => {
+      if (!latestAccess.current.allowed || latestAccess.current.cycleKey !== cycleKey) return '器材或權限已變動，請重新確認。';
+      setFields(old => ({ ...old, serviced_at: result.value }));
+      setReference(result.asOf);
+      setConfirmed(false);
+      return '已帶入最新伺服器時間作為參考；請確認實際保養已完成，再手動送出。';
+    }, reset);
   }
   function submit(event) {
     event.preventDefault();
@@ -274,22 +346,8 @@ function UnitPanel({ unitId, session }) {
     <ReadStatus state={assessment}/><Feedback action={action}/>
     {a && <><AssessmentCard assessment={a}/>
       {hasRiskPermission(session, 'inventory') && <p><a href={'#admin/units/' + a.unit_id} className="booking-link">前往實體器材詳情與維護檢查</a></p>}
-      <section className="booking-card">
-        <h2>新增保養完成紀錄</h2>
-        <p className="booking-muted">僅記錄已完成的實際保養。時間以台灣時間輸入，後端驗證維護開始及租借時間；不會自動解除維護或改變檢查結果。</p>
-        {!allowed && <p className="booking-muted">需要風險查看、風險管理、庫存查看與器材更新權限。</p>}
-        {allowed && a.unit_status !== 'maintenance' && <p className="booking-muted">器材未處於維護中，不可新增保養紀錄。</p>}
-        {blocked && !action.busy && <p className="booking-error" role="alert">此器材已有結果待核對的保養寫入。</p>}
-        <form onSubmit={submit}>
-          <label className="unit-field">實際保養完成時間（台灣 UTC+8）<input type="datetime-local" step="1" required disabled={!usable}
-            value={fields.serviced_at} onChange={e => update('serviced_at', e.target.value)}/></label>
-          <label className="unit-field">備註（選填）<textarea maxLength={2000} disabled={!usable} value={fields.notes}
-            onChange={e => update('notes', e.target.value)} rows={3}/></label>
-          <label className="booking-confirm"><input type="checkbox" disabled={!usable} checked={confirmed}
-            onChange={e => setConfirmed(e.target.checked)}/>我已確認保養實際完成，並確認輸入時間。</label>
-          <button className="primary" disabled={!usable || !confirmed || !fields.serviced_at} type="submit">登記保養完成</button>
-        </form>
-      </section>
+      <MaintenanceRecordEditor {...{ a, allowed, blocked, busy: action.busy, usable, reference,
+        fields, confirmed, fillReference, update, setConfirmed, submit }}/>
     </>}
     <section className="booking-card"><h2>保養歷史</h2><ReadStatus state={history}/>
       {history.data && <>

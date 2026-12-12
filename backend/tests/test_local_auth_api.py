@@ -1,0 +1,386 @@
+import base64
+import hashlib
+import time
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.auth import local
+from app.database import Base, get_db, make_engine
+from app.main import app
+from app.models import AuthSession, Booking, Role, User
+from sqlalchemy.orm import Session
+
+AUTH = "/api/v1/auth"
+ORIGIN = "http://localhost:5173"
+HEADERS = {"X-Auth-Request": "1", "Origin": ORIGIN}
+CREDENTIALS = {"username": "customer_a", "password": "example-test-only-password"}
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    engine = make_engine(f"sqlite:///{tmp_path / 'auth.db'}")
+    Base.metadata.create_all(engine)
+
+    def test_db():
+        with Session(engine) as session:
+            yield session
+
+    monkeypatch.setenv("RENTAL_AUTH_MODE", "local")
+    monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", ORIGIN)
+    monkeypatch.setitem(app.dependency_overrides, get_db, test_db)
+    with TestClient(app) as client:
+        yield client, engine
+    engine.dispose()
+
+
+def post(client, path, data=None, headers=HEADERS):
+    return client.post(AUTH + path, json=data, headers=headers)
+
+
+@pytest.mark.security
+def test_upstream_login_cycle_and_existing_frontend_summary(setup):
+    client, engine = setup
+    assert client.get(AUTH + "/me").status_code == 401
+    response = post(client, "/register", {**CREDENTIALS, "role": "admin", "permissions": ["view_rentals"]})
+    assert response.status_code == 201
+    assert response.json() == {"user_id": 1, "username": "customer_a", "role": "customer"}
+    assert response.headers["cache-control"] == "no-store"
+    assert post(client, "/register", CREDENTIALS).status_code == 409
+    assert post(client, "/login", {**CREDENTIALS, "password": "wrong-password"}).status_code == 401
+    response = post(client, "/login", CREDENTIALS)
+    assert response.status_code == 200
+    assert "HttpOnly" in response.headers["set-cookie"]
+    assert "SameSite=strict" in response.headers["set-cookie"]
+    first = client.cookies[local.COOKIE_NAME]
+    assert client.get(AUTH + "/me").json() == {"username": "customer_a", "role": "Customer", "permissions": []}
+    with Session(engine) as db:
+        assert db.scalar(select(User.password_hash)).startswith("scrypt$")
+        assert db.scalar(select(AuthSession.token_hash)) == local.token_digest(first)
+    assert post(client, "/login", CREDENTIALS).status_code == 200
+    second = client.cookies[local.COOKIE_NAME]
+    assert second != first
+    with Session(engine) as db:
+        assert list(db.scalars(select(AuthSession.token_hash))) == [local.token_digest(second)]
+    assert post(client, "/logout").status_code == 204
+    for token in (first, second):
+        client.cookies.set(local.COOKIE_NAME, token)
+        assert client.get(AUTH + "/me").status_code == 401
+    assert post(client, "/logout").status_code == 204
+
+
+@pytest.mark.security
+@pytest.mark.parametrize("headers", [{}, {"X-Auth-Request": "1", "Origin": "https://wrong.example"},
+                                    {"X-Auth-Request": "0", "Origin": ORIGIN}])
+def test_write_origin_required(setup, headers):
+    client, _ = setup
+    for path in ("/register", "/login", "/logout"):
+        result = post(client, path, CREDENTIALS, headers)
+        assert result.status_code == 403
+        assert result.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.security
+def test_validation_errors_never_echo_credentials(setup):
+    client, _ = setup
+    password = "synthetic-invalid-value" * 20
+    result = post(client, "/login", {"username": "a", "password": password})
+    assert result.status_code == 422
+    assert password not in result.text
+    assert result.json()["error_code"] == "validation_error"
+    assert result.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.security
+def test_legacy_hash_uses_exact_existing_identity_and_never_links_external_row(setup):
+    client, engine = setup
+    salt = "synthetictestsalt"
+    enc = base64.b64encode(hashlib.pbkdf2_hmac("sha256", CREDENTIALS["password"].encode(),
+                                             salt.encode(), 100_000)).decode()
+    encoded = f"pbkdf2_sha256$100000${salt}${enc}"
+    with Session(engine) as db:
+        role = Role(name="Customer")
+        db.add(role)
+        db.flush()
+        db.add_all([User(id=42, username="customer_a", password_hash=encoded, role_id=role.id),
+                    User(id=43, username="external_account", external_user_id="external-43",
+                         password_hash=encoded, role_id=role.id),
+                    User(id=44, username="no_password", role_id=role.id)])
+        db.flush()
+        db.add(Booking(booking_id=80, booking_number="B80", user_id=42, total_amount=123))
+        db.commit()
+    result = post(client, "/login", CREDENTIALS)
+    assert result.status_code == 200
+    assert result.json()["user_id"] == 42
+    for name in ("external_account", "no_password", "missing"):
+        result = post(client, "/login", {**CREDENTIALS, "username": name})
+        assert result.status_code == 401
+        assert result.json()["error_code"] == "invalid_credentials"
+    assert post(client, "/register", {**CREDENTIALS, "username": "external_account"}).status_code == 409
+    with Session(engine) as db:
+        assert db.get(User, 43).external_user_id == "external-43"
+        assert db.get(User, 42).password_hash == encoded
+        assert db.get(Booking, 80).user_id == 42
+
+
+@pytest.mark.security
+def test_expiry_disable_and_role_changes_are_rechecked(setup):
+    client, engine = setup
+    with Session(engine) as db:
+        role = Role(name="admin")
+        db.add(role)
+        db.flush()
+        db.add(User(id=42, username="local_admin", role_id=role.id, password_hash="unused-in-this-test"))
+        db.flush()
+        token = "a" * 43
+        db.add(AuthSession(token_hash=local.token_digest(token), user_id=42, expires_at=int(time.time()) + 300))
+        db.commit()
+    client.cookies.set(local.COOKIE_NAME, token)
+    assert client.get(AUTH + "/me").json() == {"username": "local_admin", "role": "Admin", "permissions": []}
+    # Local identity is valid but no admin permissions are implied.
+    assert client.get("/api/v1/admin/bookings").status_code == 403
+    assert client.get("/api/v1/bookings/me").json() == []
+    with Session(engine) as db:
+        db.get(Role, db.get(User, 42).role_id).name = "unrecognized"
+        db.commit()
+    assert client.get(AUTH + "/me").json()["error_code"] == "permission_denied"
+    with Session(engine) as db:
+        db.get(Role, db.get(User, 42).role_id).name = "admin"
+        db.get(User, 42).is_active = False
+        db.commit()
+    assert client.get(AUTH + "/me").json()["error_code"] == "account_inactive"
+    with Session(engine) as db:
+        db.get(User, 42).is_active = True
+        db.get(AuthSession, local.token_digest(token)).expires_at = int(time.time()) - 1
+        db.commit()
+    assert client.get(AUTH + "/me").status_code == 401
+
+
+@pytest.mark.security
+def test_mode_switch_no_fallback_and_cookie_secure(setup, monkeypatch):
+    client, _ = setup
+    monkeypatch.setenv("RENTAL_AUTH_MODE", "django")
+    assert post(client, "/login", CREDENTIALS).status_code == 503
+    monkeypatch.setenv("RENTAL_AUTH_MODE", "local")
+    monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", "http://external.example")
+    assert post(client, "/register", CREDENTIALS).status_code == 503
+    assert client.get(AUTH + "/me").status_code == 503
+    monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", "https://rental.example")
+    headers = {"X-Auth-Request": "1", "Origin": "https://rental.example"}
+    assert post(client, "/register", CREDENTIALS, headers).status_code == 201
+    response = post(client, "/login", CREDENTIALS, headers)
+    assert response.status_code == 200
+    assert "Secure" in response.headers["set-cookie"]
+
+
+def seed_local_session(db, user_id, role_name, token_char):
+    role = db.scalar(select(Role).where(Role.name == role_name))
+    if role is None:
+        role = Role(name=role_name)
+        db.add(role)
+        db.flush()
+    db.add(User(id=user_id, username=f"local_{user_id}", role_id=role.id,
+                password_hash="fixture-only"))
+    db.flush()
+    token = token_char * 43
+    db.add(AuthSession(token_hash=local.token_digest(token), user_id=user_id,
+                       expires_at=int(time.time()) + 300))
+    return token
+
+
+@pytest.mark.security
+def test_local_booking_identity_and_origin(setup, monkeypatch):
+    from datetime import datetime
+    from app.models import Equipment, EquipmentUnit
+    from app.services import availability_service
+
+    client, engine = setup
+    monkeypatch.setattr(availability_service, "utc_now", lambda: datetime(2030, 1, 1))
+    with Session(engine) as db:
+        first = seed_local_session(db, 42, "customer", "a")
+        second = seed_local_session(db, 43, "Customer", "b")
+        db.add(Equipment(equipment_id=1, name="Camera", category="Camera",
+                         daily_rate=600, description="Fixture", is_listed=True))
+        db.flush()
+        db.add(EquipmentUnit(equipment_id=1, asset_tag="CAM-1", unit_status="available"))
+        db.commit()
+    base = "/api/v1/bookings"
+    body = {"items": [{"equipment_id": 1, "quantity": 1,
+                      "start_at": "2030-01-10T10:00:00+08:00",
+                      "end_at": "2030-01-10T12:00:00+08:00"}]}
+    client.cookies.set(local.COOKIE_NAME, first)
+    assert client.post(base, json=body).status_code == 403
+    assert client.post(base, json=body, headers={"Origin": "https://wrong.example"}).status_code == 403
+    result = client.post(base, json=body, headers=HEADERS)
+    assert result.status_code == 201, result.text
+    booking_id = result.json()["booking_id"]
+    assert client.get(base + "/me").json()[0]["booking_id"] == booking_id
+    assert client.get(f"{base}/{booking_id}").status_code == 200
+    client.cookies.set(local.COOKIE_NAME, second)
+    assert client.get(base + "/me").json() == []
+    assert client.get(f"{base}/{booking_id}").status_code == 404
+    assert client.post(f"{base}/{booking_id}/cancel", headers=HEADERS).status_code == 404
+    client.cookies.set(local.COOKIE_NAME, first)
+    assert client.post(f"{base}/{booking_id}/cancel", headers=HEADERS).status_code == 200
+    with Session(engine) as db:
+        assert db.get(Booking, booking_id).user_id == 42
+        assert db.get(User, 42).external_user_id is None
+        assert db.scalar(select(Role.name).where(Role.id == db.get(User, 42).role_id)) == "customer"
+        assert len(list(db.scalars(select(User)))) == 2
+
+
+@pytest.mark.security
+def test_local_admin_grants_owner_updates_and_immediate_revocation(setup):
+    from app.models import AdminPermission
+
+    client, engine = setup
+    with Session(engine) as db:
+        owner = seed_local_session(db, 10, "Owner", "o")
+        admin = seed_local_session(db, 11, "admin", "a")
+        customer = seed_local_session(db, 12, "Customer", "c")
+        db.add_all([AdminPermission(user_id=11, permission_key="manage_risks"),
+                    AdminPermission(user_id=11, permission_key="unknown_grant"),
+                    AdminPermission(user_id=12, permission_key="view_rentals")])
+        db.commit()
+    target = AUTH + "/admin-permissions/11"
+    paths = ["/api/v1/admin/bookings", "/api/v1/equipment-units", "/api/v1/alerts"]
+    for token in (admin, customer):
+        client.cookies.set(local.COOKIE_NAME, token)
+        assert client.get(AUTH + "/me").json()["permissions"] == []
+        for path in paths:
+            assert client.get(path, headers={"X-Role": "Owner"}).status_code == 403
+        assert client.put(target, json={"permissions": ["view_rentals"]}, headers=HEADERS).status_code == 403
+    client.cookies.set(local.COOKIE_NAME, owner)
+    for path in paths:
+        assert client.get(path).status_code == 200
+    assert client.get(target).json()["permissions"] == []
+    for invalid in (["manage_risks"], ["unknown_grant"], ["view_risks", "view_risks"]):
+        assert client.put(target, json={"permissions": invalid}, headers=HEADERS).status_code == 422
+    assert client.put(target, json={"permissions": []}).status_code == 403
+    grants = ["view_rentals", "view_products_inventory", "view_risks", "manage_risks"]
+    assert client.put(target, json={"permissions": grants}, headers=HEADERS).status_code == 200
+    assert client.put(AUTH + "/admin-permissions/12", json={"permissions": grants},
+                      headers=HEADERS).status_code == 404
+    client.cookies.set(local.COOKIE_NAME, admin)
+    assert client.get(AUTH + "/me").json()["permissions"] == sorted(grants)
+    for path in paths:
+        assert client.get(path).status_code == 200
+    assert client.post("/api/v1/alerts/scan", headers=HEADERS).status_code == 200
+    client.cookies.set(local.COOKIE_NAME, owner)
+    assert client.put(target, json={"permissions": []}, headers=HEADERS).status_code == 200
+    client.cookies.set(local.COOKIE_NAME, admin)
+    assert client.get(AUTH + "/me").json()["permissions"] == []
+    assert client.get(paths[0]).status_code == 403
+    assert client.post("/api/v1/alerts/scan", headers=HEADERS).status_code == 403
+
+
+@pytest.mark.security
+def test_local_session_does_not_accept_external_or_forged_identity(setup):
+    client, engine = setup
+    headers = {"X-User-Id": "42", "X-Role": "Owner", "Authorization": "Bearer fake"}
+    client.cookies.set("rental_account_session", "a" * 32)
+    assert client.get("/api/v1/bookings/me", headers=headers).status_code == 401
+    with Session(engine) as db:
+        token = seed_local_session(db, 42, "Owner", "x")
+        db.get(User, 42).external_user_id = "external-42"
+        db.commit()
+    client.cookies.set(local.COOKIE_NAME, token)
+    assert client.get("/api/v1/admin/bookings", headers=headers).status_code == 401
+
+
+@pytest.mark.security
+def test_auth_mode_is_public_minimal_and_fail_closed(setup, monkeypatch):
+    client, _ = setup
+    result = client.get(AUTH + "/mode")
+    assert result.json() == {"mode": "local"}
+    assert result.headers["cache-control"] == "no-store"
+    monkeypatch.setenv("RENTAL_AUTH_MODE", "unknown")
+    assert client.get(AUTH + "/mode").status_code == 503
+    monkeypatch.setenv("RENTAL_AUTH_MODE", "local")
+    monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", "http://not-loopback.example")
+    assert client.get(AUTH + "/mode").status_code == 503
+    monkeypatch.setenv("RENTAL_AUTH_MODE", "django")
+    monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", ORIGIN)
+    monkeypatch.setenv("RENTAL_ACCOUNT_AUTH_URL", "http://account:8000/internal/auth/session/")
+    monkeypatch.setenv("RENTAL_ACCOUNT_SERVICE_TOKEN", "t" * 64)
+    assert client.get(AUTH + "/mode").json() == {"mode": "django"}
+
+
+@pytest.mark.security
+def test_admin_selector_is_owner_only_and_exposes_no_private_fields(setup):
+    client, engine = setup
+    with Session(engine) as db:
+        owner = seed_local_session(db, 10, "Owner", "o")
+        admin = seed_local_session(db, 11, "Admin", "a")
+        customer = seed_local_session(db, 12, "customer", "c")
+        seed_local_session(db, 13, "admin", "b")
+        seed_local_session(db, 14, "admin", "d")
+        seed_local_session(db, 15, "admin", "e")
+        db.get(User, 13).is_active = False
+        db.get(User, 14).external_user_id = "external-14"
+        db.get(User, 15).password_hash = None
+        db.commit()
+    path = AUTH + "/admin-permissions"
+    assert client.get(path).status_code == 401
+    for token in (admin, customer):
+        client.cookies.set(local.COOKIE_NAME, token)
+        assert client.get(path, headers={"X-Role": "Owner"}).status_code == 403
+    client.cookies.set(local.COOKIE_NAME, owner)
+    result = client.get(path)
+    assert result.status_code == 200
+    assert result.headers["cache-control"] == "no-store"
+    assert result.json() == [
+        {"user_id": 11, "username": "local_11", "is_active": True},
+        {"user_id": 13, "username": "local_13", "is_active": False},
+    ]
+
+
+@pytest.mark.security
+def test_local_inspection_replay_rechecks_grants_and_origin(setup, monkeypatch):
+    from datetime import datetime, timedelta
+    from app.models import AdminPermission, Alert, Equipment, EquipmentUnit, Inspection
+    from app.services import availability_service
+
+    client, engine = setup
+    now = datetime(2030, 1, 1)
+    monkeypatch.setattr(availability_service, "utc_now", lambda: now)
+    grants = ["view_products_inventory", "update_equipment"]
+    with Session(engine) as db:
+        owner = seed_local_session(db, 10, "Owner", "o")
+        admin = seed_local_session(db, 11, "admin", "a")
+        other = seed_local_session(db, 12, "admin", "b")
+        db.add_all([AdminPermission(user_id=uid, permission_key=grant)
+                    for uid in (11, 12) for grant in grants])
+        db.add(Equipment(equipment_id=1, name="Camera", category="Camera", daily_rate=600, description=""))
+        db.flush()
+        db.add(EquipmentUnit(unit_id=1, equipment_id=1, asset_tag="CAM-1", unit_status="maintenance",
+                             maintenance_cycle=1, maintenance_started_at=now - timedelta(days=1)))
+        db.commit()
+    path = "/api/v1/equipment-units/1/inspections"
+    data = {"inspection_result": "failed", "damage_level": 3}
+    headers = {**HEADERS, "Idempotency-Key": str(uuid4()), "X-Inspection-Cycle": "1",
+               "X-Inspection-Actor": "%5B%22local%22%2C%22local_11%22%5D"}
+    client.cookies.set(local.COOKIE_NAME, admin)
+    assert client.post(path, json=data, headers={**headers, "Origin": "https://wrong.example"}).status_code == 403
+    first = client.post(path, json=data, headers=headers)
+    assert first.status_code == 201, first.text
+    assert first.json()["inspector_id"] == 11
+    assert client.post(path, json=data, headers=headers).json() == first.json()
+    client.cookies.set(local.COOKIE_NAME, other)
+    assert client.post(path, json=data, headers=headers).json()["error_code"] == "inspection_actor_mismatch"
+    without_actor = {name: value for name, value in headers.items() if name != "X-Inspection-Actor"}
+    assert client.post(path, json=data, headers=without_actor).json()["error_code"] == "idempotency_conflict"
+    client.cookies.set(local.COOKIE_NAME, owner)
+    target = AUTH + "/admin-permissions/11"
+    assert client.put(target, json={"permissions": ["view_products_inventory"]}, headers=HEADERS).status_code == 200
+    client.cookies.set(local.COOKIE_NAME, admin)
+    assert client.post(path, json=data, headers=headers).status_code == 403
+    client.cookies.set(local.COOKIE_NAME, owner)
+    assert client.put(target, json={"permissions": grants}, headers=HEADERS).status_code == 200
+    client.cookies.set(local.COOKIE_NAME, admin)
+    assert client.post(path, json=data, headers=headers).json() == first.json()
+    with Session(engine) as db:
+        assert len(db.scalars(select(Inspection)).all()) == 1
+        assert len(db.scalars(select(Alert)).all()) == 1

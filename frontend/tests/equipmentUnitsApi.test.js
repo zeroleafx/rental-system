@@ -3,19 +3,20 @@ import assert from 'node:assert/strict';
 import {
   listEquipmentUnits, getEquipmentUnit, listInspections, hasEquipmentPermission,
   statusChoices, mayRequestRelease, buildInspection, createEquipmentUnit, changeUnitStatus,
-  createInspection, releaseEquipmentUnit, unitWriteBlocked, creationBlocked,
-  equipmentUnitErrorMessage,
+  createInspection, retryInspection, canRetryInspection, releaseEquipmentUnit, unitWriteBlocked, creationBlocked,
+  equipmentUnitErrorMessage, formatTaipeiSeconds,
 } from '../src/api/equipmentUnitsApi.js';
 
 const unit = (id = 1, status = 'maintenance') => ({
   unit_id: id, equipment_id: 2, asset_tag: `CAM-${id}`, unit_status: status,
+  maintenance_cycle: 2, maintenance_started_at: null,
 });
 const inspection = (id = 1, fields = {}) => ({
   inspection_id: 5, unit_id: id, rental_id: null, inspector_id: 3,
   inspected_at: '2030-01-02T01:00:00Z', inspection_result: 'passed', damage_level: 0,
   notes: null, usage_days_since_service: null, maintenance_cycle: 2, ...fields,
 });
-const owner = { role: 'Owner', is_active: true, permissions: [] };
+const owner = { username: 'owner', mode: 'local', role: 'Owner', is_active: true, permissions: [] };
 const admin = permissions => ({ role: 'Admin', is_active: true, permissions });
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const reject = (code, status) => json({ error_code: code, message: 'server' }, status);
@@ -177,6 +178,9 @@ test('maintenance inspection uses backend-assigned inspector, time and cycle', a
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, '/api/v1/equipment-units/13/inspections');
     assert.equal(options.method, 'POST');
+    assert.match(options.headers['Idempotency-Key'], /^[0-9a-f-]{36}$/);
+    assert.equal(options.headers['X-Inspection-Cycle'], '2');
+    assert.equal(decodeURIComponent(options.headers['X-Inspection-Actor']), JSON.stringify(['local', 'owner']));
     assert.deepEqual(JSON.parse(options.body), { inspection_result: 'passed', damage_level: 0,
       notes: '確認', rental_id: 8, usage_days_since_service: null });
     return json(data, 201);
@@ -291,4 +295,107 @@ test('authentication failure is not represented as empty inventory or history', 
   await assert.rejects(listEquipmentUnits(), { code: 'authentication_unavailable' });
   await assert.rejects(getEquipmentUnit(1), { code: 'authentication_unavailable' });
   await assert.rejects(listInspections(1), { code: 'authentication_unavailable' });
+});
+
+
+test('maintenance metadata is additive, validated and displayed as Taipei seconds', async t => {
+  const row = { ...unit(), maintenance_cycle: 2, maintenance_started_at: '2026-01-01T16:59:59.999Z' };
+  const spy = t.mock.method(globalThis, 'fetch', async () => json(row));
+  assert.deepEqual(await getEquipmentUnit(1), row);
+  assert.equal(formatTaipeiSeconds(row.maintenance_started_at), '2026-01-02 00:59:59');
+  assert.equal(formatTaipeiSeconds(null), '—');
+  spy.mock.restore();
+  for (const bad of [{ maintenance_cycle: -1 }, { maintenance_cycle: undefined }, { maintenance_started_at: '2026-01-01T16:59:59' }]) {
+    const other = t.mock.method(globalThis, 'fetch', async () => json({ ...row, ...bad }));
+    await assert.rejects(getEquipmentUnit(1), { code: 'invalid_response' });
+    other.mock.restore();
+  }
+});
+
+test('ambiguous inspection retries exact key, payload and cycle, even after status changes', async t => {
+  const requests = [];
+  const fields = { inspection_result: 'passed', damage_level: 0, notes: 'original' };
+  let call = 0;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    requests.push([path, options.headers, options.body]);
+    if (++call === 1) throw new Error('lost response');
+    if (call === 2) return reject('permission_denied', 403);
+    return json(inspection(71, { notes: 'original' }), 201);
+  });
+  await assert.rejects(createInspection(unit(71), fields, owner), { code: 'inspection_retry_required', uncertain: true });
+  fields.notes = 'modified';
+  assert.equal(canRetryInspection(71, { ...owner, username: 'other' }), false);
+  await assert.rejects(retryInspection(71, { ...owner, username: 'other' }), { code: 'operation_blocked' });
+  await assert.rejects(createInspection(unit(71), fields, owner), { code: 'operation_blocked' });
+  await assert.rejects(releaseEquipmentUnit(unit(71), inspection(71), owner), { code: 'operation_blocked' });
+  await assert.rejects(retryInspection(71, owner), { code: 'inspection_retry_required' });
+  assert.equal(unitWriteBlocked(71), true);
+  assert.deepEqual(await retryInspection(71, owner), inspection(71, { notes: 'original' }));
+  assert.deepEqual(requests[0], requests[1]);
+  assert.deepEqual(requests[1], requests[2]);
+  assert.equal(unitWriteBlocked(71), false);
+});
+
+test('double submit is blocked and a distinct confirmed operation gets a new key', async t => {
+  let resolve;
+  const keys = [];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    keys.push(options.headers['Idempotency-Key']);
+    if (keys.length === 1) return new Promise(r => { resolve = r; });
+    return json(inspection(72), 201);
+  });
+  const fields = { inspection_result: 'passed', damage_level: 0 };
+  const first = createInspection(unit(72), fields, owner);
+  await assert.rejects(createInspection(unit(72), fields, owner), { code: 'operation_blocked' });
+  await assert.rejects(retryInspection(72, owner), { code: 'operation_blocked' });
+  resolve(json(inspection(72), 201));
+  await first;
+  await createInspection(unit(72), fields, owner);
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
+});
+
+test('first definite rejection allows correction with fresh key; key conflict remains blocked', async t => {
+  const keys = [];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    keys.push(options.headers['Idempotency-Key']);
+    return keys.length === 1 ? reject('inspection_cycle_mismatch', 409) : reject('idempotency_conflict', 409);
+  });
+  const fields = { inspection_result: 'passed', damage_level: 0 };
+  await assert.rejects(createInspection(unit(73), fields, owner), { code: 'inspection_cycle_mismatch', uncertain: false });
+  assert.equal(unitWriteBlocked(73), false);
+  await assert.rejects(createInspection(unit(73), fields, owner), { code: 'inspection_retry_required' });
+  assert.notEqual(keys[0], keys[1]);
+  assert.equal(unitWriteBlocked(73), true);
+  assert.equal(canRetryInspection(73, owner), false);
+});
+
+test('missing cycle prevents request and a mismatched response cycle remains ambiguous', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => json(inspection(74, { maintenance_cycle: 3 }), 201));
+  const fields = { inspection_result: 'passed', damage_level: 0 };
+  await assert.rejects(createInspection({ ...unit(74), maintenance_cycle: undefined }, fields, owner), { code: 'invalid_maintenance_cycle' });
+  assert.equal(fetch.mock.callCount(), 0);
+  await assert.rejects(createInspection(unit(74), fields, owner), { code: 'inspection_retry_required' });
+  assert.equal(canRetryInspection(74, owner), true);
+});
+
+test('reload marker retains write protection without storing inspection content or key', async t => {
+  const store = new Map([['rental.inspection.pending.75', '1']]);
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('must not fetch'); });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: key => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+    removeItem: key => store.delete(key),
+  } });
+  try {
+    assert.equal(unitWriteBlocked(75), true);
+    assert.equal(canRetryInspection(75, owner), false);
+    await assert.rejects(createInspection(unit(75), { inspection_result: 'passed', damage_level: 0 }, owner), { code: 'operation_blocked' });
+    await assert.rejects(retryInspection(75, owner), { code: 'operation_blocked' });
+    assert.deepEqual([...store], [['rental.inspection.pending.75', '1']]);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'sessionStorage', previous);
+    else delete globalThis.sessionStorage;
+  }
 });

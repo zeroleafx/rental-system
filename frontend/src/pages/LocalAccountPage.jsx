@@ -1,0 +1,175 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { accountError, getLocalAdmins, getAdminPermissions, loginLocal, logoutLocal,
+  registerLocal, saveAdminPermissions, toggleGrant, PERMISSION_GROUPS } from '../api/authApi.js';
+import './local-account.css';
+
+const labels = {
+  view_users: '查看使用者', toggle_user_active: '啟用／停用帳號', force_logout: '強制登出',
+  view_rentals: '查看租借', edit_rentals: '編輯租借', checkout_rentals: '器材出借',
+  cancel_rentals: '取消租借', return_rentals: '器材歸還',
+  view_products_inventory: '查看商品與庫存', manage_equipment: '管理器材', update_equipment: '更新器材',
+  view_risks: '查看風險', manage_risks: '管理風險', view_logs: '查看紀錄',
+};
+const roleLabels = { Customer: '顧客', Admin: '管理員', Owner: '系統擁有者' };
+
+export default function LocalAccountPage({ session, refreshSession, permissionsPage = false }) {
+  const [register, setRegister] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [uncertain, setUncertain] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  async function act(event, action) {
+    event.preventDefault();
+    if (lock.current || uncertain || session.mode !== 'local') return;
+    lock.current = true;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      if (action === 'register') {
+        await registerLocal(username, password);
+        setRegister(false);
+        setMessage('註冊成功，請使用新帳號登入。');
+      } else if (action === 'login') {
+        await loginLocal(username, password);
+        setUsername('');
+        setMessage('登入請求已完成，以下為重新查詢的帳號狀態。');
+        refreshSession();
+      } else {
+        await logoutLocal();
+        setUsername('');
+        setMessage('登出請求已完成，以下為重新查詢的帳號狀態。');
+        refreshSession();
+      }
+    } catch (err) {
+      setError(accountError(err));
+      if (err?.uncertain) {
+        setUncertain(true);
+        refreshSession();
+      }
+    } finally {
+      setPassword('');
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+  return <section className="local-account">
+    <p className="eyebrow">ACCOUNT · 序品</p>
+    <h1>{permissionsPage ? '管理員權限' : '我的帳戶'}</h1>
+    {message && <p className="account-feedback" role="status">{message}</p>}
+    {error && <p className="account-feedback error" role="alert">{error}</p>}
+    {uncertain && <button className="login" onClick={() => window.location.reload()}>重新載入並確認帳號狀態</button>}
+    {session.status === 'loading' && <p role="status">正在確認登入狀態…</p>}
+    {session.status !== 'loading' && session.mode !== 'local' && <p role="alert">目前無法使用本機帳號功能，請從上方帳號入口操作。</p>}
+    {session.mode === 'local' && session.status === 'unavailable' && <p role="alert">帳號服務暫時無法使用。</p>}
+    {session.mode === 'local' && session.status === 'inactive' && <form onSubmit={event => act(event, 'logout')}>
+      <p>此帳號已停用。</p><button className="primary" disabled={busy || uncertain}>登出</button>
+    </form>}
+    {session.mode === 'local' && session.status === 'anonymous' && <form className="account-panel" onSubmit={event => act(event, register ? 'register' : 'login')}>
+      <h2>{register ? '註冊顧客帳號' : '登入帳戶'}</h2>
+      {register && <p>帳號使用 3–100 個英數字或 . _ -；密碼至少 12 字元。公開註冊僅能建立顧客帳號。</p>}
+      <label>帳號<input name="username" autoComplete="username" required maxLength={100}
+        value={username} onChange={e => setUsername(e.target.value)} disabled={busy || uncertain} /></label>
+      <label>密碼<input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'}
+        required minLength={register ? 12 : 1} maxLength={128}
+        value={password} onChange={e => setPassword(e.target.value)} disabled={busy || uncertain} /></label>
+      <button className="primary" disabled={busy || uncertain}>{busy ? '處理中…' : register ? '註冊' : '登入'}</button>
+      <button type="button" className="login" disabled={busy || uncertain} onClick={() => {
+        setRegister(value => !value); setPassword(''); setError(''); setMessage('');
+      }}>{register ? '返回登入' : '建立顧客帳號'}</button>
+    </form>}
+    {session.mode === 'local' && session.status === 'authenticated' && (permissionsPage
+      ? session.role === 'Owner'
+        ? <AdminPermissions key={session.username} />
+        : <p role="alert">僅限系統擁有者管理權限。</p>
+      : <section className="account-panel">
+        <h2>帳號資訊</h2><dl><dt>帳號</dt><dd>{session.username}</dd><dt>角色</dt><dd>{roleLabels[session.role]}</dd></dl>
+        {session.role === 'Admin' && <><h3>目前權限</h3>
+          {session.permissions.length ? <ul>{session.permissions.map(key => <li key={key}>{labels[key] ?? key}</li>)}</ul> : <p>尚未授權管理功能。</p>}</>}
+        {session.role === 'Owner' && <a className="primary" href="#account/permissions">管理員權限</a>}
+        <a className="login" href="#bookings">我的預約</a>
+        <form onSubmit={event => act(event, 'logout')}><button className="login" disabled={busy || uncertain}>{busy ? '處理中…' : '確認登出'}</button></form>
+      </section>)}
+    {permissionsPage && <a href="#account">← 返回我的帳戶</a>}
+  </section>;
+}
+
+function AdminPermissions() {
+  const [admins, setAdmins] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [selected, setSelected] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    setAdmins(null);
+    setSelected('');
+    setError('');
+    getLocalAdmins({ signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setAdmins(data); })
+      .catch(err => { if (!controller.signal.aborted) setError(accountError(err)); });
+    return () => controller.abort();
+  }, [attempt]);
+  return <section className="account-panel">
+    <p>只列出本機管理員。權限依主要項目及子項目設定；部分管理功能仍待整合。新增或升級管理員不在本頁提供。</p>
+    <button className="login" disabled={saving} onClick={() => setAttempt(n => n + 1)}>重新查詢管理員</button>
+    {error && <p role="alert" className="account-feedback error">{error}</p>}
+    {!admins && !error && <p role="status">正在查詢管理員…</p>}
+    {admins?.length === 0 && <p>目前沒有符合條件的本機管理員。</p>}
+    {admins?.length > 0 && <label>選擇管理員<select disabled={saving} value={selected} onChange={e => setSelected(e.target.value)}>
+      <option value="">請選擇</option>
+      {admins.map(admin => <option key={admin.user_id} value={admin.user_id}>{admin.username}（ID {admin.user_id}，{admin.is_active ? '啟用' : '停用'}）</option>)}
+    </select></label>}
+    {selected && <PermissionEditor key={selected} id={Number(selected)} onSaving={setSaving} />}
+  </section>;
+}
+
+function PermissionEditor({ id, onSaving }) {
+  const [original, setOriginal] = useState(null);
+  const [grants, setGrants] = useState([]);
+  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const lock = useRef(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setOriginal(null); setGrants([]); setBlocked(false); setError(''); setMessage('');
+    getAdminPermissions(id, { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) { setOriginal(data); setGrants(data); }
+    }).catch(err => { if (!controller.signal.aborted) setError(accountError(err)); });
+    return () => controller.abort();
+  }, [id, attempt]);
+  async function save(event) {
+    event.preventDefault();
+    if (lock.current || blocked || !original || JSON.stringify(grants) === JSON.stringify(original)) return;
+    lock.current = true;
+    setBusy(true); onSaving(true); setError(''); setMessage('');
+    try {
+      const data = await saveAdminPermissions(id, grants);
+      setOriginal(data); setGrants(data); setMessage('權限已更新。');
+    } catch (err) {
+      setError(accountError(err));
+      setBlocked(true);
+    } finally { lock.current = false; setBusy(false); onSaving(false); }
+  }
+  return <form onSubmit={save}>
+    <button type="button" className="login" disabled={busy} onClick={() => setAttempt(n => n + 1)}>重新查詢權限（放棄未儲存變更）</button>
+    {error && <p className="account-feedback error" role="alert">{error}</p>}
+    {message && <p className="account-feedback" role="status">{message}</p>}
+    {original && <fieldset disabled={busy || blocked || !original}><legend>管理員 ID {id} 的權限</legend>
+      {Object.entries(PERMISSION_GROUPS).map(([parent, children]) => <div className="permission-group" key={parent}>
+        <label><input type="checkbox" checked={grants.includes(parent)}
+          onChange={e => setGrants(value => toggleGrant(value, parent, e.target.checked))} />{labels[parent]}</label>
+        {children.map(child => <label className="permission-child" key={child}>
+          <input type="checkbox" disabled={!grants.includes(parent)} checked={grants.includes(child)}
+            onChange={e => setGrants(value => toggleGrant(value, child, e.target.checked))} />{labels[child]}</label>)}
+      </div>)}
+      <button className="primary" disabled={JSON.stringify(grants) === JSON.stringify(original)}>{busy ? '儲存中…' : '儲存權限變更'}</button>
+    </fieldset>}
+  </form>;
+}

@@ -23,11 +23,13 @@
 | GET | /equipment-units/{unit_id}/risk-assessment | view_risks |
 | POST | /alerts/scan | view_risks, manage_risks |
 
-GET alerts：limit 1–100（預設 50）、cursor 為正整數、status 為 open / investigating / resolved、alert_type 為 overlap / overdue / damage / service_due；依 alert_id 遞減排列，回傳 items 與 next_cursor（沒有下一頁時 null）。AlertRead 包含 alert_id、unit_id（可空）、rental_id（可空）、alert_type、severity、status、message、created_at。
+GET alerts：limit 1–100（預設 50）、cursor 為正整數、status 為 open / investigating / resolved、alert_type 為 overlap / overdue / damage / service_due、可選 severity 為 low / medium / high；各篩選條件以 AND 組合並在分頁前套用。未指定 severity 時仍包含既有其他值，避免舊資料被隱藏；不合法篩選回傳 422。依 alert_id 遞減排列，回傳 items 與 next_cursor（沒有下一頁時 null）。AlertRead 包含 alert_id、unit_id（可空）、rental_id（可空）、alert_type、severity、status、message、created_at。
 
 PATCH alert：body 僅接受 status。open 可轉 investigating 或 resolved；investigating 可轉 resolved；resolved 不得重新開啟。同狀態重送成功；不存在 404 alert_not_found，不合法轉換 409 invalid_status_transition。狀態更新在序列化交易中驗證，不改動器材、付款或租借狀態。
 
 POST alerts/scan：不需 body；成功回傳 overdue_created、overlap_created、service_due_created（本次新增數）。逾期採 checked_out 且 now > end_at；在逾期歸還前亦於原歸還交易建立警示。同一租借只通報一次。檢查 damage_level >= 2 在原檢查交易建立警示（2 為 medium、3 為 high），以 inspection ID 區分。重疊掃描只針對已存在、仍占用器材的租借，採半開時段交集並以租借 ID 配對去重；公開查詢或失敗預約不產生警示。所有去重均包含已 resolved 的警示；交易失敗回滾。尚無自動排程。
+
+逾期掃描效能：在同一個 BEGIN IMMEDIATE 寫入交易內，以 NOT EXISTS 排除相同警示類型、器材與租借 ID 的既有警示（不限制警示狀態或訊息），依租借主鍵遞增每批最多 500 筆；每批 flush 但不 commit，最後與重疊、保養警示一起 commit。保留 Python 嚴格時間比較 end_at < now，避免 SQLite 舊時間字串精度差異造成誤報；即使整批皆被排除也前移游標。歸還交易的單筆逾期檢查、付款占用與 API 契約不變；不新增索引或 migration。
 
 PUT policy：body 僅接受 `calendar_days`、`usage_days`（嚴格整數，1–36500）。category 使用既有器材分類的精確名稱，URL 需正確編碼；未知分類回 404。回應包含 category、兩個門檻、updated_by（本地使用者 ID）、updated_at。GET 政策回傳已設定政策陣列，沒有政策時為 []。
 
@@ -50,7 +52,7 @@ POST record：body 只接受 `serviced_at`（含時區 ISO 8601 字串）與選�
 
 ## 風險評估
 
-GET risk-assessment 回應 unit_id、category、unit_status、as_of、maintenance_id、last_serviced_at、calendar_days_since_service、usage_days_since_service、recent_damage、historical_max_damage、policy、level、reasons、missing、service_due、recommendation。
+GET risk-assessment 回應 unit_id、category、unit_status、as_of、maintenance_cycle、maintenance_started_at、maintenance_id、last_serviced_at、calendar_days_since_service、usage_days_since_service、recent_damage、historical_max_damage、policy、level、reasons、missing、service_due、recommendation。
 
 - Calendar days：距最後一次真實保養完成的完整 24 小時數。
 - Usage days：以實際 checked_out / returned 事件時間為準；未歸還計至現在，裁切至最後保養後，重疊區間合併，總秒數除 86400 後向下取整。未取件預約不計。缺失、重複或矛盾事件造成無法判斷時回 null；不能用預約時間或 0 掩蓋未知。
@@ -65,7 +67,7 @@ POST alerts/scan 既有 overdue_created、overlap_created 保留，新增 servic
 ## 前端操作（Phase 10.7）
 
 從管理概覽進入「風險管理」，使用既有登入狀態與同源 API：
-- `#admin/risks`：警示類型／狀態篩選、游標分頁、手動掃描與狀態處理；本頁統計只計當頁警示。
+- `#admin/risks`：警示類型／狀態／嚴重程度篩選、游標分頁、手動掃描與狀態處理；切換篩選回到第一頁，本頁統計依目前載入的篩選結果計算總筆數、狀態及類型，不代表全系統總數。嚴重程度不是器材風險等級。
 - `#admin/risks/units`：依實體 ID 查詢；具備庫存查看權限時另提供器材清單。
 - `#admin/risks/units/{unit_id}`：單件器材評估、保養歷史及完成紀錄。缺少資料保留未知，不以 0 代替；新增紀錄必須確認已完成實際保養。
 - `#admin/risks/policies`：查看或依分類精確名稱設定保養門檻，不預填假資料或預設門檻。
@@ -80,3 +82,16 @@ POST alerts/scan 既有 overdue_created、overlap_created 保留，新增 servic
 ## 驗收範圍
 
 Phase 10.7 隔離後端、Django、前端及 305 項 HTTP E2E 檢查通過；使用真實 Django session 與模擬 Google Sheets，非正式資料。Alembic head 為 0006_maintenance_records，alembic check 無新操作；已驗證程式碼樹為 d7743d51633bea9d7a8ef0a9a63fa343b819d302。此記錄不代表真實 Sheets、真實金流或正式資料庫已升版。未來需對真實分類設定門檻、確認排程策略與正式操作權限。
+
+Phase 12.7.5：維護週期與開始時間同實體器材回應；as_of 是伺服器評估當下的 UTC 時間，前端可重新 GET 後以台灣時間帶入秒級參考值，不代表已實際完成或自動寫入。完成時間合法性仍由後端判斷。
+
+### Concurrent alert status updates
+
+`PATCH /api/v1/alerts/{alert_id}` retains the SQLite `BEGIN IMMEDIATE`
+transaction and existing transition rules. In local authentication mode the
+session, account identity, active status and effective permissions are checked
+again inside the write transaction before reading or changing the alert.
+A revoked session returns 401; revoked permissions return 403. External
+identity providers retain request-time authorization; this does not provide
+atomic revocation across the external account service. No CAS, schema or
+index change is required for this SQLite transaction strategy.

@@ -282,3 +282,27 @@ def test_record_does_not_change_nonmaintenance_units(setup, status):
         db.commit()
     with client() as c:
         assert c.post(RECORD, json={"serviced_at": iso(NOW)}).status_code == 409
+
+
+@pytest.mark.contract
+def test_read_metadata_and_server_time(setup, monkeypatch):
+    client, engine = setup
+    with client(UserRole.ADMIN, ("view_risks",)) as c:
+        first = c.get(ASSESS)
+        assert first.status_code == 200
+        data = first.json()
+        assert data["maintenance_cycle"] == 1
+        assert datetime.fromisoformat(data["maintenance_started_at"]) == (NOW - timedelta(days=20)).replace(tzinfo=timezone.utc)
+        assert datetime.fromisoformat(data["as_of"]) == NOW.replace(tzinfo=timezone.utc)
+        monkeypatch.setattr(availability_service, "utc_now", lambda: NOW + timedelta(seconds=10))
+        assert datetime.fromisoformat(c.get(ASSESS).json()["as_of"]) == (NOW + timedelta(seconds=10)).replace(tzinfo=timezone.utc)
+        assert c.post(RECORD, json={"serviced_at": iso(NOW)}).status_code == 403
+    with Session(engine) as db:
+        unit = db.get(EquipmentUnit, 1)
+        unit.unit_status = "available"
+        unit.maintenance_started_at = None
+        db.commit()
+    with client() as c:
+        data = c.get(ASSESS).json()
+        assert data["maintenance_cycle"] == 1
+        assert data["maintenance_started_at"] is None

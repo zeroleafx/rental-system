@@ -1,8 +1,9 @@
 """Adapted alert query and transition logic from feature/risks (744d1d4)."""
+from collections.abc import Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.models import Alert
-from app.schemas.risks import AlertPage, AlertRead, AlertStatus, AlertType
+from app.schemas.risks import AlertPage, AlertRead, AlertSeverityFilter, AlertStatus, AlertType
 from app.services.transaction_service import begin_write_transaction
 
 TRANSITIONS = {
@@ -19,7 +20,8 @@ class RiskError(Exception):
 
 
 def list_alerts(db: Session, *, limit: int, cursor: int | None,
-                status: AlertStatus | None, alert_type: AlertType | None) -> AlertPage:
+                status: AlertStatus | None, alert_type: AlertType | None,
+                severity: AlertSeverityFilter | None = None) -> AlertPage:
     query = select(Alert)
     if cursor is not None:
         query = query.where(Alert.alert_id < cursor)
@@ -27,15 +29,20 @@ def list_alerts(db: Session, *, limit: int, cursor: int | None,
         query = query.where(Alert.status == status)
     if alert_type is not None:
         query = query.where(Alert.alert_type == alert_type)
+    if severity is not None:
+        query = query.where(Alert.severity == severity)
     rows = list(db.scalars(query.order_by(Alert.alert_id.desc()).limit(limit + 1)))
     return AlertPage(items=[AlertRead.model_validate(row) for row in rows[:limit]],
                      next_cursor=rows[limit - 1].alert_id if len(rows) > limit else None)
 
 
-def update_alert(db: Session, alert_id: int, status: AlertStatus) -> AlertRead:
+def update_alert(db: Session, alert_id: int, status: AlertStatus, *,
+                 authorize: Callable[[], None] | None = None) -> AlertRead:
     # Serialize read/validate/write with the existing SQLite transaction strategy.
     try:
         begin_write_transaction(db)
+        if authorize is not None:
+            authorize()
         item = db.get(Alert, alert_id)
         if item is None:
             raise RiskError(404, 'alert_not_found', '找不到警示')

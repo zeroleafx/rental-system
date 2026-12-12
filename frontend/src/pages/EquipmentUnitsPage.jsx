@@ -3,7 +3,7 @@ import {
   UNIT_STATUSES, unitStatusLabel, listEquipmentUnits, getEquipmentUnit, listInspections,
   hasEquipmentPermission, statusChoices, mayRequestRelease, createEquipmentUnit,
   changeUnitStatus, createInspection, releaseEquipmentUnit, unitWriteBlocked, creationBlocked,
-  equipmentUnitErrorMessage,
+  equipmentUnitErrorMessage, formatTaipeiSeconds, retryInspection, canRetryInspection, inspectionRetryRequired,
 } from '../api/equipmentUnitsApi.js';
 import { PAGE_SIZE } from '../api/myBookingsApi.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
@@ -127,6 +127,14 @@ function UnitList({ identity }) {
   </>;
 }
 
+export function InspectionRetryNotice({ retryable, onRetry }) {
+  return <section className="booking-card">
+    <p className="booking-error" role="alert">原檢查尚待確認。其他器材寫入暫停；只可重送原內容及識別碼。</p>
+    <button type="button" className="booking-secondary" disabled={!retryable} onClick={onRetry}>安全重送原檢查</button>
+    {!retryable && <p>若已重新載入網頁、切換帳號或請求識別碼衝突，請由原操作者核對檢查歷史及維護週期；不要建立新的重複檢查。</p>}
+  </section>;
+}
+
 const initialInspection = { inspection_result: '', damage_level: '', rental_id: '', notes: '', usage_days_since_service: '' };
 function UnitDetail({ unitId, identity }) {
   const [params, setParams] = useState({ offset: 0, revision: 0 });
@@ -161,6 +169,8 @@ function UnitDetail({ unitId, identity }) {
   const latest = params.offset === 0 ? state.history?.[0] : null;
   const blocked = Boolean(unit && unitWriteBlocked(unit.unit_id));
   const usable = allowed && !busy && !blocked;
+  const retryRequired = Boolean(unit && inspectionRetryRequired(unit.unit_id));
+  const retryable = allowed && !busy && unit && canRetryInspection(unit.unit_id, identity);
   const releaseCandidate = mayRequestRelease(unit, latest);
   function load(offset = 0, preserveFeedback = false) {
     setTarget(''); setStatusConfirm(false); setReleaseConfirm(false);
@@ -170,7 +180,7 @@ function UnitDetail({ unitId, identity }) {
   }
   async function submit(event, action) {
     event.preventDefault();
-    if (!unit || !usable || busyRef.current) return;
+    if (!unit || busyRef.current || (action === 'retry' ? !retryable : !usable)) return;
     if (action === 'status' && (!statusConfirm || !statusChoices(unit.unit_status).includes(target))) return;
     if (action === 'release' && (!releaseConfirm || !releaseCandidate)) return;
     busyRef.current = true;
@@ -183,6 +193,9 @@ function UnitDetail({ unitId, identity }) {
       } else if (action === 'inspection') {
         await createInspection(unit, fields, identity);
         message = '後端確認檢查已記錄；檢查通過不代表已恢復出租。';
+      } else if (action === 'retry') {
+        await retryInspection(unitId, identity);
+        message = '後端已確認原檢查紀錄；請核對最新週期及歷史後再操作。';
       } else if (action === 'release') {
         await releaseEquipmentUnit(unit, latest, identity);
         message = '後端確認已恢復可供分配，實際可租仍須依時段檢查。';
@@ -194,7 +207,7 @@ function UnitDetail({ unitId, identity }) {
     } catch (error) {
       if (!mounted.current) return;
       setFeedback({ error });
-      setState({});
+      if (!inspectionRetryRequired(unit.unit_id)) setState({});
     } finally {
       busyRef.current = false;
       if (mounted.current) setBusy(false);
@@ -218,11 +231,14 @@ function UnitDetail({ unitId, identity }) {
           <div><dt>實體器材 ID</dt><dd>{unit.unit_id}</dd></div>
           <div><dt>器材型號 ID</dt><dd>{unit.equipment_id}</dd></div>
           <div><dt>目前狀態</dt><dd><span className="booking-status">{unitStatusLabel(unit.unit_status)}</span></dd></div>
+          <div><dt>維護週期</dt><dd>{unit.maintenance_cycle ?? '未提供'}</dd></div>
+          <div><dt>本次維護開始（UTC+8）</dt><dd>{unit.maintenance_started_at === null && unit.unit_status !== 'maintenance' ? '目前無維護' : formatTaipeiSeconds(unit.maintenance_started_at)}</dd></div>
         </dl>
         <p className="booking-muted">目前 API 未提供器材的維護開始時間或當前維護週期。檢查週期是否合法由後端最終判斷。</p>
       </section>
       <PermissionNotice identity={identity} allowed={allowed} />
-      {blocked && <p className="booking-error" role="alert">此器材有處理中或結果不明的寫入，請重新查詢核對，不要重送。</p>}
+      {retryRequired && <InspectionRetryNotice retryable={retryable} onRetry={e => submit(e, 'retry')} />}
+      {blocked && !retryRequired && <p className="booking-error" role="alert">此器材有處理中或結果不明的寫入，請重新查詢核對，不要重送。</p>}
       <section className="booking-card">
         <h2>變更實體器材狀態</h2>
         {unit.unit_status === 'retired' ? <p>已退役，不可重新啟用。</p> : <form onSubmit={e => submit(e, 'status')}>

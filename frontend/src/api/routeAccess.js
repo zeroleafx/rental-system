@@ -1,0 +1,30 @@
+import { managementIdentity } from './authApi.js';
+import { hasRiskPermission } from './risksApi.js';
+
+// Visibility only. Every protected backend operation still requires server authorization.
+export function routeAccess(session) {
+  const authenticated = session?.status === 'authenticated'
+    && ['local', 'django'].includes(session.mode)
+    && ['Customer', 'Admin', 'Owner'].includes(session.role)
+    && Array.isArray(session.permissions);
+  const identity = authenticated ? managementIdentity(session) : null;
+  const can = key => !!identity && (identity.role === 'Owner' || identity.permissions.includes(key));
+  return {
+    bookings: authenticated,
+    overview: !!identity,
+    adminBookings: can('view_rentals'),
+    units: can('view_products_inventory'),
+    risks: !!identity && hasRiskPermission(session),
+    permissions: !!identity && identity.role === 'Owner' && session.mode === 'local',
+  };
+}
+
+export function requiredAccess(hash) {
+  if (hash === '#account/permissions') return 'permissions';
+  if (hash === '#bookings' || hash.startsWith('#bookings/')) return 'bookings';
+  if (hash === '#admin/bookings' || hash.startsWith('#admin/bookings/')) return 'adminBookings';
+  if (hash === '#admin/units' || hash.startsWith('#admin/units/')) return 'units';
+  if (hash === '#admin/risks' || hash.startsWith('#admin/risks/')) return 'risks';
+  if (hash === '#admin' || hash.startsWith('#admin/')) return 'overview';
+  return null;
+}

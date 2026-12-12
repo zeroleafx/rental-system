@@ -28,6 +28,7 @@ class DatabaseTests(unittest.TestCase):
                 "equipment_units", "bookings", "rentals", "rental_events",
                 "inspections", "alerts", "payments",
                 "maintenance_records", "maintenance_policies",
+                "auth_sessions", "admin_permissions",
             })
             with engine.begin() as c:
                 c.execute(text("INSERT INTO roles (id, name) VALUES (1, 'staff')"))
@@ -293,7 +294,8 @@ def test_identity_downgrade_rejects_passwordless_users(tmp_path):
 
                 # 如果原本是 0005，
                 # 確認維護週期欄位沒有因降級失敗而消失
-                if original_revision in ("0005_maintenance_cycle", "0006_maintenance_records", "0007_hourly_rental_pricing"):
+                if original_revision in ("0005_maintenance_cycle", "0006_maintenance_records",
+                                         "0007_hourly_rental_pricing", "0009_admin_permissions", "0010_inspection_idempotency"):
 
                     unit_columns = {
                         column["name"]

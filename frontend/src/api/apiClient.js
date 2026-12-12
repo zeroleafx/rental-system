@@ -9,17 +9,17 @@ export class ApiError extends Error {
 }
 
 const knownRejections = new Map([
-  [401, new Set(['authentication_required'])],
+  [401, new Set(['authentication_required', 'invalid_credentials'])],
   [403, new Set(['permission_denied', 'account_inactive'])],
-  [404, new Set(['equipment_not_found'])],
-  [409, new Set(['insufficient_inventory', 'user_identity_conflict'])],
+  [404, new Set(['equipment_not_found', 'admin_not_found'])],
+  [409, new Set(['insufficient_inventory', 'user_identity_conflict', 'username_conflict'])],
   [422, new Set(['validation_error', 'invalid_quantity', 'invalid_rental_period',
     'rental_start_in_past', 'rental_hour_required', 'timezone_required', 'booking_amount_too_large'])],
   [503, new Set(['authentication_unavailable'])],
 ]);
 
 export async function requestJson(path, {
-  method = 'GET', body, signal, timeoutMs = 15000,
+  method = 'GET', body, signal, timeoutMs = 15000, authRequest = false, allowNoContent = false, idempotencyKey, inspectionCycle, inspectionActor,
 } = {}) {
   if (!path.startsWith('/api/') || path.includes('\\')) {
     throw new TypeError('Use a relative /api/ path.');
@@ -40,12 +40,17 @@ export async function requestJson(path, {
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',
-      headers: body === undefined
-        ? { Accept: 'application/json' }
-        : { Accept: 'application/json', 'Content-Type': 'application/json' },
+      headers: { Accept: 'application/json',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(authRequest ? { 'X-Auth-Request': '1' } : {}),
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+        ...(inspectionCycle !== undefined ? { 'X-Inspection-Cycle': String(inspectionCycle) } : {}),
+        ...(inspectionActor ? { 'X-Inspection-Actor': inspectionActor } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: controller.signal,
     });
+    if (allowNoContent && response.status === 204) return null;
+    if (allowNoContent && response.ok) throw new ApiError('invalid_response', { uncertain: writing });
     let data;
     try {
       data = await response.json();

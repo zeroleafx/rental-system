@@ -878,7 +878,7 @@ def test_empty_database_round_trip(
                 text("PRAGMA foreign_key_check")
             ).all()
 
-        assert revision == "0007_hourly_rental_pricing"
+        assert revision == "0010_inspection_idempotency"
         assert integrity == "ok"
         assert violations == []
 
@@ -912,5 +912,5 @@ def test_hourly_migration_preserves_legacy_amounts(legacy_database):
         command.downgrade(config, "0006_maintenance_records")
     with engine.connect() as c:
         assert c.scalar(text("SELECT rental_hours FROM rentals")) == 25
-        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0007_hourly_rental_pricing"
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0010_inspection_idempotency"
         assert c.exec_driver_sql("PRAGMA integrity_check").scalar_one() == "ok"

@@ -9,17 +9,17 @@ export default function AccountControls({ session, onRetry }) {
     return <div className="account-controls">
       <span className="account-identity"><strong>{session.username}</strong>
         <small>{roleLabels[session.role]}</small></span>
-      <a className="login" href={PROFILE_URL}>帳戶</a>
-      <a className="login" href={LOGOUT_URL}>登出</a>
+      <a className="login" href={session.mode === 'local' ? '#account' : PROFILE_URL}>帳戶</a>
+      <a className="login" href={session.mode === 'local' ? '#account' : LOGOUT_URL}>登出</a>
     </div>;
   }
   if (session.status === 'anonymous') {
-    return <a className="login" href={LOGIN_URL}>登入帳戶 <span aria-hidden="true">↗</span></a>;
+    return <a className="login" href={session.mode === 'local' ? '#account' : LOGIN_URL}>登入帳戶 <span aria-hidden="true">↗</span></a>;
   }
   if (session.status === 'inactive') {
     return <div className="account-controls">
       <small role="status">帳號已停用</small>
-      <a className="login" href={LOGOUT_URL}>登出</a>
+      <a className="login" href={session.mode === 'local' ? '#account' : LOGOUT_URL}>登出</a>
     </div>;
   }
   if (session.status === 'loading') {

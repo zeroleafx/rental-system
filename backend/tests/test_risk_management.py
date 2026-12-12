@@ -59,6 +59,7 @@ def test_permissions(setup, role, permissions, active, read, write):
     client, engine = setup
     with client(role, permissions, active) as c:
         assert c.get('/api/v1/alerts').status_code == read
+        assert c.get('/api/v1/alerts?severity=medium').status_code == read
         assert c.patch('/api/v1/alerts/1', json={'status':'resolved'}).status_code == write
     with Session(engine) as db:
         assert db.get(Alert, 1).status == ('resolved' if write == 200 else 'open')
@@ -80,11 +81,57 @@ def test_pagination(setup):
         assert page['next_cursor'] is None
 
 
-@pytest.mark.parametrize('query', ['limit=0','limit=101','cursor=0','status=unknown','alert_type=unknown'])
+@pytest.mark.parametrize('query', [
+    'limit=0', 'limit=101', 'cursor=0', 'status=unknown', 'alert_type=unknown',
+    'severity=unknown', 'severity=HIGH', 'severity=', 'severity=%20high', 'severity=__proto__',
+])
 def test_invalid_query(setup, query):
     client, _ = setup
     with client() as c:
         assert c.get('/api/v1/alerts?' + query).status_code == 422
+
+
+@pytest.mark.contract
+def test_severity_filter_before_pagination(setup):
+    client, engine = setup
+    with Session(engine) as db:
+        for i, kind, severity, status in [
+            (4, 'damage', 'high', 'open'),
+            (5, 'overdue', 'high', 'open'),
+            (6, 'damage', 'high', 'resolved'),
+            (7, 'damage', 'low', 'open'),
+            (8, 'damage', 'high', 'open'),
+            (9, 'damage', 'medium', 'open'),
+            (10, 'damage', 'legacy', 'open'),
+        ]:
+            db.add(Alert(alert_id=i, unit_id=1, alert_type=kind, severity=severity,
+                         status=status, message='test'))
+        db.commit()
+    with client(UserRole.ADMIN, ('view_risks',)) as c:
+        def get_page(query):
+            response = c.get('/api/v1/alerts?' + query)
+            assert response.status_code == 200
+            assert response.headers['cache-control'] == 'no-store'
+            return response.json()
+
+        filters = 'severity=high&alert_type=damage&status=open&limit=1'
+        page = get_page(filters)
+        assert [row['alert_id'] for row in page['items']] == [8]
+        assert page['next_cursor'] == 8
+        page = get_page(filters + '&cursor=8')
+        assert [row['alert_id'] for row in page['items']] == [4]
+        assert page['next_cursor'] is None
+        assert get_page(filters + '&cursor=4') == {'items': [], 'next_cursor': None}
+        assert [r['alert_id'] for r in get_page('severity=low')['items']] == [7]
+        assert [r['alert_id'] for r in get_page('severity=medium')['items']] == [9, 3, 2, 1]
+        assert get_page('severity=high&alert_type=service_due') == {'items': [], 'next_cursor': None}
+        # The optional filter must not hide legacy severities from old clients.
+        all_rows = get_page('')['items']
+        assert [r['alert_id'] for r in all_rows] == list(range(10, 0, -1))
+        assert all_rows[0]['severity'] == 'legacy'
+    with Session(engine) as db:
+        assert len(db.query(Alert).all()) == 10
+        assert db.get(Alert, 4).status == 'open'
 
 
 def test_transitions(setup):
