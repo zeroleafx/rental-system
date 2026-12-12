@@ -18,7 +18,7 @@ export default function EquipmentDetailPage({ equipmentId }) {
             <p className="equipment-category">{item.category}</p>
             <h1 id="equipment-detail-heading">{item.name}</h1>
             <p className="equipment-rate">
-              <span>每日租金</span>
+              <span>每日租金基準（按小時計費）</span>
               <strong>NT${formatRate.format(item.daily_rate)}</strong>
               <span>／日</span>
             </p>
@@ -26,7 +26,7 @@ export default function EquipmentDetailPage({ equipmentId }) {
             <p className="equipment-description">{equipmentDescription(item) || '目前沒有器材介紹。'}</p>
           </div>
         </div>
-        <EquipmentAvailability dailyRate={item.daily_rate} />
+        <EquipmentAvailability key={item.equipment_id} equipmentId={item.equipment_id} dailyRate={item.daily_rate} />
       </> : (
         <div className="equipment-directory-message">
           <h1 id="equipment-detail-heading">器材詳情</h1>

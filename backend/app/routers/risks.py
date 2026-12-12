@@ -1,96 +1,88 @@
-"""Router factory: requires the team's real admin dependency and approved policy.
-No default auth bypass, global exception handler, or automatic router registration.
-"""
-from collections.abc import Callable
-from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request
-from uuid import UUID
+"""Authenticated alert management, without a second inspection writer."""
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from app.auth import local
+from app.auth.dependencies import get_current_user, require_permission
+from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
-from app.schemas.risks import InspectionCreate, InspectionRead, AlertRead, AlertUpdate, AlertPage, AlertStatus, AlertType
-from app.services.risk_service import AlertPolicy, RiskError, create_inspection, list_alerts, page_alerts, update_alert
-
-
-def error(status: int, code: str, message: str, headers=None):
-    return JSONResponse(status_code=status, content={'error_code': code, 'message': message, 'details': {}}, headers={"Cache-Control": "no-store", **(headers or {})})
+from app.schemas.risks import AlertPage, AlertRead, AlertSeverityFilter, AlertStatus, AlertType, AlertUpdate
+from app.services.risk_events import scan_risks
+from app.services.risk_service import RiskError, list_alerts, update_alert
 
 
 class RisksRoute(APIRoute):
     def get_route_handler(self):
-        handle = super().get_route_handler()
+        handler = super().get_route_handler()
 
-        async def handler(request: Request):
+        async def handle(request: Request):
+            headers = {'Cache-Control': 'no-store'}
             try:
-                response = await handle(request)
-                response.headers["Cache-Control"] = "no-store"
+                response = await handler(request)
+                response.headers.update(headers)
                 return response
-            except RequestValidationError:
-                return error(422, 'validation_error', '輸入欄位格式不符')
-            except RiskError as exc:
-                return error(exc.status, exc.code, exc.message)
             except HTTPException as exc:
-                if exc.status_code == 401:
-                    return error(401, 'unauthenticated', '請先登入')
-                if exc.status_code == 403:
-                    return error(403, 'forbidden', '權限不足')
-                return error(exc.status_code, 'request_rejected', '請求遭拒絕')
+                if isinstance(exc.detail, dict) and 'error_code' in exc.detail:
+                    return JSONResponse(exc.detail, status_code=exc.status_code,
+                                        headers={**(exc.headers or {}), **headers})
+                raise
+            except RequestValidationError:
+                status, code, message = 422, 'validation_error', '輸入欄位格式不符'
+            except RiskError as exc:
+                status, code, message = exc.status, exc.code, exc.message
             except SQLAlchemyError:
-                return error(500, 'database_error', '資料庫操作失敗')
-        return handler
+                status, code, message = 503, 'database_unavailable', '資料庫操作失敗'
+            return JSONResponse({'error_code': code, 'message': message, 'details': {}},
+                                status_code=status, headers=headers)
+        return handle
 
 
-def require_risk_write_header(x_auth_request: str | None = Header(default=None)):
-    # Same candidate CSRF contract as main's auth.require_request_header.
-    if x_auth_request != '1':
-        raise HTTPException(403)
+router = APIRouter(prefix='/api/v1/alerts', tags=['risks'], route_class=RisksRoute,
+                   dependencies=[Depends(require_permission('view_risks'))])
 
 
-def create_risks_router(*, require_admin: Callable, policy: AlertPolicy, db_dependency: Callable = get_db,
-                        require_write_header: Callable = require_risk_write_header) -> APIRouter:
-    if not callable(require_admin) or not callable(require_write_header):
-        raise ValueError('必須提供小組正式管理員權限驗證函式')
-    router = APIRouter(prefix='/api/v1', tags=['risks'], route_class=RisksRoute,
-                       dependencies=[Depends(require_admin)])
+@router.get('', response_model=AlertPage)
+def get_alerts(db: Session = Depends(get_db), limit: int = Query(50, ge=1, le=100),
+               cursor: int | None = Query(None, ge=1, le=2**63-1),
+               status: AlertStatus | None = None, alert_type: AlertType | None = None,
+               severity: AlertSeverityFilter | None = None):
+    return list_alerts(db, limit=limit, cursor=cursor, status=status, alert_type=alert_type,
+                       severity=severity)
 
-    @router.post('/inspections', response_model=InspectionRead, status_code=201,
-                 dependencies=[Depends(require_write_header)])
-    def post_inspection(data: InspectionCreate, idempotency_key: UUID = Header(),
-                        db: Session = Depends(db_dependency)):
-        try:
-            item = create_inspection(db, data, policy, datetime.now(timezone.utc), str(idempotency_key))
-            response = InspectionRead.model_validate(item)
-            db.commit()
-            return response
-        except Exception:
-            db.rollback()
-            raise
 
-    @router.get('/alerts', response_model=list[AlertRead])
-    def get_alerts(db: Session = Depends(db_dependency)):
-        return [AlertRead.model_validate(item) for item in list_alerts(db, policy)]
+@router.patch('/{alert_id}', response_model=AlertRead,
+              dependencies=[Depends(require_permission('manage_risks'))])
+def patch_alert(data: AlertUpdate, request: Request, alert_id: int = Path(ge=1, le=2**63-1),
+                db: Session = Depends(get_db),
+                identity: AuthenticatedUser = Depends(get_current_user)):
+    def authorize():
+        # Local authorization must still hold after the write lock is acquired.
+        # External providers retain their existing request-time contract.
+        if identity.local_user_id is None:
+            return
+        row = local.session_account(db, request)
+        if row is None:
+            raise RiskError(401, 'authentication_required', '請先登入')
+        account, role_name = row
+        if not account.is_active:
+            raise RiskError(403, 'account_inactive', '此帳號已停用')
+        role = local.ROLE_NAMES.get(role_name)
+        if (account.id != identity.local_user_id or account.username != identity.username
+                or role != identity.role):
+            raise RiskError(403, 'permission_denied', '操作者身分已變更')
+        if role == UserRole.OWNER:
+            return
+        grants = local.effective_grants(local.stored_grants(db, account.id))
+        if role != UserRole.ADMIN or not {'view_risks', 'manage_risks'} <= grants:
+            raise RiskError(403, 'permission_denied', '您沒有執行此操作的權限')
 
-    @router.get('/alerts/page', response_model=AlertPage)
-    def get_alert_page(limit: int = Query(default=50, ge=1, le=100),
-                       before_id: int | None = Query(default=None, ge=1, le=2**63-1),
-                       alert_type: AlertType | None = None, status: AlertStatus | None = None,
-                       severity: str | None = Query(default=None, min_length=1, max_length=50),
-                       db: Session = Depends(db_dependency)):
-        rows, cursor = page_alerts(db, policy, limit=limit, before_id=before_id,
-                                   alert_type=alert_type, status=status, severity=severity)
-        return AlertPage(items=[AlertRead.model_validate(item) for item in rows], next_before_id=cursor)
+    return update_alert(db, alert_id, data.status, authorize=authorize)
 
-    @router.patch('/alerts/{alert_id}', response_model=AlertRead,
-                  dependencies=[Depends(require_write_header)])
-    def patch_alert(data: AlertUpdate, alert_id: int = Path(ge=1, le=2**63-1), db: Session = Depends(db_dependency)):
-        try:
-            response = AlertRead.model_validate(update_alert(db, alert_id, data, policy))
-            db.commit()
-            return response
-        except Exception:
-            db.rollback()
-            raise
-    return router
+
+@router.post('/scan', response_model=dict[str, int],
+             dependencies=[Depends(require_permission('manage_risks'))])
+def post_scan(db: Session = Depends(get_db)):
+    return scan_risks(db)
