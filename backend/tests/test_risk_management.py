@@ -60,7 +60,7 @@ def test_permissions(setup, role, permissions, active, read, write):
     with client(role, permissions, active) as c:
         assert c.get('/api/v1/alerts').status_code == read
         assert c.get('/api/v1/alerts?severity=medium').status_code == read
-        assert c.patch('/api/v1/alerts/1', json={'status':'resolved'}).status_code == write
+        assert c.patch('/api/v1/alerts/1', json={'status':'resolved','expected_status':'open'}).status_code == write
     with Session(engine) as db:
         assert db.get(Alert, 1).status == ('resolved' if write == 200 else 'open')
 
@@ -137,9 +137,12 @@ def test_severity_filter_before_pagination(setup):
 def test_transitions(setup):
     client, engine = setup
     with client() as c:
-        for status, expected in [('investigating',200),('open',409),('resolved',200),('resolved',200),('investigating',409)]:
-            assert c.patch('/api/v1/alerts/1', json={'status':status}).status_code == expected
-        assert c.patch('/api/v1/alerts/999', json={'status':'resolved'}).status_code == 404
+        for before, status, expected in [('open','investigating',200), ('open','resolved',409), ('investigating','open',409), ('investigating','resolved',200), ('resolved','resolved',200), ('resolved','investigating',409)]:
+            response = c.patch('/api/v1/alerts/1', json={'status':status, 'expected_status':before})
+            assert response.status_code == expected
+            if before == 'open' and status == 'resolved':
+                assert response.json()['error_code'] == 'alert_status_changed'
+        assert c.patch('/api/v1/alerts/999', json={'status':'resolved','expected_status':'open'}).status_code == 404
         assert c.patch('/api/v1/alerts/2', json={'status':'resolved','unit_id':2}).status_code == 422
         assert c.post('/api/v1/inspections', json={}).status_code == 404
     with Session(engine) as db:

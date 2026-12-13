@@ -181,12 +181,12 @@ test('forbidden mutations never fetch or lock', async t => {
   assert.equal(spy.mock.callCount(), 0);
   assert.equal(riskWriteBlocked('scan'), false);
 });
-test('alert update sends only status, retains definite rejection, locks malformed success', async t => {
+test('alert update sends status and expected status, retains definite rejection, locks malformed success', async t => {
   const a = alert(31);
   const spy = t.mock.method(globalThis, 'fetch', async (path, options) => {
     assert.equal(path, '/api/v1/alerts/31');
     assert.equal(options.method, 'PATCH');
-    assert.deepEqual(JSON.parse(options.body), { status: 'resolved' });
+    assert.deepEqual(JSON.parse(options.body), { status: 'resolved', expected_status: 'open' });
     return json(alert(31, 'resolved'));
   });
   assert.deepEqual(await updateAlert(a, 'resolved', manager), alert(31, 'resolved'));

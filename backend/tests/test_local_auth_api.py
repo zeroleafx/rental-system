@@ -384,3 +384,15 @@ def test_local_inspection_replay_rechecks_grants_and_origin(setup, monkeypatch):
     with Session(engine) as db:
         assert len(db.scalars(select(Inspection)).all()) == 1
         assert len(db.scalars(select(Alert)).all()) == 1
+
+
+@pytest.mark.security
+def test_logout_accepts_loopback_alias(setup, monkeypatch):
+    client, _ = setup
+    monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", "http://127.0.0.1:5173")
+    headers = {"X-Auth-Request": "1", "Origin": "http://localhost:5173"}
+    assert post(client, "/register", CREDENTIALS, headers).status_code == 201
+    assert post(client, "/login", CREDENTIALS, headers).status_code == 200
+    assert post(client, "/logout", headers={**headers, "Origin": "http://localhost:5174"}).status_code == 403
+    assert post(client, "/logout", headers=headers).status_code == 204
+    assert client.get(AUTH + "/me").status_code == 401

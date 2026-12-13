@@ -37,7 +37,7 @@ def list_alerts(db: Session, *, limit: int, cursor: int | None,
 
 
 def update_alert(db: Session, alert_id: int, status: AlertStatus, *,
-                 authorize: Callable[[], None] | None = None) -> AlertRead:
+                 expected_status: AlertStatus, authorize: Callable[[], None] | None = None) -> AlertRead:
     # Serialize read/validate/write with the existing SQLite transaction strategy.
     try:
         begin_write_transaction(db)
@@ -46,6 +46,8 @@ def update_alert(db: Session, alert_id: int, status: AlertStatus, *,
         item = db.get(Alert, alert_id)
         if item is None:
             raise RiskError(404, 'alert_not_found', '找不到警示')
+        if item.status != expected_status:
+            raise RiskError(409, "alert_status_changed", "警示狀態已變更，請重新載入")
         if status != item.status and status not in TRANSITIONS[item.status]:
             raise RiskError(409, 'invalid_status_transition', '不允許此警示狀態轉換')
         item.status = status

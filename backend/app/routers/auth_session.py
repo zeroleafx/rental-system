@@ -74,7 +74,7 @@ def require_local_write(request: Request) -> str:
     origin = local.configured_origin()
     supplied_origins = request.headers.getlist("origin")
     if (request.headers.getlist("x-auth-request") != ["1"]
-            or (supplied_origins and supplied_origins != [origin])):
+            or (supplied_origins and not local.matches_browser_origin(origin, supplied_origins))):
         raise auth_error(403, "permission_denied", "無法驗證操作來源")
     # Non-browser clients can omit Origin but must send the custom header.
     return origin

@@ -108,7 +108,7 @@ class LocalAuthProvider(AuthProvider):
         if not local.request_token(request):
             return None
         if request.method not in ("GET", "HEAD", "OPTIONS"):
-            if request.headers.getlist("origin") != [self.browser_origin]:
+            if not local.matches_browser_origin(self.browser_origin, request.headers.getlist("origin")):
                 raise AuthenticationOriginError()
         try:
             # Use a short independent read session; rental writes must start

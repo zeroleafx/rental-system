@@ -254,3 +254,21 @@ Phase 10.3–10.7 參考 feature/risks 基準 744d1d4 的規則與服務，調�
 風險現行程式位置：backend/app/routers/risks.py、maintenance_risks.py；schemas/risks.py、maintenance_risks.py；services/risk_rules.py、risk_service.py、risk_events.py、maintenance_risk_service.py；tests/test_risk_management.py、test_risk_events.py、test_maintenance_risks.py；frontend/src/pages/RisksPage.jsx、api/risksApi.js。
 
 本文件不改動業務程式、資料庫或 CI；所有未完成的契約應由整合後的實作與測試更新，不能以文件取代驗證。
+
+## 本機展示帳號與模擬付款
+
+啟動本機 Compose 後，在專案根目錄執行以下指令。管理員密碼由終端機互動輸入，
+公開註冊仍只會建立顧客帳號。測試管理員具有全部管理操作授權，限使用於測試 SQLite。
+
+```sh
+docker compose exec -e RENTAL_ENABLE_DEV_TOOLS=1 backend python -m app.dev_tools create-admin demo_admin
+```
+
+先用顧客帳號建立一筆待付款預約。取得「我的預約」中的預約 ID，並在付款期限內執行：
+
+```sh
+docker compose exec -e RENTAL_ENABLE_DEV_TOOLS=1 backend python -m app.dev_tools simulate-payment 123
+```
+
+把 123 換成預約 ID。此指令透過既有付款確認服務更新訂單，重送同一筆會沿用同一個測試付款識別碼。
+測試付款標記為 `local_demo`。管理員可在預約管理頁繼續測借出、歸還及器材檢查。

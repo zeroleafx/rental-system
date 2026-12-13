@@ -1701,3 +1701,26 @@ def test_concurrent_duplicate_checkout(
     ]
 
     assert count_checkout_events(engine) == 2
+
+
+def test_local_demo_tools_create_admin_and_confirm_payment(engine, monkeypatch):
+    from app import dev_tools
+    from app.auth import local
+
+    monkeypatch.setattr(dev_tools, "SessionLocal", lambda: Session(engine))
+    monkeypatch.setattr(local, "hash_password", lambda password: "test-hash")
+    admin_id = dev_tools.create_admin("demo_admin", "example-password")
+    with pytest.raises(ValueError, match="帳號已存在"):
+        dev_tools.create_admin("demo_admin", "another-password")
+    with Session(engine) as db:
+        admin = db.get(User, admin_id)
+        assert db.get(Role, admin.role_id).name == "admin"
+        assert local.stored_grants(db, admin_id) == local.PERMISSION_KEYS
+
+    booking = make_booking(engine)
+    dev_tools.simulate_payment(booking.booking_id)
+    dev_tools.simulate_payment(booking.booking_id)
+    with Session(engine) as db:
+        assert db.get(Booking, booking.booking_id).status == "confirmed"
+        payment = db.scalars(select(Payment).where(Payment.booking_id == booking.booking_id)).one()
+        assert (payment.provider, payment.status) == ("local_demo", "paid")

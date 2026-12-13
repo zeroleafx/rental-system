@@ -15,7 +15,7 @@ def concurrency_setup(request):
     return request.getfixturevalue("auth_setup")
 
 
-@pytest.mark.parametrize('first,second,expected', [('resolved','investigating',409),('investigating','resolved',200),('resolved','resolved',200)])
+@pytest.mark.parametrize('first,second,expected', [('resolved','investigating',409),('investigating','resolved',409),('resolved','resolved',409)])
 def test_state(setup,monkeypatch,first,second,expected):
     _,engine=setup
     with Session(engine) as db:
@@ -41,7 +41,7 @@ def test_state(setup,monkeypatch,first,second,expected):
     def run(status):
         with Session(engine) as db:
             try:
-                return risk_service.update_alert(db,1,status).status
+                return risk_service.update_alert(db,1,status,expected_status='open').status
             except risk_service.RiskError as e:
                 return e.status
     with ThreadPoolExecutor(2) as pool:
@@ -53,7 +53,7 @@ def test_state(setup,monkeypatch,first,second,expected):
         assert a.result(5)==first
         assert b.result(5)==(second if expected==200 else expected)
     with Session(engine) as db:
-        assert db.get(Alert,1).status=='resolved'
+        assert db.get(Alert,1).status==first
 
 @pytest.mark.parametrize('change',['revoke','logout'])
 def test_auth_race(setup,monkeypatch,change):
@@ -79,7 +79,7 @@ def test_auth_race(setup,monkeypatch,change):
     with TestClient(app) as a, TestClient(app) as b, ThreadPoolExecutor(1) as pool:
         a.cookies.set(local.COOKIE_NAME,admin)
         b.cookies.set(local.COOKIE_NAME,owner if change=='revoke' else admin)
-        future=pool.submit(a.patch,'/api/v1/alerts/1',json={'status':'resolved'},headers=HEADERS)
+        future=pool.submit(a.patch,'/api/v1/alerts/1',json={'status':'resolved','expected_status':'open'},headers=HEADERS)
         try:
             assert ready.wait(5)
             response=b.put(AUTH+'/admin-permissions/11',json={'permissions':['view_risks']},headers=HEADERS) if change=='revoke' else b.post(AUTH+'/logout',headers=HEADERS)

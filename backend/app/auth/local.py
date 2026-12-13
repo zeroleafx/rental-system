@@ -57,6 +57,18 @@ def configured_origin():
     return value
 
 
+def matches_browser_origin(configured: str, supplied: list[str]) -> bool:
+    if supplied == [configured]:
+        return True
+    origin = urlsplit(configured)
+    # Only the usual development host aliases on the configured HTTP port.
+    loopback_hosts = {"localhost", "127.0.0.1"}
+    if origin.scheme != "http" or origin.hostname not in loopback_hosts:
+        return False
+    port = f":{origin.port}" if origin.port not in (None, 80) else ""
+    return any(supplied == [f"http://{host}{port}"] for host in loopback_hosts)
+
+
 def password_digest(password: str, salt: bytes) -> str:
     return hashlib.scrypt(
         password.encode("utf-8"), salt=salt, n=2**17, r=8, p=1, maxmem=256 * 1024**2

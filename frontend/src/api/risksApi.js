@@ -164,7 +164,7 @@ const pending = new Set(), uncertain = new Set();
 export const riskWriteBlocked = key => pending.has(key) || uncertain.has(key);
 const definite = {
   404: ['alert_not_found', 'equipment_category_not_found', 'equipment_unit_not_found'],
-  409: ['invalid_status_transition', 'maintenance_record_conflict', 'maintenance_record_not_allowed',
+  409: ['alert_status_changed', 'invalid_status_transition', 'maintenance_record_conflict', 'maintenance_record_not_allowed',
     'invalid_service_time', 'user_identity_conflict'],
   422: ['validation_error', 'invalid_service_time'],
 };
@@ -191,7 +191,7 @@ async function write(key, session, action, path, options, validate) {
 export async function updateAlert(row, status, session) {
   if (!alertValid(row) || !alertChoices(row.status).includes(status)) throw new ApiError('invalid_status_transition');
   return write('alert:' + row.alert_id, session, 'manage', base + '/alerts/' + row.alert_id,
-    { method: 'PATCH', body: { status } }, result => alertValid(result) && result.alert_id === row.alert_id
+    { method: 'PATCH', body: { status, expected_status: row.status } }, result => alertValid(result) && result.alert_id === row.alert_id
     && result.status === status && result.unit_id === row.unit_id && result.rental_id === row.rental_id
     && result.alert_type === row.alert_type);
 }
@@ -242,6 +242,7 @@ export function riskErrorMessage(error) {
       : '後端拒絕：保養完成時間必須不早於本次維護開始，且不得晚於伺服器現在時間。',
     maintenance_reference_changed: '器材維護週期或狀態已有變動，請重新確認資料。',
     maintenance_reference_too_early: '伺服器時間尚未達本次維護開始後的有效整秒，請稍後再取得時間。',
+    alert_status_changed: '警示已被更新，請重新整理警示列表後再操作。',
     invalid_status_transition: '此警示狀態不能進行這項變更，請重新查詢。',
     alert_not_found: '找不到指定警示。',
     equipment_category_not_found: '找不到指定器材分類。',

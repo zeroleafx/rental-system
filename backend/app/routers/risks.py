@@ -79,7 +79,7 @@ def patch_alert(data: AlertUpdate, request: Request, alert_id: int = Path(ge=1, 
         if role != UserRole.ADMIN or not {'view_risks', 'manage_risks'} <= grants:
             raise RiskError(403, 'permission_denied', '您沒有執行此操作的權限')
 
-    return update_alert(db, alert_id, data.status, authorize=authorize)
+    return update_alert(db, alert_id, data.status, expected_status=data.expected_status, authorize=authorize)
 
 
 @router.post('/scan', response_model=dict[str, int],

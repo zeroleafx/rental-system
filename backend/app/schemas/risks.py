@@ -30,6 +30,7 @@ class AlertRead(BaseModel):
 class AlertUpdate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     status: AlertStatus
+    expected_status: AlertStatus
 
 
 class AlertPage(BaseModel):
