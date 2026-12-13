@@ -24,7 +24,7 @@ test('mode unavailable refuses fallback', async t => {
 });
 
 test('login and registration post same-origin credentials only, with explicit header', async t => {
-  const pwd = 'synthetic-password';
+  const pwd = 'synthetic-pass';
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, calls++ === 0 ? '/api/v1/auth/login' : '/api/v1/auth/register');
@@ -36,7 +36,7 @@ test('login and registration post same-origin credentials only, with explicit he
   });
   assert.equal(await loginLocal(' customer_a ', pwd), undefined);
   assert.equal(await registerLocal('customer_a', pwd), undefined);
-  await assert.rejects(registerLocal('bad name', pwd), { code: 'validation_error' });
+  await assert.rejects(registerLocal('ab', pwd), { code: 'validation_error' });
   assert.equal(calls, 2);
 });
 

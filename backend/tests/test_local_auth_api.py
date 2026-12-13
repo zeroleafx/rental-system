@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 AUTH = "/api/v1/auth"
 ORIGIN = "http://localhost:5173"
 HEADERS = {"X-Auth-Request": "1", "Origin": ORIGIN}
-CREDENTIALS = {"username": "customer_a", "password": "example-test-only-password"}
+CREDENTIALS = {"username": "customer_a", "password": "example-test-123"}
 
 
 @pytest.fixture
@@ -396,3 +396,23 @@ def test_logout_accepts_loopback_alias(setup, monkeypatch):
     assert post(client, "/logout", headers={**headers, "Origin": "http://localhost:5174"}).status_code == 403
     assert post(client, "/logout", headers=headers).status_code == 204
     assert client.get(AUTH + "/me").status_code == 401
+
+
+@pytest.mark.parametrize("length, status", [(7, 422), (8, 201), (16, 201), (17, 422)])
+def test_registration_password_length(setup, length, status):
+    client, _ = setup
+    response = post(client, "/register", {"username": "length_test", "password": "a" * length})
+    assert response.status_code == status
+    if status == 422:
+        assert response.json()["error_code"] == "invalid_password_length"
+
+
+def test_registration_allows_unicode_and_checks_duplicate_username(setup):
+    client, _ = setup
+    name = "攝影 會員📷"
+    assert post(client, "/check-username", {"username": name}).json() == {"available": True}
+    credentials = {"username": name, "password": "demo-pass8"}
+    assert post(client, "/register", credentials).status_code == 201
+    assert post(client, "/check-username", {"username": name}).json() == {"available": False}
+    assert post(client, "/register", credentials).status_code == 409
+    assert post(client, "/login", credentials).status_code == 200

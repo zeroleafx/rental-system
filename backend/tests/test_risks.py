@@ -852,11 +852,11 @@ def test_main_cookie_auth_integration(env, monkeypatch):
     }
     credentials = {
         "username": "risk_test_user",
-        "password": "example-test-only-password",
+        "password": "example-test-123",
     }
     customer = {
         "username": "risk_test_customer",
-        "password": "example-customer-test-only",
+        "password": "customer-demo-12",
     }
 
     def assert_denied(client, status, alert_id=1):

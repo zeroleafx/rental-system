@@ -1711,7 +1711,7 @@ def test_local_demo_tools_create_admin_and_confirm_payment(engine, monkeypatch):
     monkeypatch.setattr(local, "hash_password", lambda password: "test-hash")
     admin_id = dev_tools.create_admin("demo_admin", "example-password")
     with pytest.raises(ValueError, match="帳號已存在"):
-        dev_tools.create_admin("demo_admin", "another-password")
+        dev_tools.create_admin("demo_admin", "another-pass")
     with Session(engine) as db:
         admin = db.get(User, admin_id)
         assert db.get(Role, admin.role_id).name == "admin"

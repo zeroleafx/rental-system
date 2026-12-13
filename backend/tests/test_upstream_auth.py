@@ -12,7 +12,7 @@ from app.models import AuthSession, User
 
 AUTH = "/api/v1/auth"
 HEADERS = {"X-Auth-Request": "1", "Origin": "http://localhost:5173"}
-CREDENTIALS = {"username": "customer_a", "password": "example-test-only-password"}
+CREDENTIALS = {"username": "customer_a", "password": "example-test-123"}
 
 
 @pytest.mark.security

@@ -19,8 +19,8 @@ from app.services.transaction_service import begin_write_transaction
 def create_admin(username: str, password: str) -> int:
     if not re.fullmatch(r"[A-Za-z0-9_.-]{3,100}", username):
         raise ValueError("帳號須為 3～100 個英數字或 ._-")
-    if not 12 <= len(password) <= 128:
-        raise ValueError("密碼須為 12～128 字元")
+    if not 8 <= len(password) <= 16:
+        raise ValueError("密碼須為 8～16 字元")
     encoded = local.hash_password(password)
     with SessionLocal() as db:
         begin_write_transaction(db)
