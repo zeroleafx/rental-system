@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
+import { routeAccess, requiredAccess } from '../src/api/routeAccess.js';
+
+const session = (role, permissions = [], mode = 'local') => ({ status: 'authenticated', mode, role, permissions, username: 'demo' });
+const options = ['overview', 'adminBookings', 'units', 'risks', 'permissions'];
+test('all management routes require their corresponding grants', () => {
+  for (const mode of ['local', 'django']) {
+    for (const status of ['anonymous', 'loading', 'inactive', 'unavailable']) {
+      const access = routeAccess({ mode, status, role: 'Owner', permissions: [] });
+      for (const key of [...options, 'bookings']) assert.equal(access[key], false);
+    }
+    const customer = routeAccess(session('Customer', ['view_rentals', 'view_products_inventory', 'view_risks'], mode));
+    assert.equal(customer.bookings, true);
+    for (const key of options) assert.equal(customer[key], false);
+    const admin = routeAccess(session('Admin', [], mode));
+    assert.equal(admin.overview, true);
+    for (const key of options.slice(1)) assert.equal(admin[key], false);
+    for (const [grant, key] of [['view_rentals','adminBookings'],['view_products_inventory','units'],['view_risks','risks']]) {
+      const limited = routeAccess(session('Admin', [grant], mode));
+      for (const other of options.slice(1)) assert.equal(limited[other], other === key);
+    }
+    const owner = routeAccess(session('Owner', [], mode));
+    for (const key of options) assert.equal(owner[key], key !== 'permissions' || mode === 'local');
+    const orphan = routeAccess(session('Admin', ['checkout_rentals','update_equipment','manage_risks'], mode));
+    for (const key of options.slice(1)) assert.equal(orphan[key], false);
+  }
+  for (const [hash,key] of [
+    ['#admin','overview'],['#admin/bookings','adminBookings'],['#admin/bookings/1','adminBookings'],
+    ['#admin/units','units'],['#admin/units/1','units'],['#admin/risks','risks'],
+    ['#admin/risks/units','risks'],['#admin/risks/units/1','risks'],['#admin/risks/policies','risks'],
+    ['#account/permissions','permissions'],['#bookings/1','bookings'],['#admin/unknown','overview'],
+    ['#equipment/1',null],['#account',null],['#',null],
+  ]) assert.equal(requiredAccess(hash),key);
+});
+
+test('rendered navigation, management links, and denial messages match verified permissions', async () => {
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom' });
+  try {
+    const { Navigation, ManagementEntries, RestrictedPage } = await vite.ssrLoadModule('/src/pages/RouteAccess.jsx');
+    const render = (C, props) => renderToStaticMarkup(React.createElement(C, props));
+    for (const s of [session('Customer'), { status:'anonymous', mode:'local' }, {status:'loading'}, {status:'inactive'}, {status:'unavailable'}]) {
+      const nav = render(Navigation, {view:'admin',access:routeAccess(s)});
+      assert.doesNotMatch(nav, /href="#admin"/);
+      assert.match(nav, /瀏覽器材/);
+    }
+    const admin = routeAccess(session('Admin',['view_rentals']));
+    assert.match(render(Navigation,{view:'admin',access:admin}), /管理概覽/);
+    const entries = render(ManagementEntries,{access:admin});
+    assert.match(entries,/href="#admin\/bookings"/);
+    assert.doesNotMatch(entries, /#admin\/units|#admin\/risks|#account\/permissions/);
+    assert.match(render(ManagementEntries,{access:routeAccess(session('Admin'))}),/尚未獲授權/);
+    for (const href of ['#admin/bookings','#admin/units','#admin/risks','#account/permissions'])
+      assert.ok(render(ManagementEntries,{access:routeAccess(session('Owner'))}).includes(href));
+    const denied = render(RestrictedPage,{session:session('Customer'),accountLink:'#account'});
+    assert.match(denied,/沒有存取權限/);
+    assert.doesNotMatch(denied,/前往登入|href="#account"/);
+    assert.match(render(RestrictedPage,{session:{status:'anonymous'},accountLink:'#account'}),/前往登入/);
+    assert.match(render(RestrictedPage,{session:{status:'inactive'}}),/帳號已停用/);
+    assert.match(render(RestrictedPage,{session:{status:'unavailable'}}),/重新驗證/);
+    assert.match(render(RestrictedPage,{session:{status:'loading'}}),/正在確認登入/);
+  } finally { await vite.close(); }
+});

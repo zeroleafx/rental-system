@@ -1,0 +1,13 @@
+{% extends "accounts/base.html" %}
+{% block title %}網站設定 - OrderSys{% endblock %}
+{% block content %}
+<h1>網站設定</h1>
+<p>清除後，網站會登出並回到 Google Sheets setup 頁面。使用者資料不會刪除。</p>
+{% if error %}<p role="alert" style="color:#a21d2b">{{ error }}</p>{% endif %}
+<form method="post">
+  {% csrf_token %}
+  <label for="password">重新輸入目前 Owner 密碼</label><br>
+  <input id="password" name="password" type="password" autocomplete="current-password" required>
+  <button type="submit">清除 JSON 與 Sheet ID 設定</button>
+</form>
+{% endblock %}

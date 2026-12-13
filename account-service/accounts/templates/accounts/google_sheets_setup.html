@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OrderSys 網站設定</title>
+  <style>
+    body { font: 16px/1.65 Arial, sans-serif; background: #f4f6f9; color: #263445; margin: 0; }
+    main { max-width: 760px; margin: 36px auto; padding: 28px; background: white; border-radius: 8px; }
+    label { display: block; margin: 16px 0 6px; font-weight: bold; }
+    input { box-sizing: border-box; width: 100%; padding: 10px; }
+    button { margin-top: 20px; padding: 10px 18px; background: #263445; color: white; border: 0; border-radius: 4px; cursor: pointer; }
+    code { overflow-wrap: anywhere; background: #f1f3f5; padding: 2px 4px; }
+    .error { color: #a21d2b; } .success { color: #176b3a; }
+    section { border-top: 1px solid #ddd; margin-top: 28px; padding-top: 12px; }
+  </style>
+</head>
+<body><main>
+  <h1>網站資料庫設定</h1>
+  <p>系統需要一個 Google service account JSON 金鑰，以及一份 Google 試算表的 ID，才能讀寫網站資料。</p>
+  <p>如果你不是網站擁有者，請聯絡網站所在的組織並重新設定後台。</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if success %}<p class="success">{{ success }}</p>{% endif %}
+
+  <section>
+    <h2>方法一：已有 JSON 和試算表 ID</h2>
+    <p>如果你手邊已經有 Google service account 的 JSON 檔，以及 Google 試算表 ID，直接在這裡選檔、貼上 ID，再按「測試連線並儲存」。</p>
+    {% if not configured %}
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      <label for="setup_token">Setup token</label>
+      <input id="setup_token" name="setup_token" type="password" autocomplete="off" required>
+      <small>在啟動網站的 PowerShell 後台輸入 <code>$env:ORDERSYS_SETUP_TOKEN = 你自訂的號碼</code>，並填入上方欄位。這是為了避免陌生訪客把網站連到他自己的試算表。</small>
+      <label for="service_account">選擇 service account JSON 檔</label>
+      <input id="service_account" name="service_account" type="file" accept=".json,application/json" required>
+      <label for="spreadsheet_id">貼上 Google 試算表 ID</label>
+      <input id="spreadsheet_id" name="spreadsheet_id" autocomplete="off" required>
+      <button type="submit">測試連線並儲存</button>
+    </form>
+    {% else %}
+      <p>目前已完成設定。若要重新設定，請由 Owner Dashboard 的「網站設定」清除設定。</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <h2>方法二：還沒有 JSON 或試算表 ID</h2>
+    <p>照下面順序操作。JSON 是 Google 給網站使用的登入金鑰；試算表 ID 是要讓網站讀寫的那份表格。</p>
+    <ol>
+      <li>登入 <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a>，注意<u>不需要</u>使用體驗版或付費版。</li>
+      <li>點選左上的「選取專案」，並新增專案（專案名稱只能使用英文字母和數字）</li>
+      <li>再次點選左上的「選取專案」→「近期專案」，選擇剛才建立的那個專案。</li>
+      <li>在上方搜尋欄輸入「Google Sheets API」並啟用。</li>
+      <li>開啟左上角導覽選單，到「IAM 與管理」→「服務帳戶」→「建立服務帳戶」。名稱隨意，其他欄位可用預設值。</li>
+      <li>打開剛建立的服務帳戶(點擊該電子郵件)，到「金鑰」→「新增金鑰(新增鍵)」→「建立新的金鑰」→ 選「JSON」。Google 會下載一個 <code>.json</code> 檔，請妥善保管，不要寄給別人或上傳到公開網站。</li>
+      <li>用 <a href="https://sheets.google.com/" target="_blank" rel="noopener">Google &#x8A66;&#x7B97;&#x8868;</a> 建立全新的空白表格。網址會像 <code>https://docs.google.com/spreadsheets/d/這一段是ID/edit</code>；複製 <code>/d/</code> 和下一個 <code>/</code> 中間那段亂碼，那就是試算表 ID。</li>
+      <li>回到剛才下載的 JSON 檔，用文字編輯器打開，找到 <code>client_email</code> 的值並複製。按「共用」，貼上這個 email，權限選「編輯者」，再按「傳送」。</li>
+      <li>把 JSON 檔和試算表 ID 填入方法一的表格，並輸入Setup token。</li>
+    </ol>
+    <p>提醒：只把表格分享給 JSON 裡的 <code>client_email</code>；不要把 JSON 金鑰放進程式碼、GitHub 或網站公開檔案。</p>
+  </section>
+</main></body></html>

@@ -1,0 +1,97 @@
+"""Operator-only commands for a local demo database."""
+
+import argparse
+import os
+import re
+from getpass import getpass
+from urllib.parse import urlsplit
+
+from sqlalchemy import select
+
+from app.auth import local
+from app.database import SessionLocal
+from app.models import AdminPermission, Booking, Payment, Role, User
+from app.services.payment_confirmation_service import confirm_booking_payment
+from app.services.rental_service import BookingServiceError
+from app.services.transaction_service import begin_write_transaction
+
+
+def create_admin(username: str, password: str) -> int:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,100}", username):
+        raise ValueError("帳號須為 3～100 個英數字或 ._-")
+    if not 12 <= len(password) <= 128:
+        raise ValueError("密碼須為 12～128 字元")
+    encoded = local.hash_password(password)
+    with SessionLocal() as db:
+        begin_write_transaction(db)
+        if db.scalar(select(User.id).where(User.username == username)) is not None:
+            raise ValueError("帳號已存在，請使用新帳號名稱")
+        role = db.scalar(select(Role).where(Role.name == "admin"))
+        if role is None:
+            role = Role(name="admin")
+            db.add(role)
+            db.flush()
+        user = User(username=username, password_hash=encoded, role_id=role.id, is_active=True)
+        db.add(user)
+        db.flush()
+        user_id = user.id
+        db.add_all(
+            AdminPermission(user_id=user_id, permission_key=key)
+            for key in sorted(local.PERMISSION_KEYS)
+        )
+        db.commit()
+        return user_id
+
+
+def simulate_payment(booking_id: int) -> None:
+    reference = f"LOCAL-DEMO-{booking_id}"
+    with SessionLocal() as db:
+        begin_write_transaction(db)
+        booking = db.get(Booking, booking_id)
+        if booking is None:
+            raise ValueError("找不到指定的預約單")
+        payment = db.scalar(select(Payment).where(Payment.merchant_trade_no == reference))
+        if payment is None:
+            if booking.status != "pending_payment":
+                raise ValueError("只有待付款的預約可以建立測試付款")
+            if db.scalar(select(Payment.payment_id).where(Payment.booking_id == booking_id).limit(1)):
+                raise ValueError("此預約已有付款紀錄")
+            payment = Payment(booking_id=booking_id, provider="local_demo",
+                              merchant_trade_no=reference, amount=booking.total_amount)
+            db.add(payment)
+            db.flush()
+        elif payment.booking_id != booking_id or payment.provider != "local_demo":
+            raise ValueError("測試付款識別碼已被使用")
+        payment_id, amount = payment.payment_id, booking.total_amount
+        db.commit()
+        confirm_booking_payment(db, booking_id, payment_id, amount, reference)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    admin = commands.add_parser("create-admin")
+    admin.add_argument("username")
+    payment = commands.add_parser("simulate-payment")
+    payment.add_argument("booking_id", type=int)
+    args = parser.parse_args()
+
+    try:
+        origin = urlsplit(local.configured_origin())
+        if (os.getenv("RENTAL_ENABLE_DEV_TOOLS") != "1" or origin.scheme != "http"
+                or origin.hostname not in {"127.0.0.1", "localhost", "::1"}):
+            raise ValueError("僅可在明確啟用的本機 HTTP 測試環境執行")
+        if args.command == "create-admin":
+            password = getpass("測試管理員密碼：")
+            if password != getpass("再次輸入密碼："):
+                raise ValueError("兩次輸入的密碼不一致")
+            print(f"已建立測試管理員 #{create_admin(args.username, password)}")
+        else:
+            simulate_payment(args.booking_id)
+            print(f"預約 #{args.booking_id} 的測試付款已確認")
+    except (ValueError, BookingServiceError, local.LocalAuthUnavailable) as exc:
+        parser.exit(1, f"{exc or '本機登入環境不可用'}\n")
+
+
+if __name__ == "__main__":
+    main()

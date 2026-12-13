@@ -1,5 +1,7 @@
 """Risk rules independent from persistence; provisional risk ranking is explicit."""
 from datetime import datetime, timezone
+from dataclasses import dataclass
+from typing import Literal
 
 
 def to_utc(value: datetime) -> datetime:
@@ -28,9 +30,6 @@ def requires_manual_inspection(damage_level: int) -> bool:
     validate_inspection_values(damage_level, 0)
     return damage_level >= 2
 
-
-from dataclasses import dataclass
-from typing import Literal
 
 
 @dataclass(frozen=True)

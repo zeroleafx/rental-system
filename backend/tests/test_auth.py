@@ -1,61 +1,204 @@
-import subprocess
-import sys
 
 import pytest
+
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
-from app.database import get_db, make_engine
-from app.main import app
-from app.models import AuthSession, User
+from app.auth.dependencies import (
+    get_current_user,
+    require_permission,
+    require_roles,
+)
+from app.auth.provider import AuthProvider, get_auth_provider
+from app.auth.schemas import AuthenticatedUser, UserRole
 
-AUTH = "/api/v1/auth"
-HEADERS = {"X-Auth-Request": "1"}
-CREDENTIALS = {"username": "customer_a", "password": "example-test-only-password"}
+
+class MockAuthProvider(AuthProvider):
+
+    def __init__(self, user):
+        self.user = user
+
+    def authenticate(self, request):
+        return self.user
+
+
+def make_user(
+    role=UserRole.CUSTOMER,
+    is_active=True,
+    permissions=None,
+):
+    return AuthenticatedUser(
+        external_user_id="test-user-001",
+        username="test_user",
+        role=role,
+        is_active=is_active,
+        permissions=frozenset(permissions or []),
+    )
+
+
+@pytest.fixture
+def test_app():
+    app = FastAPI()
+
+    @app.get("/api/v1/test-auth")
+    def current_user(
+        user=Depends(get_current_user),
+    ):
+        return user
+
+    @app.get("/api/v1/test-customer")
+    def customer_only(
+        user=Depends(require_roles(UserRole.CUSTOMER)),
+    ):
+        return {"username": user.username}
+
+    @app.post("/api/v1/test-checkout")
+    def checkout(
+        user=Depends(require_permission("checkout_rentals")),
+    ):
+        return {"username": user.username}
+
+    yield app
+
+    app.dependency_overrides.clear()
+
+
+def set_mock_user(app, user):
+    app.dependency_overrides[get_auth_provider] = (
+        lambda: MockAuthProvider(user)
+    )
 
 
 @pytest.mark.security
-def test_registration_login_and_session_revocation(tmp_path, monkeypatch):
-    url = f"sqlite:///{tmp_path / 'auth.db'}"
-    monkeypatch.setenv("DATABASE_URL", url)
-    monkeypatch.setenv("AUTH_SECURE_COOKIE", "false")
-    subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True)
-    engine = make_engine(url)
+def test_authentication_unavailable(test_app):
 
-    def test_db():
-        with Session(engine) as session:
-            yield session
+    with TestClient(test_app) as client:
+        response = client.get("/api/v1/test-auth")
 
-    monkeypatch.setitem(app.dependency_overrides, get_db, test_db)
-    client = TestClient(app)
-    try:
-        assert client.get(f"{AUTH}/me").status_code == 401
-        assert client.post(f"{AUTH}/register", json=CREDENTIALS).status_code == 403
+    assert response.status_code == 503
 
-        register = client.post(
-            f"{AUTH}/register", json={**CREDENTIALS, "role": "admin"}, headers=HEADERS
+
+@pytest.mark.security
+def test_unauthenticated_user(test_app):
+
+    set_mock_user(test_app, None)
+
+    with TestClient(test_app) as client:
+        response = client.get("/api/v1/test-auth")
+
+    assert response.status_code == 401
+
+
+@pytest.mark.security
+def test_inactive_user(test_app):
+
+    user = make_user(is_active=False)
+    set_mock_user(test_app, user)
+
+    with TestClient(test_app) as client:
+        response = client.get("/api/v1/test-auth")
+
+    assert response.status_code == 403
+
+
+@pytest.mark.security
+def test_authenticated_customer(test_app):
+
+    user = make_user()
+    set_mock_user(test_app, user)
+
+    with TestClient(test_app) as client:
+        response = client.get("/api/v1/test-auth")
+
+    assert response.status_code == 200
+    assert response.json()["role"] == "Customer"
+
+
+@pytest.mark.security
+def test_customer_role_allowed(test_app):
+
+    user = make_user(role=UserRole.CUSTOMER)
+    set_mock_user(test_app, user)
+
+    with TestClient(test_app) as client:
+        response = client.get("/api/v1/test-customer")
+
+    assert response.status_code == 200
+
+
+@pytest.mark.security
+def test_wrong_role_denied(test_app):
+
+    user = make_user(role=UserRole.ADMIN)
+    set_mock_user(test_app, user)
+
+    with TestClient(test_app) as client:
+        response = client.get("/api/v1/test-customer")
+
+    assert response.status_code == 403
+
+
+@pytest.mark.security
+def test_customer_cannot_checkout(test_app):
+
+    user = make_user(role=UserRole.CUSTOMER)
+    set_mock_user(test_app, user)
+
+    with TestClient(test_app) as client:
+        response = client.post("/api/v1/test-checkout")
+
+    assert response.status_code == 403
+
+
+@pytest.mark.security
+def test_admin_without_permission(test_app):
+
+    user = make_user(role=UserRole.ADMIN)
+    set_mock_user(test_app, user)
+
+    with TestClient(test_app) as client:
+        response = client.post("/api/v1/test-checkout")
+
+    assert response.status_code == 403
+
+
+@pytest.mark.security
+def test_admin_with_permission(test_app):
+
+    user = make_user(
+        role=UserRole.ADMIN,
+        permissions=["checkout_rentals"],
+    )
+    set_mock_user(test_app, user)
+
+    with TestClient(test_app) as client:
+        response = client.post("/api/v1/test-checkout")
+
+    assert response.status_code == 200
+
+
+@pytest.mark.security
+def test_owner_has_permission(test_app):
+
+    user = make_user(role=UserRole.OWNER)
+    set_mock_user(test_app, user)
+
+    with TestClient(test_app) as client:
+        response = client.post("/api/v1/test-checkout")
+
+    assert response.status_code == 200
+
+
+@pytest.mark.security
+def test_client_cannot_fake_identity(test_app):
+
+    with TestClient(test_app) as client:
+        response = client.get(
+            "/api/v1/test-auth",
+            headers={
+                "X-User-Id": "fake-owner",
+                "X-Role": "Owner",
+            },
         )
-        assert register.status_code == 201
-        assert register.json() == {"user_id": 1, "username": "customer_a", "role": "customer"}
-        assert client.post(f"{AUTH}/register", json=CREDENTIALS, headers=HEADERS).status_code == 409
 
-        wrong_password = {**CREDENTIALS, "password": "wrong-password"}
-        assert client.post(f"{AUTH}/login", json=wrong_password, headers=HEADERS).status_code == 401
-        login = client.post(f"{AUTH}/login", json=CREDENTIALS, headers=HEADERS)
-        assert login.status_code == 200
-        assert "HttpOnly" in login.headers["set-cookie"]
-        assert "SameSite=strict" in login.headers["set-cookie"]
-        token = client.cookies["rental_session"]
-        assert client.get(f"{AUTH}/me").json() == register.json()
-        with Session(engine) as db:
-            assert db.scalar(select(User.password_hash)).startswith("scrypt$")
-            assert db.scalar(select(AuthSession.token_hash)) != token
-
-        assert client.post(f"{AUTH}/logout").status_code == 403
-        assert client.post(f"{AUTH}/logout", headers=HEADERS).status_code == 204
-        client.cookies.set("rental_session", token)
-        assert client.get(f"{AUTH}/me").status_code == 401
-    finally:
-        client.close()
-        engine.dispose()
+    assert response.status_code == 503

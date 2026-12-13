@@ -1,3 +1,5 @@
+> Integration note: This document describes the upstream standalone prototype, retained in `backend/tests/risk_reference` for isolated regression. The deployed API and schema are documented in `docs/rental/RISKS.md` and `docs/rental/API.md`. The standalone preview is not the deployed risk workspace.
+
 # 風險管理模組：修正歷程與整合契約
 
 歷史修正基準：`feature/risks` / `89f27ed40ada421920525a426ce270847b816674`；當時 `main` 快照為 `9e2c152`。最新核對基準及證據見本文末節「第二輪跨模組串接」；第一輪的獨立 worktree 方案僅為歷史紀錄，不再執行。本文件的 API、欄位與政策皆為候選，尚非核准的正式資料庫規格。正式路由與首頁入口仍未掛載。

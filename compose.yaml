@@ -6,6 +6,8 @@ services:
     environment:
       DATABASE_URL: sqlite:////data/orders.db
       WATCHFILES_FORCE_POLLING: "true"
+      RENTAL_AUTH_MODE: "${RENTAL_AUTH_MODE:-local}"
+      RENTAL_BROWSER_ORIGIN: "${RENTAL_BROWSER_ORIGIN:-http://127.0.0.1:5173}"
       AUTH_SECURE_COOKIE: "${AUTH_SECURE_COOKIE:-false}"
     volumes:
       - ./backend/app:/app/app

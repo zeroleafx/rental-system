@@ -5,6 +5,11 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     watch: { usePolling: true },
-    proxy: { '/api': { target: 'http://backend:8000', changeOrigin: true } },
+    proxy: {
+      '/api': { target: 'http://backend:8000', changeOrigin: true },
+      ...(process.env.RENTAL_ACCOUNT_PROXY === '1'
+        ? { '^/account/': { target: 'http://account:8000', changeOrigin: false } }
+        : {}),
+    },
   },
 });

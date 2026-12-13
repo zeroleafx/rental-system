@@ -29,7 +29,7 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
     <section className="equipment-directory" aria-labelledby="equipment-heading">
       <div className="equipment-directory-heading">
         <h1 id="equipment-heading">租借器材一覽</h1>
-        <p>依器材名稱或分類瀏覽，查看每日租金與器材詳情。</p>
+        <p>依器材名稱或分類瀏覽，查看每日租金基準與器材詳情，實際按小時計費。</p>
       </div>
 
       {items.length > 0 && (

@@ -1,0 +1,11 @@
+{% extends "accounts/base.html" %}
+{% block title %}登出租借帳戶{% endblock %}
+{% block content %}
+<h1>登出租借帳戶</h1>
+<p>登出後將返回租借網站。</p>
+<form method="post">
+    {% csrf_token %}
+    <button type="submit">確認登出</button>
+    <a href="/">取消，返回租借網站</a>
+</form>
+{% endblock %}

@@ -1,0 +1,37 @@
+# Opt-in local account integration. Base Compose remains usable without credentials.
+services:
+  account:
+    build: ./account-service
+    environment:
+      DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in the local environment}"
+      DJANGO_SESSION_DB: /data/sessions.sqlite3
+      DJANGO_ALLOWED_HOSTS: "account,localhost,127.0.0.1"
+      DJANGO_COOKIE_SECURE: "${DJANGO_COOKIE_SECURE:-0}"
+      DJANGO_CSRF_TRUSTED_ORIGINS: "${RENTAL_BROWSER_ORIGIN:?Set RENTAL_BROWSER_ORIGIN}"
+      RENTAL_ACCOUNT_SERVICE_TOKEN: "${RENTAL_ACCOUNT_SERVICE_TOKEN:?Set a private service token}"
+      ORDERSYS_SETUP_TOKEN: "${ORDERSYS_SETUP_TOKEN:-}"
+    volumes:
+      - account_sessions:/data
+      - account_private:/app/.private
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/internal/health/', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  backend:
+    environment:
+      RENTAL_ACCOUNT_AUTH_URL: http://account:8000/internal/auth/session/
+      RENTAL_ACCOUNT_SERVICE_TOKEN: "${RENTAL_ACCOUNT_SERVICE_TOKEN:?Set a private service token}"
+      RENTAL_BROWSER_ORIGIN: "${RENTAL_BROWSER_ORIGIN:?Set RENTAL_BROWSER_ORIGIN}"
+    depends_on:
+      account:
+        condition: service_healthy
+  frontend:
+    environment:
+      RENTAL_ACCOUNT_PROXY: "1"
+    depends_on:
+      account:
+        condition: service_healthy
+volumes:
+  account_sessions:
+  account_private:

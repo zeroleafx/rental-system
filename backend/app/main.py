@@ -1,23 +1,63 @@
+
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.database import engine
-from app.routers import auth, equipment
+
+from app.routers import (
+    admin_bookings,
+    auth_session,
+    availability,
+    bookings,
+    equipment,
+    equipment_units,
+    risks,
+    maintenance_risks,
+)
+
 
 @asynccontextmanager
 async def lifespan(app):
+
     with engine.connect() as connection:
+
         connection.execute(text("SELECT 1"))
+
     yield
+
     engine.dispose()
 
-app = FastAPI(title="Order and Inventory Anomaly Detection", lifespan=lifespan)
+
+app = FastAPI(
+    title="Order and Inventory Anomaly Detection",
+    lifespan=lifespan,
+)
+
+
+app.include_router(auth_session.router)
 app.include_router(equipment.router)
-app.include_router(auth.router)
+
+app.include_router(equipment_units.router)
+
+app.include_router(availability.router)
+
+app.include_router(bookings.router)
+
+app.include_router(admin_bookings.router)
+app.include_router(risks.router)
+app.include_router(maintenance_risks.router)
+
 
 @app.get("/api/health")
 def health():
+
     with engine.connect() as connection:
+
         connection.execute(text("SELECT 1"))
-    return {"status": "ok", "database": "connected"}
+
+    return {
+        "status": "ok",
+        "database": "connected",
+    }

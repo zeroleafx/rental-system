@@ -1,0 +1,23 @@
+.account-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.account-identity {
+  display: grid;
+  max-width: 180px;
+  overflow-wrap: anywhere;
+  gap: 2px;
+}
+.account-identity small, .account-controls small {
+  color: #68776d;
+  font-size: .8rem;
+}
+.account-controls .login, .header > a.login {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
