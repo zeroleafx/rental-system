@@ -8,7 +8,7 @@ export async function getSessionStatus({ signal } = {}) {
   try {
     const data = await requestJson('/api/v1/auth/me', { signal, timeoutMs: 8000 });
     if (!data || typeof data.username !== 'string' || !data.username.trim()
-        || data.username.length > 100 || !['Customer', 'Admin', 'Owner'].includes(data.role)
+        || Array.from(data.username).length > 100 || !['Customer', 'Admin', 'Owner'].includes(data.role)
         || !Array.isArray(data.permissions) || !data.permissions.every(p => typeof p === 'string')
         || new Set(data.permissions).size !== data.permissions.length) {
       return { status: 'unavailable' };
@@ -65,7 +65,7 @@ export const PERMISSION_GROUPS = Object.freeze({
 });
 const allGrants = Object.entries(PERMISSION_GROUPS).flatMap(([parent, children]) => [parent, ...children]);
 const validId = id => Number.isSafeInteger(id) && id > 0;
-const validName = name => typeof name === 'string' && name.trim().length > 0 && name.length <= 100;
+const validName = name => typeof name === 'string' && name.trim().length > 0 && Array.from(name).length <= 100;
 
 export function validGrants(grants) {
   return Array.isArray(grants) && new Set(grants).size === grants.length
@@ -87,10 +87,33 @@ export function toggleGrant(grants, key, checked) {
   return [...result].sort();
 }
 
+export function usernameError(username) {
+  const length = Array.from(username.trim()).length;
+  if (!length) return '請輸入帳號。';
+  return length < 3 || length > 100 ? '帳號須為 3～100 個字元。' : '';
+}
+
+export function registrationErrors(username, password) {
+  const length = Array.from(password).length;
+  return {
+    username: usernameError(username),
+    password: !length ? '請輸入密碼。'
+      : length >= 8 && length <= 16 ? '' : '密碼須為 8～16 個字元。',
+  };
+}
+
+export async function checkUsername(username, { signal } = {}) {
+  const result = await requestJson('/api/v1/auth/check-username', {
+    method: 'POST', body: { username: username.trim() }, authRequest: true, signal,
+  });
+  if (typeof result?.available !== 'boolean') throw new ApiError('invalid_response');
+  return result.available;
+}
+
 async function writeCredentials(action, username, password) {
   const name = typeof username === 'string' ? username.trim() : '';
   if (!validName(name) || typeof password !== 'string' || !password.length || password.length > 128
-      || (action === 'register' && (!/^[a-zA-Z0-9_.-]{3,100}$/.test(name) || password.length < 12))) {
+      || (action === 'register' && Object.values(registrationErrors(name, password)).some(Boolean))) {
     throw new ApiError('validation_error');
   }
   const data = await requestJson('/api/v1/auth/' + action, {

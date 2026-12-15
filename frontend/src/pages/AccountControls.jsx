@@ -1,8 +1,14 @@
 import React from 'react';
 import { LOGIN_URL, PROFILE_URL, LOGOUT_URL } from '../api/authApi.js';
 import './account-controls.css';
+import LogoutButton from './LogoutButton.jsx';
 
 const roleLabels = { Customer: '顧客', Admin: '管理員', Owner: '系統擁有者' };
+
+function LogoutControl({ session, onLogout }) {
+  return session.mode === 'local' ? <LogoutButton onLogout={onLogout} />
+    : <a className="login" href={LOGOUT_URL}>登出</a>;
+}
 
 export default function AccountControls({ session, onRetry }) {
   if (session.status === 'authenticated') {
@@ -10,7 +16,7 @@ export default function AccountControls({ session, onRetry }) {
       <span className="account-identity"><strong>{session.username}</strong>
         <small>{roleLabels[session.role]}</small></span>
       <a className="login" href={session.mode === 'local' ? '#account' : PROFILE_URL}>帳戶</a>
-      <a className="login" href={session.mode === 'local' ? '#account' : LOGOUT_URL}>登出</a>
+      <LogoutControl session={session} onLogout={onRetry} />
     </div>;
   }
   if (session.status === 'anonymous') {
@@ -19,7 +25,7 @@ export default function AccountControls({ session, onRetry }) {
   if (session.status === 'inactive') {
     return <div className="account-controls">
       <small role="status">帳號已停用</small>
-      <a className="login" href={session.mode === 'local' ? '#account' : LOGOUT_URL}>登出</a>
+      <LogoutControl session={session} onLogout={onRetry} />
     </div>;
   }
   if (session.status === 'loading') {

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { accountError, getLocalAdmins, getAdminPermissions, loginLocal, logoutLocal,
+import { accountError, getLocalAdmins, getAdminPermissions, loginLocal, registrationErrors, usernameError, checkUsername,
   registerLocal, saveAdminPermissions, toggleGrant, PERMISSION_GROUPS } from '../api/authApi.js';
 import './local-account.css';
+import LogoutButton from './LogoutButton.jsx';
 
 const labels = {
   view_users: '查看使用者', toggle_user_active: '啟用／停用帳號', force_logout: '強制登出',
@@ -16,14 +17,46 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
   const [register, setRegister] = useState(initialRegister);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [fields, setFields] = useState({});
   const [uncertain, setUncertain] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const usernameCheck = useRef(null);
+  useEffect(() => () => usernameCheck.current?.abort(), []);
+
+  async function validateUsername() {
+    if (!register || lock.current || uncertain) return;
+    usernameCheck.current?.abort();
+    const issue = usernameError(username);
+    setFields(current => ({ ...current, username: issue }));
+    if (issue) return;
+
+    const controller = new AbortController();
+    usernameCheck.current = controller;
+    try {
+      const available = await checkUsername(username, { signal: controller.signal });
+      if (!controller.signal.aborted && !available) {
+        setFields(current => ({ ...current, username: '此帳號已存在。' }));
+      }
+    } catch {
+      // Registration still checks uniqueness if the preliminary request fails.
+    }
+  }
+
   async function act(event, action) {
     event.preventDefault();
     if (lock.current || uncertain || session.mode !== 'local') return;
+    usernameCheck.current?.abort();
+    if (action === 'register') {
+      const errors = registrationErrors(username, password);
+      errors.confirmation = !confirmation ? '請再次輸入密碼。'
+        : confirmation !== password ? '兩次輸入的密碼不一致。' : '';
+      setFields(errors);
+      if (Object.values(errors).some(Boolean)) return;
+    }
     lock.current = true;
     setBusy(true);
     setError('');
@@ -33,25 +66,25 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
         await registerLocal(username, password);
         setRegister(false);
         setMessage('註冊成功，請使用新帳號登入。');
-      } else if (action === 'login') {
+      } else {
         await loginLocal(username, password);
         setUsername('');
         setMessage('登入請求已完成，以下為重新查詢的帳號狀態。');
         refreshSession();
-      } else {
-        await logoutLocal();
-        setUsername('');
-        setMessage('登出請求已完成，以下為重新查詢的帳號狀態。');
-        refreshSession();
       }
     } catch (err) {
-      setError(accountError(err));
+      if (action === 'register' && err.code === 'username_conflict') {
+        setFields({ username: '此帳號已存在。' });
+      } else if (action === 'register' && err.code === 'invalid_password_length') {
+        setFields({ password: '密碼須為 8～16 個字元。' });
+      } else setError(accountError(err));
       if (err?.uncertain) {
         setUncertain(true);
         refreshSession();
       }
     } finally {
       setPassword('');
+      setConfirmation('');
       lock.current = false;
       setBusy(false);
     }
@@ -65,20 +98,36 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
     {session.status === 'loading' && <p role="status">正在確認登入狀態…</p>}
     {session.status !== 'loading' && session.mode !== 'local' && <p role="alert">目前無法使用本機帳號功能，請從上方帳號入口操作。</p>}
     {session.mode === 'local' && session.status === 'unavailable' && <p role="alert">帳號服務暫時無法使用。</p>}
-    {session.mode === 'local' && session.status === 'inactive' && <form onSubmit={event => act(event, 'logout')}>
-      <p>此帳號已停用。</p><button className="primary" disabled={busy || uncertain}>登出</button>
-    </form>}
-    {session.mode === 'local' && session.status === 'anonymous' && <form className="account-panel" onSubmit={event => act(event, register ? 'register' : 'login')}>
+    {session.mode === 'local' && session.status === 'inactive' && <p>此帳號已停用。</p>}
+    {session.mode === 'local' && session.status === 'anonymous' && <form className="account-panel" noValidate={register} onSubmit={event => act(event, register ? 'register' : 'login')}>
       <h2>{register ? '註冊顧客帳號' : '登入帳戶'}</h2>
-      {register && <p>帳號使用 3–100 個英數字或 . _ -；密碼至少 12 字元。公開註冊僅能建立顧客帳號。</p>}
-      <label>帳號<input name="username" autoComplete="username" required maxLength={100}
-        value={username} onChange={e => setUsername(e.target.value)} disabled={busy || uncertain} /></label>
+      <label>帳號<input name="username" autoComplete="username" required onBlur={register ? validateUsername : undefined}
+        value={username} aria-invalid={Boolean(fields.username)}
+        aria-describedby={fields.username ? 'account-username-error' : undefined}
+        onChange={e => { usernameCheck.current?.abort(); setUsername(e.target.value); setFields(current => ({ ...current, username: '' })); }}
+        disabled={busy || uncertain} />
+        {fields.username && <small id="account-username-error" className="account-field-error" role="alert">{fields.username}</small>}
+      </label>
       <label>密碼<input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'}
-        required minLength={register ? 12 : 1} maxLength={128}
-        value={password} onChange={e => setPassword(e.target.value)} disabled={busy || uncertain} /></label>
+        required maxLength={register ? undefined : 128}
+        value={password} aria-invalid={Boolean(fields.password)}
+        aria-describedby={fields.password ? 'account-password-error' : undefined}
+        onChange={e => { setPassword(e.target.value); setFields(current => ({ ...current, password: '', confirmation: '' })); }}
+        disabled={busy || uncertain} />
+        {fields.password && <small id="account-password-error" className="account-field-error" role="alert">{fields.password}</small>}
+      </label>
+      {register && <label>確認密碼
+        <input name="confirm_password" type="password" autoComplete="new-password" required
+          value={confirmation} aria-invalid={Boolean(fields.confirmation)}
+          aria-describedby={fields.confirmation ? 'account-confirmation-error' : undefined}
+          disabled={busy || uncertain}
+          onChange={e => { setConfirmation(e.target.value); setFields(current => ({ ...current, confirmation: '' })); }} />
+        {fields.confirmation && <small id="account-confirmation-error" className="account-field-error" role="alert">{fields.confirmation}</small>}
+      </label>}
       <button className="primary" disabled={busy || uncertain}>{busy ? '處理中…' : register ? '註冊' : '登入'}</button>
       <button type="button" className="login" disabled={busy || uncertain} onClick={() => {
-        setRegister(value => !value); setPassword(''); setError(''); setMessage('');
+        usernameCheck.current?.abort();
+        setRegister(value => !value); setFields({}); setPassword(''); setConfirmation(''); setError(''); setMessage('');
       }}>{register ? '返回登入' : '建立顧客帳號'}</button>
     </form>}
     {session.mode === 'local' && session.status === 'authenticated' && (permissionsPage
@@ -91,7 +140,7 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
           {session.permissions.length ? <ul>{session.permissions.map(key => <li key={key}>{labels[key] ?? key}</li>)}</ul> : <p>尚未授權管理功能。</p>}</>}
         {session.role === 'Owner' && <a className="primary" href="#account/permissions">管理員權限</a>}
         <a className="login" href="#bookings">我的預約</a>
-        <form onSubmit={event => act(event, 'logout')}><button className="login" disabled={busy || uncertain}>{busy ? '處理中…' : '確認登出'}</button></form>
+        <LogoutButton onLogout={refreshSession} />
       </section>)}
     {permissionsPage && <a href="#account">← 返回我的帳戶</a>}
   </section>;

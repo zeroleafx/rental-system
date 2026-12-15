@@ -21,3 +21,40 @@
   align-items: center;
   justify-content: center;
 }
+
+.logout-control {
+  position: relative;
+  display: inline-flex;
+}
+
+.logout-popup {
+  position: absolute;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-end: 0;
+  z-index: 20;
+  display: grid;
+  gap: 12px;
+  width: min(240px, calc(100vw - 32px));
+  padding: 14px;
+  background: #fff;
+  border: 1px solid #cad2c7;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #233e3526;
+}
+
+.logout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.account-field-error {
+  display: block;
+  color: #a52b24;
+  font-size: .85rem;
+}
+
+.account-panel .logout-popup {
+  inset-inline: 0 auto;
+}

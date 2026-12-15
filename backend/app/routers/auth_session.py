@@ -1,5 +1,4 @@
 """Single browser account API; local authentication is opt-in in Phase 12.3."""
-import re
 import secrets
 import time
 
@@ -85,12 +84,26 @@ def account_read(user: User, role: UserRole) -> AccountRead:
     return AccountRead(user_id=user.id, username=user.username, role=role.value.lower())
 
 
+class UsernameCheck(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/check-username", dependencies=[Depends(require_local_write)])
+def check_username(data: UsernameCheck, db: Session = Depends(get_db)):
+    username = data.username.strip()
+    if not 3 <= len(username) <= 100:
+        raise auth_error(422, "validation_error", "帳號須為 3～100 個字元")
+    return {"available": db.scalar(select(User.id).where(User.username == username)) is None}
+
+
 @router.post("/register", response_model=AccountRead, status_code=201,
              dependencies=[Depends(require_local_write)])
 def register(data: Credentials, db: Session = Depends(get_db)):
     username = data.username.strip()
-    if not re.fullmatch(r"[a-zA-Z0-9_.-]{3,100}", username) or len(data.password) < 12:
-        raise auth_error(422, "validation_error", "帳號須為 3～100 個英數字或 ._-，密碼至少 12 字元")
+    if not 3 <= len(username) <= 100:
+        raise auth_error(422, "validation_error", "帳號須為 3～100 個字元")
+    if not 8 <= len(data.password) <= 16:
+        raise auth_error(422, "invalid_password_length", "密碼須為 8～16 個字元")
     encoded = local.hash_password(data.password)
     db.execute(insert(Role).values(name="customer").on_conflict_do_nothing(index_elements=["name"]))
     role_id = db.scalar(select(Role.id).where(Role.name == "customer"))
