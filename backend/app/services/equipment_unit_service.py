@@ -81,6 +81,25 @@ def get_equipment_unit(
     return unit
 
 
+def delete_equipment_unit(db: Session, unit_id: int, asset_tag: str) -> None:
+    begin_write_transaction(db)
+    unit = get_equipment_unit(db, unit_id)
+    if unit.asset_tag != asset_tag:
+        raise EquipmentUnitServiceError(
+            404, "equipment_unit_not_found", "找不到指定的實體器材"
+        )
+    db.delete(unit)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise EquipmentUnitServiceError(
+            409,
+            "equipment_unit_has_history",
+            "此器材已有租借、訂單或維修紀錄，無法刪除。",
+        ) from exc
+
+
 def create_equipment_unit(
     db: Session,
     equipment_id: int,

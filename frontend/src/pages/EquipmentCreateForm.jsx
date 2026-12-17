@@ -1,6 +1,17 @@
 import React, { useRef, useState } from 'react';
 import { requestJson } from '../api/apiClient.js';
 
+const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+function readPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.onerror = () => reject(new Error('photo_read_failed'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function EquipmentCreateForm({ onCreated }) {
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -17,6 +28,7 @@ export default function EquipmentCreateForm({ onCreated }) {
     const category = fields.get('category').trim();
     const dailyRate = Number(fields.get('daily_rate'));
     const quantity = Number(fields.get('initial_quantity'));
+    const photo = fields.get('photo');
     setResult(null);
     setError('');
 
@@ -30,9 +42,15 @@ export default function EquipmentCreateForm({ onCreated }) {
       return;
     }
 
+    if (photo?.name && (!photo.size || photo.size > 2 * 1024 * 1024 || !photoTypes.has(photo.type))) {
+      setError('請選擇 2 MB 以內的 JPEG、PNG 或 WebP 照片。');
+      return;
+    }
+
     submitting.current = true;
     setBusy(true);
     try {
+      const photoBase64 = photo?.name ? await readPhoto(photo) : null;
       const row = await requestJson('/api/v1/equipment', {
         method: 'POST',
         body: {
@@ -42,6 +60,7 @@ export default function EquipmentCreateForm({ onCreated }) {
           initial_quantity: quantity,
           description: fields.get('description').trim(),
           is_listed: fields.has('is_listed'),
+          photo_base64: photoBase64,
         },
       });
       if (!Number.isSafeInteger(row?.equipment_id) || row.equipment_id < 1 || row.units_created !== quantity) {
@@ -55,8 +74,10 @@ export default function EquipmentCreateForm({ onCreated }) {
       if (failure.code === 'permission_denied' || failure.code === 'authentication_required'
           || failure.code === 'account_inactive') {
         setError('請確認登入狀態與器材管理權限。');
+      } else if (failure.message === 'photo_read_failed') {
+        setError('無法讀取照片，請重新選擇檔案。');
       } else if (failure.code === 'validation_error') {
-        setError('請確認器材欄位的格式與長度。');
+        setError('請確認器材欄位與照片格式。');
       } else {
         setError('無法確認新增結果，請先核對資料，再重新開啟本頁。');
         setBlocked(true);
@@ -77,6 +98,7 @@ export default function EquipmentCreateForm({ onCreated }) {
         <label>分類<input name="category" required maxLength={100} /></label>
         <label>每日租金（NT$）<input name="daily_rate" type="number" min={0} max={Number.MAX_SAFE_INTEGER} step={1} required /></label>
         <label>器材台數<input name="initial_quantity" type="number" min={1} max={100} step={1} defaultValue={1} required /></label>
+        <label>器材照片<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" /></label>
         <label>器材介紹<textarea name="description" maxLength={2000} /></label>
         <label className="equipment-create-listed"><input name="is_listed" type="checkbox" defaultChecked />立即上架</label>
         <button type="submit" className="booking-secondary">{busy ? '新增中…' : '新增器材'}</button>

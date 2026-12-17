@@ -114,6 +114,9 @@ test('inspection form uses strict integers, optional nulls and only client-owned
 });
 
 test('permissions remain separate and deny unknown or inactive accounts', async t => {
+  assert.equal(hasEquipmentPermission(owner, 'view_products_inventory'), true);
+  assert.equal(hasEquipmentPermission(admin(['view_products_inventory']), 'view_products_inventory'), true);
+  assert.equal(hasEquipmentPermission(admin(['view_products_inventory']), 'manage_equipment'), false);
   assert.equal(hasEquipmentPermission(owner, 'manage_equipment'), true);
   assert.equal(hasEquipmentPermission(owner, 'update_equipment'), true);
   assert.equal(hasEquipmentPermission(owner, 'anything'), false);

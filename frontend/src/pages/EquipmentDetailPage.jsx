@@ -13,7 +13,8 @@ export default function EquipmentDetailPage({ equipmentId }) {
       <a className="equipment-back" href="#equipment">← 返回器材列表</a>
       {item ? <>
         <div className="equipment-detail-layout">
-          <EquipmentPhoto name={item.name} showCredit />
+          <EquipmentPhoto name={item.name}
+                  uploadedUrl={item.has_photo ? `/api/v1/equipment/${item.equipment_id}/photo` : undefined} showCredit />
           <div className="equipment-detail-content">
             <p className="equipment-category">{item.category}</p>
             <h1 id="equipment-detail-heading">{item.name}</h1>

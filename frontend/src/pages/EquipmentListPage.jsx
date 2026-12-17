@@ -79,7 +79,8 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
           {filteredItems.map(item => (
             <li className="equipment-card" key={item.equipment_id}>
               <a href={`#equipment/${item.equipment_id}`} aria-labelledby={`equipment-name-${item.equipment_id}`}>
-                <EquipmentPhoto name={item.name} />
+                <EquipmentPhoto name={item.name}
+                  uploadedUrl={item.has_photo ? `/api/v1/equipment/${item.equipment_id}/photo` : undefined} />
                 <div className="equipment-card-content">
                   <p className="equipment-category">{item.category}</p>
                   <h2 id={`equipment-name-${item.equipment_id}`}>{item.name}</h2>

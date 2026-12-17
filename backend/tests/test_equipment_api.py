@@ -18,6 +18,7 @@ PUBLIC_FIELDS = {
     "daily_rate",
     "description",
     "is_listed",
+    "has_photo",
 }
 
 

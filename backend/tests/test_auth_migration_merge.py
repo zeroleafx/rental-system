@@ -15,7 +15,7 @@ from app.database import make_engine
 
 AUTH_HEAD = "0003_auth"
 RENTAL_HEAD = "0007_hourly_rental_pricing"
-MERGED_HEAD = "0010_inspection_idempotency"
+MERGED_HEAD = "0011_equipment_photo"
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 

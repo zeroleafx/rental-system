@@ -31,3 +31,19 @@
 .equipment-create-listed input[type="checkbox"] {
   width: auto;
 }
+
+.equipment-unit-group > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.equipment-unit-group[open] > summary {
+  margin-bottom: 0.75rem;
+}
+
+.equipment-unit-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
