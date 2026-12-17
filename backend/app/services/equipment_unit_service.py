@@ -1,3 +1,5 @@
+from secrets import token_hex
+
 from sqlalchemy import select, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -23,6 +25,20 @@ class EquipmentUnitServiceError(Exception):
         self.status_code = status_code
         self.error_code = error_code
         self.message = message
+
+
+def add_generated_units(db: Session, equipment_id: int, quantity: int) -> list[EquipmentUnit]:
+    """Add units inside the caller's SQLite write transaction."""
+    units = []
+    tags = set()
+    while len(units) < quantity:
+        tag = f"EQ-{token_hex(3).upper()}"
+        if tag in tags or db.scalar(select(EquipmentUnit.unit_id).where(EquipmentUnit.asset_tag == tag)):
+            continue
+        tags.add(tag)
+        units.append(EquipmentUnit(equipment_id=equipment_id, asset_tag=tag))
+    db.add_all(units)
+    return units
 
 
 def list_equipment_units(

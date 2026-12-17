@@ -190,6 +190,20 @@ export async function createEquipmentUnit(fields, identity) {
     row => validUnit(row) && row.equipment_id === equipment_id && row.asset_tag === asset_tag && row.unit_status === 'available');
 }
 
+const restockKey = id => `restock:${id}`;
+export const restockBlocked = id => pending.has(restockKey(id)) || uncertain.has(restockKey(id));
+
+export async function restockEquipment(id, count, identity) {
+  const equipment_id = parseEquipmentId(id);
+  const quantity = integer(count, 1, 'validation_error');
+  if (quantity > 100) throw new ApiError('validation_error');
+  return write(restockKey(equipment_id), identity, 'manage_equipment', base + '/batch',
+    { method: 'POST', body: { equipment_id, quantity } },
+    rows => uniqueRows(rows, validUnit, 'unit_id') && rows.length === quantity
+      && new Set(rows.map(row => row.asset_tag)).size === quantity
+      && rows.every(row => row.equipment_id === equipment_id && row.unit_status === 'available'));
+}
+
 export async function changeUnitStatus(unit, target, identity) {
   const id = parseUnitId(unit?.unit_id);
   if (!statusChoices(unit.unit_status).includes(target)) throw new ApiError('invalid_status_transition');

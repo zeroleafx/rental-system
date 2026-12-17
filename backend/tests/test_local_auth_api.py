@@ -442,7 +442,37 @@ def test_create_equipment_requires_manage_permission_and_respects_listing(setup)
     hidden = client.post(url, json=payload, headers=HEADERS)
     assert hidden.status_code == 201
     assert client.get(f"{url}/{hidden.json()['equipment_id']}").status_code == 404
+    assert any(row['equipment_id'] == hidden.json()['equipment_id'] for row in client.get(f'{url}/catalog').json())
 
     listed = client.post(url, json={**payload, "is_listed": True}, headers=HEADERS)
     assert listed.status_code == 201
-    assert listed.json() in client.get(url).json()
+    assert {key: value for key, value in listed.json().items() if key != "units_created"} in client.get(url).json()
+
+
+@pytest.mark.security
+def test_create_listed_equipment_adds_units_with_unique_asset_tags(setup):
+    from app.models import EquipmentUnit
+
+    client, engine = setup
+    with Session(engine) as db:
+        owner = seed_local_session(db, 10, "Owner", "o")
+        db.commit()
+    client.cookies.set(local.COOKIE_NAME, owner)
+    url = "/api/v1/equipment"
+    payload = {"name": "測試相機", "category": "相機", "daily_rate": 800, "initial_quantity": 2}
+    assert client.post(url, json={**payload, "initial_quantity": 101}, headers=HEADERS).status_code == 422
+    response = client.post(url, json=payload, headers=HEADERS)
+    assert response.status_code == 201
+    assert response.json()["units_created"] == 2
+    equipment_id = response.json()["equipment_id"]
+    assert client.get(f"{url}/{equipment_id}").status_code == 200
+    batch_url = "/api/v1/equipment-units/batch"
+    assert client.post(batch_url, json={"equipment_id": equipment_id, "quantity": 0}, headers=HEADERS).status_code == 422
+    batch = client.post(batch_url, json={"equipment_id": equipment_id, "quantity": 3}, headers=HEADERS)
+    assert batch.status_code == 201
+    assert len(batch.json()) == 3
+    with Session(engine) as db:
+        units = db.scalars(select(EquipmentUnit).where(EquipmentUnit.equipment_id == equipment_id)).all()
+        assert len(units) == len({unit.asset_tag for unit in units}) == 5
+        assert all(len(unit.asset_tag) == 9 for unit in units)
+        assert all(unit.unit_status == "available" for unit in units)

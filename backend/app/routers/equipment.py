@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import require_permission
 from app.database import get_db
 from app.models import Equipment
+from app.services.equipment_unit_service import add_generated_units
 
 
 class EquipmentRead(BaseModel):
@@ -31,6 +32,11 @@ class EquipmentCreate(BaseModel):
     daily_rate: int = Field(strict=True, ge=0, le=2**53 - 1)
     description: str = Field(default="", max_length=2000)
     is_listed: bool = True
+    initial_quantity: int = Field(default=0, strict=True, ge=0, le=100)
+
+
+class EquipmentCreated(EquipmentRead):
+    units_created: int
 
 
 class EquipmentError(BaseModel):
@@ -86,6 +92,15 @@ def list_equipment(db: DatabaseSession):
 
 
 @router.get(
+    "/catalog",
+    response_model=list[EquipmentRead],
+    dependencies=[Depends(require_permission("manage_equipment"))],
+)
+def list_management_catalog(db: DatabaseSession):
+    return db.scalars(select(Equipment).order_by(Equipment.name, Equipment.equipment_id)).all()
+
+
+@router.get(
     "/{equipment_id}",
     response_model=EquipmentRead,
     responses={404: {"model": EquipmentError}, 422: {"model": EquipmentError}},
@@ -111,13 +126,17 @@ def get_equipment(equipment_id: EquipmentId, db: DatabaseSession):
 @router.post(
     "",
     status_code=201,
-    response_model=EquipmentRead,
+    response_model=EquipmentCreated,
     dependencies=[Depends(require_permission("manage_equipment"))],
 )
 def create_equipment(data: EquipmentCreate, db: DatabaseSession):
-    equipment = Equipment(**data.model_dump())
+    equipment = Equipment(**data.model_dump(exclude={"initial_quantity"}))
     db.add(equipment)
     db.flush()
-    result = EquipmentRead.model_validate(equipment)
+    add_generated_units(db, equipment.equipment_id, data.initial_quantity)
+    result = EquipmentCreated(
+        **EquipmentRead.model_validate(equipment).model_dump(),
+        units_created=data.initial_quantity,
+    )
     db.commit()
     return result

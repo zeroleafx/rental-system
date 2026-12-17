@@ -16,11 +16,17 @@ export default function EquipmentCreateForm({ onCreated }) {
     const name = fields.get('name').trim();
     const category = fields.get('category').trim();
     const dailyRate = Number(fields.get('daily_rate'));
+    const quantity = Number(fields.get('initial_quantity'));
     setResult(null);
     setError('');
 
     if (!name || !category || !Number.isSafeInteger(dailyRate) || dailyRate < 0) {
       setError('請輸入器材名稱、分類，以及非負整數的每日租金。');
+      return;
+    }
+
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+      setError('請輸入 1～100 台。');
       return;
     }
 
@@ -33,11 +39,12 @@ export default function EquipmentCreateForm({ onCreated }) {
           name,
           category,
           daily_rate: dailyRate,
+          initial_quantity: quantity,
           description: fields.get('description').trim(),
           is_listed: fields.has('is_listed'),
         },
       });
-      if (!Number.isSafeInteger(row?.equipment_id) || row.equipment_id < 1) {
+      if (!Number.isSafeInteger(row?.equipment_id) || row.equipment_id < 1 || row.units_created !== quantity) {
         throw new Error('invalid_response');
       }
       onCreated(row);
@@ -61,17 +68,18 @@ export default function EquipmentCreateForm({ onCreated }) {
   }
 
   return <section className="booking-card">
-    <h2>新增商品品項</h2>
-    {result && <p role="status">已新增「{result.name}」（型號 ID：{result.equipment_id}）。可用下方表單加入實體器材。</p>}
+    <h2>新增租借器材</h2>
+    {result && <p role="status">已新增「{result.name}」，已建立 {result.units_created} 台實體器材。</p>}
     {error && <p className="booking-error" role="alert">{error}</p>}
     <form className="admin-filters unit-form" onSubmit={submit}>
       <fieldset disabled={busy || blocked} className="admin-filters equipment-create-fields">
         <label>器材名稱<input name="name" required maxLength={200} /></label>
         <label>分類<input name="category" required maxLength={100} /></label>
         <label>每日租金（NT$）<input name="daily_rate" type="number" min={0} max={Number.MAX_SAFE_INTEGER} step={1} required /></label>
+        <label>器材台數<input name="initial_quantity" type="number" min={1} max={100} step={1} defaultValue={1} required /></label>
         <label>器材介紹<textarea name="description" maxLength={2000} /></label>
         <label className="equipment-create-listed"><input name="is_listed" type="checkbox" defaultChecked />立即上架</label>
-        <button type="submit" className="booking-secondary">{busy ? '新增中…' : '新增商品'}</button>
+        <button type="submit" className="booking-secondary">{busy ? '新增中…' : '新增器材'}</button>
       </fieldset>
     </form>
   </section>;
