@@ -1,0 +1,78 @@
+import React, { useRef, useState } from 'react';
+import { requestJson } from '../api/apiClient.js';
+
+export default function EquipmentCreateForm({ onCreated }) {
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+
+  async function submit(event) {
+    event.preventDefault();
+    if (submitting.current || blocked) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const name = fields.get('name').trim();
+    const category = fields.get('category').trim();
+    const dailyRate = Number(fields.get('daily_rate'));
+    setResult(null);
+    setError('');
+
+    if (!name || !category || !Number.isSafeInteger(dailyRate) || dailyRate < 0) {
+      setError('請輸入器材名稱、分類，以及非負整數的每日租金。');
+      return;
+    }
+
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const row = await requestJson('/api/v1/equipment', {
+        method: 'POST',
+        body: {
+          name,
+          category,
+          daily_rate: dailyRate,
+          description: fields.get('description').trim(),
+          is_listed: fields.has('is_listed'),
+        },
+      });
+      if (!Number.isSafeInteger(row?.equipment_id) || row.equipment_id < 1) {
+        throw new Error('invalid_response');
+      }
+      onCreated(row);
+      setResult(row);
+      form.reset();
+      submitting.current = false;
+    } catch (failure) {
+      if (failure.code === 'permission_denied' || failure.code === 'authentication_required'
+          || failure.code === 'account_inactive') {
+        setError('請確認登入狀態與器材管理權限。');
+      } else if (failure.code === 'validation_error') {
+        setError('請確認器材欄位的格式與長度。');
+      } else {
+        setError('無法確認新增結果，請先核對資料，再重新開啟本頁。');
+        setBlocked(true);
+      }
+      submitting.current = false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="booking-card">
+    <h2>新增商品品項</h2>
+    {result && <p role="status">已新增「{result.name}」（型號 ID：{result.equipment_id}）。可用下方表單加入實體器材。</p>}
+    {error && <p className="booking-error" role="alert">{error}</p>}
+    <form className="admin-filters unit-form" onSubmit={submit}>
+      <fieldset disabled={busy || blocked} className="admin-filters equipment-create-fields">
+        <label>器材名稱<input name="name" required maxLength={200} /></label>
+        <label>分類<input name="category" required maxLength={100} /></label>
+        <label>每日租金（NT$）<input name="daily_rate" type="number" min={0} max={Number.MAX_SAFE_INTEGER} step={1} required /></label>
+        <label>器材介紹<textarea name="description" maxLength={2000} /></label>
+        <label className="equipment-create-listed"><input name="is_listed" type="checkbox" defaultChecked />立即上架</label>
+        <button type="submit" className="booking-secondary">{busy ? '新增中…' : '新增商品'}</button>
+      </fieldset>
+    </form>
+  </section>;
+}

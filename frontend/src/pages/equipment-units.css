@@ -7,3 +7,27 @@
 .equipment-units .unit-form { margin-top: 14px; }
 .equipment-units .unit-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 .admin-bookings-entry { display: flex; flex-wrap: wrap; gap: 12px; }
+
+.equipment-create-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  width: 100%;
+}
+
+.equipment-create-fields textarea {
+  border: 1px solid #cad2c7;
+  border-radius: 5px;
+  font: inherit;
+  padding: 8px;
+}
+
+.equipment-create-fields .equipment-create-listed {
+  display: flex;
+  align-items: center;
+}
+
+.equipment-create-listed input[type="checkbox"] {
+  width: auto;
+}

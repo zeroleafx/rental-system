@@ -1,13 +1,14 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, BeforeValidator, ConfigDict
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth.dependencies import require_permission
 from app.database import get_db
 from app.models import Equipment
 
@@ -21,6 +22,15 @@ class EquipmentRead(BaseModel):
     daily_rate: int
     description: str
     is_listed: bool
+
+
+class EquipmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    daily_rate: int = Field(strict=True, ge=0, le=2**53 - 1)
+    description: str = Field(default="", max_length=2000)
+    is_listed: bool = True
 
 
 class EquipmentError(BaseModel):
@@ -41,10 +51,15 @@ class EquipmentRoute(APIRoute):
                     status_code=422,
                     content={
                         "error_code": "validation_error",
-                        "message": "器材編號必須是有效的正整數",
+                        "message": ("器材資料格式不正確" if request.method == "POST"
+                                    else "器材編號必須是有效的正整數"),
                         "details": {},
                     },
                 )
+            except HTTPException as exc:
+                if not isinstance(exc.detail, dict):
+                    raise
+                return JSONResponse(status_code=exc.status_code, content=exc.detail, headers=exc.headers)
 
         return handle_equipment_request
 
@@ -91,3 +106,18 @@ def get_equipment(equipment_id: EquipmentId, db: DatabaseSession):
             },
         )
     return equipment
+
+
+@router.post(
+    "",
+    status_code=201,
+    response_model=EquipmentRead,
+    dependencies=[Depends(require_permission("manage_equipment"))],
+)
+def create_equipment(data: EquipmentCreate, db: DatabaseSession):
+    equipment = Equipment(**data.model_dump())
+    db.add(equipment)
+    db.flush()
+    result = EquipmentRead.model_validate(equipment)
+    db.commit()
+    return result

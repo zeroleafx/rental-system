@@ -10,6 +10,7 @@ import { formatTaipeiTime } from '../api/rentalApi.js';
 import './my-bookings.css';
 import './admin-bookings.css';
 import './equipment-units.css';
+import EquipmentCreateForm from './EquipmentCreateForm.jsx';
 
 function ErrorText({ error }) {
   return error ? <p className="booking-error" role="alert">{equipmentUnitErrorMessage(error)}</p> : null;
@@ -84,6 +85,8 @@ function UnitList({ identity }) {
     <div className="booking-heading"><h1>實體器材管理</h1>
       <button className="booking-secondary" disabled={state.loading || busy} onClick={() => load({ ...params })}>重新整理</button>
     </div>
+    {allowed ? <EquipmentCreateForm onCreated={row => setEquipmentId(String(row.equipment_id))} />
+      : <p className="booking-muted">新增商品品項需要「管理器材」權限。</p>}
     <p className="booking-muted">每筆為一件實體器材。可供分配不代表任意時段均可出租，實際占用由租借紀錄決定。</p>
     <form className="booking-card admin-filters" onSubmit={event => {
       event.preventDefault(); if (!busy) load({ equipmentId: filterId, status: filterStatus });

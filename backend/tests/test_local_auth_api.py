@@ -416,3 +416,33 @@ def test_registration_allows_unicode_and_checks_duplicate_username(setup):
     assert post(client, "/check-username", {"username": name}).json() == {"available": False}
     assert post(client, "/register", credentials).status_code == 409
     assert post(client, "/login", credentials).status_code == 200
+
+
+@pytest.mark.security
+def test_create_equipment_requires_manage_permission_and_respects_listing(setup):
+    from app.models import AdminPermission
+
+    client, engine = setup
+    with Session(engine) as db:
+        admin = seed_local_session(db, 10, "admin", "a")
+        customer = seed_local_session(db, 11, "customer", "c")
+        db.add_all(
+            AdminPermission(user_id=10, permission_key=key)
+            for key in ("view_products_inventory", "manage_equipment")
+        )
+        db.commit()
+
+    url = "/api/v1/equipment"
+    payload = {"name": "新相機", "category": "相機", "daily_rate": 800, "is_listed": False}
+    assert client.post(url, json=payload, headers=HEADERS).status_code == 401
+    client.cookies.set(local.COOKIE_NAME, customer)
+    assert client.post(url, json=payload, headers=HEADERS).status_code == 403
+    client.cookies.set(local.COOKIE_NAME, admin)
+    assert client.post(url, json={**payload, "daily_rate": -1}, headers=HEADERS).status_code == 422
+    hidden = client.post(url, json=payload, headers=HEADERS)
+    assert hidden.status_code == 201
+    assert client.get(f"{url}/{hidden.json()['equipment_id']}").status_code == 404
+
+    listed = client.post(url, json={**payload, "is_listed": True}, headers=HEADERS)
+    assert listed.status_code == 201
+    assert listed.json() in client.get(url).json()
