@@ -10,7 +10,7 @@ test('risk page initial rendering gates management and shows the correct routes'
     appType: 'custom',
   });
   try {
-    const { default: RisksPage, MaintenanceRecordEditor, AlertCounts, UnitSteps } = await vite.ssrLoadModule('/src/pages/RisksPage.jsx');
+    const { default: RisksPage, MaintenanceRecordEditor, AlertCounts, UnitSteps, otherActionsLabel } = await vite.ssrLoadModule('/src/pages/RisksPage.jsx');
     const render = (session, section = 'alerts', unitId = null) => renderToStaticMarkup(
       React.createElement(RisksPage, { session, section, unitId }),
     );
@@ -37,6 +37,8 @@ test('risk page initial rendering gates management and shows the correct routes'
     assert.match(steps('service', false), /risk-step-done">1\. 檢查.*aria-current="step">2\. 保養/);
     assert.match(steps('release', false), /2\. 保養（不需要）.*3\. 複檢（不需要）.*aria-current="step">4\. 恢復出租/);
     assert.doesNotMatch(steps('release', true), /不需要/);
+    assert.equal(otherActionsLabel('service'), '其他操作（新增檢查、恢復出租）');
+    assert.equal(otherActionsLabel('release'), '其他操作（新增檢查、登記保養完成）');
     assert.match(render(viewer, 'units'), /實體器材 ID/);
     assert.doesNotMatch(render(viewer, 'units'), /全部分類/);
     assert.doesNotMatch(render(viewer, 'units'), /重新整理器材清單/);

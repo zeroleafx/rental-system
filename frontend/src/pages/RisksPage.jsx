@@ -454,6 +454,10 @@ export function UnitSteps({ stage, serviced }) {
   </ol>;
 }
 
+const FORM_NAMES = { inspect: '新增檢查', service: '登記保養完成', release: '恢復出租' };
+export const otherActionsLabel = current => `其他操作（${Object.keys(FORM_NAMES)
+  .filter(key => key !== current).map(key => FORM_NAMES[key]).join('、')}）`;
+
 function UnitHeading({ a, busy, onRefresh }) {
   return <>
     <div className="booking-heading">
@@ -485,8 +489,8 @@ function UnitWorkflow({ unitId, session }) {
   const stage = ready ? unitStage(d.unit, d.recent, m.a) : null;
   const forms = {
     inspect: primary => <InspectionForm key="inspection" detail={d} primary={primary}
-      title={stage === 'reinspect' ? '複檢' : primary ? '檢查器材' : '新增檢查'}/>,
-    service: () => <MaintenanceRecordEditor key="service" {...m.editor} title="登記保養完成"/>,
+      title={stage === 'reinspect' ? '複檢' : primary ? '檢查器材' : FORM_NAMES.inspect}/>,
+    service: () => <MaintenanceRecordEditor key="service" {...m.editor} title={FORM_NAMES.service}/>,
     release: primary => <ReleaseForm key="release" detail={d} primary={primary}/>,
   };
   const current = stage === 'reinspect' ? 'inspect' : stage;
@@ -505,7 +509,7 @@ function UnitWorkflow({ unitId, session }) {
         <UnitSteps stage={stage}
           serviced={m.a.last_serviced_at !== null && Date.parse(m.a.last_serviced_at) >= Date.parse(d.unit.maintenance_started_at)}/>
         {forms[current](true)}
-        <details className="risk-other-actions"><summary>其他操作</summary>
+        <details className="risk-other-actions"><summary>{otherActionsLabel(current)}</summary>
           {Object.keys(forms).filter(key => key !== current).map(key => forms[key](false))}
         </details>
       </>}
