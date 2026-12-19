@@ -1,4 +1,5 @@
 import React from 'react';
+import { storeHours } from './storeHours.js';
 import './rental.css';
 
 export default function StoreInformation() {
@@ -14,7 +15,7 @@ export default function StoreInformation() {
             <dt>電話</dt>
             <dd>02-1234-0000</dd>
             <dt>營業時間</dt>
-            <dd>週二至週日 11:00–19:00，週一公休</dd>
+            <dd>{storeHours}</dd>
           </dl>
         </div>
         <div className="rental-panel">

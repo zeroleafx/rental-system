@@ -1,4 +1,6 @@
 import React, { useMemo } from 'react';
+import { hasEquipmentPermission } from '../api/equipmentUnitsApi.js';
+import EquipmentCreateForm from './EquipmentCreateForm.jsx';
 import { EquipmentPhoto } from './EquipmentPhoto.jsx';
 import { formatRate, useEquipment } from './equipmentData.js';
 import './equipment.css';
@@ -9,7 +11,7 @@ function searchText(value) {
   return value.normalize('NFKC').toLowerCase().replace(/[–—]/g, '-');
 }
 
-export default function EquipmentListPage({ filters, onFiltersChange }) {
+export default function EquipmentListPage({ filters, onFiltersChange, identity }) {
   const { result, retry } = useEquipment();
   const items = result.items ?? EMPTY_ITEMS;
   const categories = useMemo(
@@ -24,6 +26,12 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
       terms.every(term => name.includes(term));
   });
   const hasFilters = Boolean(filters.category || terms.length);
+  const canCreateEquipment = hasEquipmentPermission(identity, 'manage_equipment');
+
+  function refreshCatalog(equipment) {
+    if (equipment.is_listed && hasFilters) onFiltersChange({ query: '', category: '' });
+    retry();
+  }
 
   return (
     <section className="equipment-directory" aria-labelledby="equipment-heading">
@@ -31,6 +39,13 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
         <h1 id="equipment-heading">租借器材一覽</h1>
         <p>依器材名稱或分類瀏覽，查看每日租金基準與器材詳情，實際按小時計費。</p>
       </div>
+
+      {canCreateEquipment && (
+        <details className="equipment-catalog-create">
+          <summary className="primary">新增器材</summary>
+          <EquipmentCreateForm onCreated={refreshCatalog} />
+        </details>
+      )}
 
       {items.length > 0 && (
         <div className="catalog-filters" role="search" aria-label="器材篩選">

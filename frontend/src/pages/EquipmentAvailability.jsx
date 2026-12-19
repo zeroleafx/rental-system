@@ -2,14 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiErrorMessage } from '../api/apiClient.js';
 import { buildRentalItem, createBooking, estimateHourlyPrice, formatTaipeiTime, getAvailability } from '../api/rentalApi.js';
 import { formatRate } from './equipmentData.js';
+import { isStoreClosed, storeHourOptions, storeHours } from './storeHours.js';
 import './rental.css';
 
 // Prevent another submission after an ambiguous write even when navigating
 // between equipment pages in this SPA. The backend remains authoritative.
 let bookingInFlight = false;
 let bookingNeedsReview = false;
-
-const hourOptions = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'));
 
 function PeriodEndpoint({ name, label, invalid }) {
   return (
@@ -19,7 +18,7 @@ function PeriodEndpoint({ name, label, invalid }) {
         <input type="date" name={`${name}_date`} aria-label={`${label}日期`} required />
         <select name={`${name}_hour`} aria-label={`${label}整點`} defaultValue="" required>
           <option value="" disabled>選擇整點</option>
-          {hourOptions.map(hour => <option key={hour} value={hour}>{hour}:00</option>)}
+          {storeHourOptions.map(hour => <option key={hour} value={hour}>{hour}:00</option>)}
         </select>
       </div>
     </fieldset>
@@ -56,19 +55,36 @@ export default function EquipmentAvailability({ equipmentId, dailyRate }) {
 
   function readItem(form) {
     const fields = new FormData(form);
-    const start = `${fields.get('start_date')}T${fields.get('start_hour')}:00`;
-    const end = `${fields.get('end_date')}T${fields.get('end_hour')}:00`;
-    return buildRentalItem(equipmentId, start, end, fields.get('quantity'));
+    const startDate = fields.get('start_date');
+    const endDate = fields.get('end_date');
+    const startHour = fields.get('start_hour');
+    const endHour = fields.get('end_hour');
+    const quantity = fields.get('quantity');
+
+    if (isStoreClosed(startDate) || isStoreClosed(endDate)) {
+      throw new Error('週一公休，請另外選擇取件或歸還日期。');
+    }
+    if (!startDate || !endDate || !startHour || !endHour || !quantity) return null;
+    if (!storeHourOptions.includes(startHour) || !storeHourOptions.includes(endHour)) {
+      throw new Error(`請選擇門市營業時間內的整點。${storeHours}。`);
+    }
+
+    return buildRentalItem(equipmentId, `${startDate}T${startHour}:00`, `${endDate}T${endHour}:00`, quantity);
   }
 
   function updatePeriod(event) {
     clearQuote();
     try {
       const item = readItem(event.currentTarget);
+      if (!item) {
+        setPreview(null);
+        return;
+      }
       const hours = (Date.parse(item.end_at) - Date.parse(item.start_at)) / 3600000;
       setPreview(estimateHourlyPrice(dailyRate, hours, item.quantity));
-    } catch {
+    } catch (error) {
       setPreview(null);
+      setFeedback({ error: error.message });
     }
   }
 
@@ -87,6 +103,7 @@ export default function EquipmentAvailability({ equipmentId, dailyRate }) {
       setFeedback({ error: error.message });
       return;
     }
+    if (!item) return;
     const controller = new AbortController();
     currentQuery.current = controller;
     setFeedback({ loading: true });
@@ -153,7 +170,7 @@ export default function EquipmentAvailability({ equipmentId, dailyRate }) {
         <div><dt>所選時段可租件數</dt><dd>{result ? result.available_quantity : '—'}</dd></div>
         <div><dt>時段可租狀態</dt><dd>{result ? (result.can_rent ? '可租借' : '數量不足') : '尚未查詢'}</dd></div>
       </dl>
-      <p className="rental-help">台灣時間（UTC+8），起訖須為整點，最少租借 1 小時。每件租金按日租金比例計算並四捨五入至元。查詢結果不保留庫存。</p>
+      <p className="rental-help">取件和歸還請選營業時間內的整點（台灣時間）。{storeHours}，最少租借 1 小時。每件租金按日租金比例計算並四捨五入至元。查詢結果不保留庫存。</p>
 
       <form className="rental-period-form" onSubmit={confirmPeriod} onChange={updatePeriod}>
         <fieldset className="rental-fieldset" disabled={locked}>
