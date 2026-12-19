@@ -4,7 +4,7 @@ import { accountError, changeLocalPassword, getLocalAdmins, getAdminPermissions,
 import './local-account.css';
 
 const labels = {
-  view_users: '查看使用者', toggle_user_active: '啟用／停用帳號', force_logout: '強制登出',
+  view_users: '帳號管理', toggle_user_active: '啟用／停用帳號',
   view_rentals: '查看租借', edit_rentals: '編輯租借', checkout_rentals: '器材出借',
   cancel_rentals: '取消租借', return_rentals: '器材歸還',
   view_products_inventory: '查看商品與庫存', manage_equipment: '管理器材', update_equipment: '更新器材',

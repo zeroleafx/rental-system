@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 import { routeAccess, requiredAccess } from '../src/api/routeAccess.js';
 
 const session = (role, permissions = [], mode = 'local') => ({ status: 'authenticated', mode, role, permissions, username: 'demo' });
-const options = ['overview', 'adminBookings', 'units', 'risks', 'permissions'];
+const options = ['overview', 'adminBookings', 'units', 'risks', 'permissions', 'accounts'];
 test('all management routes require their corresponding grants', () => {
   for (const mode of ['local', 'django']) {
     for (const status of ['anonymous', 'loading', 'inactive', 'unavailable']) {
@@ -18,20 +18,20 @@ test('all management routes require their corresponding grants', () => {
     for (const key of options) assert.equal(customer[key], false);
     const admin = routeAccess(session('Admin', [], mode));
     assert.equal(admin.overview, true);
-    for (const key of options.slice(1)) assert.equal(admin[key], false);
+    for (const key of options.slice(1)) assert.equal(admin[key], key === 'accounts' && mode === 'local');
     for (const [grant, key] of [['view_rentals','adminBookings'],['view_products_inventory','units'],['view_risks','risks']]) {
       const limited = routeAccess(session('Admin', [grant], mode));
-      for (const other of options.slice(1)) assert.equal(limited[other], other === key);
+      for (const other of options.slice(1)) assert.equal(limited[other], other === key || (other === 'accounts' && mode === 'local'));
     }
     const owner = routeAccess(session('Owner', [], mode));
-    for (const key of options) assert.equal(owner[key], key !== 'permissions' || mode === 'local');
+    for (const key of options) assert.equal(owner[key], !['permissions', 'accounts'].includes(key) || mode === 'local');
     const orphan = routeAccess(session('Admin', ['checkout_rentals','update_equipment','manage_risks'], mode));
-    for (const key of options.slice(1)) assert.equal(orphan[key], false);
+    for (const key of options.slice(1)) assert.equal(orphan[key], key === 'accounts' && mode === 'local');
   }
   for (const [hash,key] of [
     ['#admin','overview'],['#admin/bookings','adminBookings'],['#admin/bookings/1','adminBookings'],
     ['#admin/bookings/today-pickups','adminBookings'],['#admin/bookings/today-returns','adminBookings'],
-    ['#admin/units','units'],['#admin/units/1','units'],['#admin/risks','risks'],
+    ['#admin/accounts','accounts'],['#admin/units','units'],['#admin/units/1','units'],['#admin/risks','risks'],
     ['#admin/risks/units','risks'],['#admin/risks/units/1','risks'],['#admin/risks/policies','risks'],
     ['#account/permissions','permissions'],['#bookings/1','bookings'],['#admin/unknown','overview'],
     ['#equipment/1',null],['#account',null],['#',null],
@@ -58,8 +58,9 @@ test('rendered navigation, management links, and denial messages match verified 
     const entries = render(ManagementEntries,{access:admin});
     assert.match(entries,/href="#admin\/bookings"/);
     assert.doesNotMatch(entries, /#admin\/units|#admin\/risks|#account\/permissions/);
-    assert.match(render(ManagementEntries,{access:routeAccess(session('Admin'))}),/尚未獲授權/);
-    for (const href of ['#admin/bookings','#admin/units','#admin/risks','#account/permissions'])
+    assert.ok(render(ManagementEntries,{access:routeAccess(session('Admin'))}).includes('href="#admin/accounts"'));
+    assert.match(render(ManagementEntries,{access:routeAccess(session('Admin', [], 'django'))}),/尚未獲授權/);
+    for (const href of ['#admin/bookings','#admin/units','#admin/risks','#admin/accounts','#account/permissions'])
       assert.ok(render(ManagementEntries,{access:routeAccess(session('Owner'))}).includes(href));
     for (const [todayTask, route, label] of [
       ['pickup', 'today-pickups', '今日待取件'], ['return', 'today-returns', '今日待歸還'],

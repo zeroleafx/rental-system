@@ -602,3 +602,99 @@ def test_password_change_requires_current_password_and_revokes_other_sessions(se
     client.cookies.set(local.COOKIE_NAME, current)
     assert post(client, "/login", CREDENTIALS).status_code == 401
     assert post(client, "/login", {**CREDENTIALS, "password": data["new_password"]}).status_code == 200
+
+
+@pytest.mark.security
+def test_admin_account_management_enforces_permissions_and_revokes_sessions(setup):
+    from app.models import AdminPermission
+
+    client, engine = setup
+    endpoint = "/api/v1/admin/accounts"
+    with Session(engine) as db:
+        owner = seed_local_session(db, 10, "Owner", "o")
+        operator = seed_local_session(db, 11, "admin", "a")
+        customer = seed_local_session(db, 12, "Customer", "c")
+        viewer = seed_local_session(db, 13, "admin", "v")
+        db.add_all([
+            AdminPermission(user_id=11, permission_key=permission)
+            for permission in ["view_users", "toggle_user_active"]
+        ])
+        db.add(AdminPermission(user_id=13, permission_key="view_users"))
+        db.add(AuthSession(user_id=12, token_hash=local.token_digest("e" * 43), expires_at=int(time.time()) + 300))
+        db.commit()
+
+    def sign_in(token):
+        client.cookies.set(local.COOKIE_NAME, token)
+
+    sign_in(customer)
+    assert client.get(endpoint).status_code == 403
+    sign_in(viewer)
+    assert client.get(endpoint).json()["items"] == [
+        {"user_id": 12, "username": "local_12", "role": "Customer", "is_active": True},
+    ]
+    change = {"is_active": False, "expected_active": True}
+    assert client.patch(endpoint + "/12", json=change, headers=HEADERS).status_code == 403
+
+    sign_in(operator)
+    assert client.get(endpoint, params={"role": "Admin"}).json()["items"] == []
+    assert client.patch(endpoint + "/12", json=change).status_code == 403
+    assert client.patch(endpoint + "/13", json=change, headers=HEADERS).status_code == 403
+    response = client.patch(endpoint + "/12", json=change, headers=HEADERS)
+    assert response.status_code == 200 and response.json()["is_active"] is False
+    assert client.patch(endpoint + "/12", json=change, headers=HEADERS).status_code == 409
+    assert client.get(endpoint, params={"is_active": "true"}).json()["items"] == []
+    assert client.get(endpoint, params={"keyword": "local_12", "is_active": "false"}).json()["items"] == [
+        {"user_id": 12, "username": "local_12", "role": "Customer", "is_active": False},
+    ]
+    with Session(engine) as db:
+        assert db.scalars(select(AuthSession).where(AuthSession.user_id == 12)).all() == []
+    sign_in(customer)
+    assert client.get(AUTH + "/me").status_code == 401
+
+    sign_in(owner)
+    first = client.get(endpoint, params={"limit": 1}).json()
+    assert first["has_more"] is True and first["items"][0]["role"] == "Owner"
+    assert client.patch(endpoint + "/10", json=change, headers=HEADERS).status_code == 403
+    assert client.patch(endpoint + "/13", json=change, headers=HEADERS).status_code == 200
+    assert client.patch(endpoint + "/12", json={"is_active": True, "expected_active": False},
+                        headers=HEADERS).status_code == 200
+    sign_in(customer)
+    assert client.get(AUTH + "/me").status_code == 401
+
+
+@pytest.mark.security
+def test_admin_can_delete_customers_without_an_explicit_grant_and_preserves_history(setup):
+    client, engine = setup
+    endpoint = "/api/v1/admin/accounts"
+    with Session(engine) as db:
+        owner = seed_local_session(db, 10, "Owner", "o")
+        operator = seed_local_session(db, 11, "admin", "a")
+        customer = seed_local_session(db, 12, "Customer", "c")
+        seed_local_session(db, 13, "Customer", "b")
+        db.add(Booking(user_id=13, booking_number="BOOK-HISTORY", total_amount=100, status="completed"))
+        db.commit()
+
+    def remove(token, user_id, *, expected_username=None, headers=HEADERS):
+        client.cookies.set(local.COOKIE_NAME, token)
+        return client.request("DELETE", f"{endpoint}/{user_id}", headers=headers,
+                              json={"expected_username": expected_username or f"local_{user_id}"})
+
+    assert remove(customer, 12).status_code == 403
+    client.cookies.set(local.COOKIE_NAME, operator)
+    assert {row["role"] for row in client.get(endpoint).json()["items"]} == {"Customer"}
+    assert remove(owner, 12, headers={}).status_code == 403
+    assert remove(owner, 10).status_code == 403
+    assert remove(owner, 12, expected_username="a_previous_account").json()["error_code"] == "account_target_changed"
+    fail = remove(operator, 13)
+    assert fail.status_code == 409 and fail.json()["error_code"] == "account_has_history"
+
+    assert remove(operator, 11).status_code == 403
+    assert remove(operator, 12).status_code == 204
+    client.cookies.set(local.COOKIE_NAME, customer)
+    assert client.get(AUTH + "/me").status_code == 401
+    assert remove(owner, 12).status_code == 404
+    with Session(engine) as db:
+        assert db.get(User, 12) is None
+        assert db.get(User, 13) is not None
+        assert db.scalar(select(Booking.booking_number).where(Booking.user_id == 13)) == "BOOK-HISTORY"
+        assert db.scalars(select(AuthSession).where(AuthSession.user_id == 12)).all() == []

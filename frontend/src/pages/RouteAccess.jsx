@@ -14,10 +14,11 @@ export function ManagementEntries({ access }) {
   return <p className="admin-bookings-entry">
     {access.adminBookings && <a className="primary" href="#admin/bookings">進入租借管理</a>}
     {access.units && <a className="primary" href="#admin/units">進入實體器材管理</a>}
+    {access.accounts && <a className="primary" href="#admin/accounts">帳號管理</a>}
     {access.permissions && <a className="primary" href="#account/permissions">管理員權限</a>}
     {access.risks && <a className="primary" href="#admin/risks">進入風險管理</a>}
-    {!access.adminBookings && !access.units && !access.permissions && !access.risks
-      && <span role="status">目前尚未獲授權使用租借、器材或風險管理功能，請聯絡系統擁有者。</span>}
+    {!access.adminBookings && !access.units && !access.permissions && !access.risks && !access.accounts
+      && <span role="status">目前尚未獲授權使用管理功能，請聯絡系統擁有者。</span>}
   </p>;
 }
 

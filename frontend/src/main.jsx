@@ -5,6 +5,7 @@ import CustomerHome from './pages/CustomerHome.jsx';
 import EquipmentDetailPage from './pages/EquipmentDetailPage.jsx';
 import EquipmentListPage from './pages/EquipmentListPage.jsx';
 import MyBookingsPage from './pages/MyBookingsPage.jsx';
+import AdminAccountsPage from './pages/AdminAccountsPage.jsx';
 import AdminOverviewPage from './pages/AdminOverviewPage.jsx';
 import AdminBookingsPage from './pages/AdminBookingsPage.jsx';
 import EquipmentUnitsPage from './pages/EquipmentUnitsPage.jsx';
@@ -48,6 +49,7 @@ function App() {
   const isAdminBookings = hash === '#admin/bookings' || Boolean(todayBookingRoute) || adminBookingId !== null;
   const isUnitDetail = hash.startsWith('#admin/units/');
   const unitId = isUnitDetail ? hash.slice('#admin/units/'.length) : null;
+  const isAdminAccounts = hash === '#admin/accounts';
   const isAdminUnits = hash === '#admin/units' || isUnitDetail;
   const isRiskUnitDetail = hash.startsWith('#admin/risks/units/');
   const isUnresolvedAlerts = hash === '#admin/risks/unresolved';
@@ -60,7 +62,7 @@ function App() {
   const view = isAccount ? 'account' : hash === '#equipment' || isEquipmentDetail
     ? 'equipment'
     : hash === '#bookings' || isBookingDetail ? 'bookings'
-      : hash === '#admin' || isAdminBookings || isAdminUnits || isAdminRisks ? 'admin' : 'customer';
+      : hash === '#admin' || isAdminBookings || isAdminAccounts || isAdminUnits || isAdminRisks ? 'admin' : 'customer';
 
   useEffect(() => {
     function updateHash() {
@@ -138,6 +140,7 @@ function App() {
       {isAccount && !restricted && <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />}
       {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} />}
       {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + hash} bookingId={adminBookingId} identity={identity} todayTask={todayTask} listHash={adminBookingListHash} />}
+      {isAdminAccounts && !restricted && <AdminAccountsPage key={sessionKey} identity={identity} />}
       {isAdminUnits && !restricted && <EquipmentUnitsPage key={sessionKey + (unitId ?? 'list')} unitId={unitId} identity={identity} />}
       {isAdminRisks && !restricted && <RisksPage key={sessionKey + hash} session={session} section={riskSection} unitId={riskUnitId}
         onRetry={refreshSession} />}
