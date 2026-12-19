@@ -9,6 +9,7 @@ export class ApiError extends Error {
 }
 
 const knownRejections = new Map([
+  [400, new Set(['incorrect_current_password'])],
   [401, new Set(['authentication_required', 'invalid_credentials'])],
   [403, new Set(['permission_denied', 'account_inactive'])],
   [404, new Set(['equipment_not_found', 'admin_not_found'])],

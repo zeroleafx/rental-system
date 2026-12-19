@@ -33,6 +33,12 @@ class Credentials(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
+
+
 class AccountRead(BaseModel):
     user_id: int
     username: str
@@ -131,6 +137,18 @@ def login(data: Credentials, request: Request, response: Response,
     role = local.ROLE_NAMES.get(role_name)
     if not valid or not eligible or not user.is_active or role is None:
         raise auth_error(401, "invalid_credentials", "帳號或密碼錯誤")
+    user_id, verified_hash = user.id, user.password_hash
+    db.rollback()
+    begin_write_transaction(db)
+    row = db.execute(select(User, Role.name).join(Role, Role.id == User.role_id)
+                     .where(User.id == user_id)).one_or_none()
+    if row is None:
+        raise auth_error(401, "invalid_credentials", "帳號或密碼錯誤")
+    user, role_name = row
+    role = local.ROLE_NAMES.get(role_name)
+    if (user.password_hash != verified_hash or user.external_user_id is not None
+            or not user.is_active or role is None):
+        raise auth_error(401, "invalid_credentials", "帳號或密碼錯誤")
     now = int(time.time())
     db.execute(delete(AuthSession).where(AuthSession.expires_at <= now))
     old_token = local.request_token(request)
@@ -157,6 +175,38 @@ def auth_mode(provider: AuthProvider = Depends(get_auth_provider)):
 @router.get("/me", response_model=SessionRead)
 def session_summary(user: AuthenticatedUser = Depends(get_current_user)):
     return SessionRead(username=user.username, role=user.role, permissions=sorted(user.permissions))
+
+
+@router.put("/password", status_code=204, dependencies=[Depends(require_local_write)])
+def change_password(data: PasswordChange, request: Request,
+                    identity: AuthenticatedUser = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    if identity.local_user_id is None:
+        raise auth_error(403, "permission_denied", "僅限本機帳號修改密碼")
+    if not 8 <= len(data.new_password) <= 16:
+        raise auth_error(422, "invalid_password_length", "密碼須為 8～16 個字元")
+    account = local.session_account(db, request)
+    user = account[0] if account else None
+    if user is None or not user.is_active or user.id != identity.local_user_id:
+        raise auth_error(401, "authentication_required", "請重新登入")
+    verified_hash = user.password_hash
+    if not local.verify_password(data.current_password, verified_hash):
+        raise auth_error(400, "incorrect_current_password", "目前密碼不正確")
+    encoded = local.hash_password(data.new_password)
+    db.rollback()
+    begin_write_transaction(db)
+    account = local.session_account(db, request)
+    user = account[0] if account else None
+    if (user is None or user.id != identity.local_user_id or not user.is_active
+            or user.password_hash != verified_hash):
+        raise auth_error(401, "authentication_required", "請重新登入")
+    user.password_hash = encoded
+    db.execute(delete(AuthSession).where(
+        AuthSession.user_id == user.id,
+        AuthSession.token_hash != local.token_digest(local.request_token(request)),
+    ))
+    db.commit()
+    return Response(status_code=204)
 
 
 class PermissionUpdate(BaseModel):

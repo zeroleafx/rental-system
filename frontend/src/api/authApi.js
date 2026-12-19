@@ -127,6 +127,13 @@ async function writeCredentials(action, username, password) {
 
 export const loginLocal = (username, password) => writeCredentials('login', username, password);
 export const registerLocal = (username, password) => writeCredentials('register', username, password);
+export async function changeLocalPassword(currentPassword, newPassword) {
+  await requestJson('/api/v1/auth/password', {
+    method: 'PUT', authRequest: true, allowNoContent: true,
+    body: { current_password: currentPassword, new_password: newPassword },
+  });
+}
+
 export async function logoutLocal() {
   const data = await requestJson('/api/v1/auth/logout', {
     method: 'POST', authRequest: true, allowNoContent: true,
@@ -160,6 +167,8 @@ export function accountError(error) {
   if (error?.uncertain) return '無法確認操作結果。請先重新查詢帳號或權限狀態，不要直接重送。';
   return ({
     invalid_credentials: '帳號或密碼錯誤。',
+    incorrect_current_password: '目前密碼不正確。',
+    authentication_required: '請重新登入後再操作。',
     username_conflict: '此帳號已存在。',
     validation_error: '資料格式不符，請確認輸入內容。',
     authentication_required: '請重新登入。',
