@@ -4,6 +4,8 @@ import './style.css';
 import CustomerHome from './pages/CustomerHome.jsx';
 import EquipmentDetailPage from './pages/EquipmentDetailPage.jsx';
 import EquipmentListPage from './pages/EquipmentListPage.jsx';
+// 引入顧客首頁、器材詳情和器材列表三個頁面。
+// 主程式會依網址的選擇渲染對應的器材頁面。
 import MyBookingsPage from './pages/MyBookingsPage.jsx';
 import AdminAccountsPage from './pages/AdminAccountsPage.jsx';
 import AdminOverviewPage from './pages/AdminOverviewPage.jsx';
@@ -13,12 +15,16 @@ import RisksPage from './pages/RisksPage.jsx';
 import { routeAccess, requiredAccess } from './api/routeAccess.js';
 import { Navigation, RestrictedPage } from './pages/RouteAccess.jsx';
 import './rental-theme.css';
+// 載入器材租借頁使用的共用主題。
+// 首頁和器材頁會一起使用其中的顏色、間距和篩選樣式。
 import AccountControls from './pages/AccountControls.jsx';
 import LocalAccountPage from './pages/LocalAccountPage.jsx';
 import { getBrowserSession, managementIdentity, LOGIN_URL, PROFILE_URL } from './api/authApi.js';
 
 function App() {
   const [hash, setHash] = useState(() => window.location.hash);
+  // 先讀取網址中的 hash，讓重新整理後仍停在目前頁面。
+  // 例如從器材詳情網址進來時，可以直接用網址中的器材編號。
   const [connection, setConnection] = useState('loading');
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState('');
@@ -38,6 +44,8 @@ function App() {
   const [filters, setFilters] = useState({ query: '', category: '' });
   const isEquipmentDetail = hash.startsWith('#equipment/');
   const equipmentId = isEquipmentDetail ? hash.slice('#equipment/'.length) : '';
+  // 搜尋字和分類由主程式保存，從詳情返回列表時可以繼續用。
+  // 有 #equipment/ 前綴時，取出後面的器材編號供詳情頁查詢。
   const isBookingDetail = hash.startsWith('#bookings/');
   const bookingId = isBookingDetail ? hash.slice('#bookings/'.length) : null;
   const todayBookingRoute = hash.match(/^#admin\/bookings\/(today-pickups|today-returns)(?:\/(.*))?$/);
@@ -72,6 +80,8 @@ function App() {
     window.addEventListener('hashchange', updateHash);
     return () => window.removeEventListener('hashchange', updateHash);
   }, []);
+  // 監聽網址 hash 改變，以便同步畫面和瀏覽器路徑。
+  // 切換時清掉上一頁的提示，元件卸載時也會解除監聽。
 
   useEffect(() => {
     if (hash === '#services' || hash === '#rental-information') {
@@ -80,6 +90,8 @@ function App() {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }, [hash]);
+  // 要去首頁的服務或門市資訊時，直接捲到指定段落。
+  // 切到其他頁面時則回到頁頂，方便從新頁開頭閱讀。
 
   useEffect(() => {
     const controller = new AbortController();
@@ -123,6 +135,8 @@ function App() {
   return <>
     <header className="header">
       <a className="brand" href="#" onClick={() => setNotice('')} aria-label="序品首頁"><span className="brand-mark">序</span><span>序品 <small>CAMERA RENTALS</small></span></a>
+      {/* 品牌連結提供回到顧客首頁的入口。
+        點選時順便清除當前通知，避免把先前的提示留在首頁。 */}
       <Navigation view={view} access={access} />
       <AccountControls session={session} onRetry={refreshSession} />
     </header>
@@ -135,6 +149,8 @@ function App() {
       {view === 'equipment' && (equipmentId
         ? <EquipmentDetailPage key={equipmentId} equipmentId={equipmentId} />
         : <EquipmentListPage filters={filters} onFiltersChange={setFilters} identity={identity} />)}
+      {/* 網址有器材編號就開單件詳情，通常的器材入口則開列表。
+        列表接收篩選狀態和目前帳號身分，用於搜尋及新增器材入口。 */}
       {restricted && <RestrictedPage session={session} accountLink={accountLink} onRetry={refreshSession} />}
       {view === 'bookings' && !restricted && <MyBookingsPage key={sessionKey + (bookingId ?? 'list')} bookingId={bookingId} />}
       {isAccount && !restricted && <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />}
@@ -148,6 +164,8 @@ function App() {
       {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="關閉提示">×</button></div>}
     </main>
     <footer><a className="footer-brand" href="#" onClick={() => setNotice('')}>序品 <span>攝影器材租借</span></a><span>專題開發預覽</span></footer>
+    {/* 頁尾連結也提供回到首頁的方式。
+      和頁首相同，點選時會一起清除暫時的通知。 */}
   </>;
 }
 createRoot(document.getElementById('root')).render(<App />);

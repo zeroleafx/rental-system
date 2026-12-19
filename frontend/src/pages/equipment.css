@@ -9,6 +9,8 @@
   color: #214b3c;
   box-shadow: 0 2px #214b3c;
 }
+/* 設定頁首導覽連結及目前頁面的提示樣式。
+  正在瀏覽的頁籤會用底線和深色文字標示。 */
 
 .service-card .service-link {
   display: flex;
@@ -25,6 +27,8 @@
 .service-card .service-link:hover {
   text-decoration: underline;
 }
+/* 讓服務卡片的連結可以放置文字和右側箭頭。
+  滑鼠移上連結時加上底線，方便看出這裡能點擊。 */
 
 .equipment-directory {
   min-height: 480px;
@@ -53,6 +57,8 @@
   content: '';
   pointer-events: none;
 }
+/* 器材目錄的標題區使用漸層和同心圓作為背景。
+  遮罩讓背景圖樣逐漸淡出，也避免裝飾層影響滑鼠操作。 */
 
 .equipment-directory-heading h1 {
   margin: 0;
@@ -65,6 +71,8 @@
   color: #e2eee5;
   font-size: 1rem;
 }
+/* 標題和說明的字級、間距會依畫面寬度調整。
+  讓標題區在手機和桌面都能完整顯示。 */
 
 .equipment-grid {
   display: grid;
@@ -90,6 +98,8 @@
   border-color: #729688;
   box-shadow: 0 10px 24px #233a291a;
 }
+/* 器材目錄用網格依視窗寬度排列卡片。
+  滑鼠移入或鍵盤焦點在卡片內時，會加深邊框與陰影。 */
 
 .equipment-card > a,
 .equipment-card-content {
@@ -131,6 +141,8 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+/* 整張卡片是詳情連結，內部用直向排列。
+  租金和「查看詳情」放在底部，器材名稱較長時也能維持排列。 */
 
 .equipment-photo {
   width: 100%;
@@ -180,6 +192,8 @@
 .equipment-photo figcaption a {
   text-decoration: underline;
 }
+/* 設定列表和詳情照片的比例、顯示方式與來源文字。
+  缺少照片時仍保留相同位置，讓卡片不會因圖檔缺少而跳動。 */
 
 .equipment-category {
   margin: 0 0 14px;
@@ -216,6 +230,8 @@
     transition: none;
   }
 }
+/* 分類標籤與器材名稱各有自己的字級和間距。
+  偏好減少動態效果的使用者不會看到卡片陰影的過渡動畫。 */
 
 .equipment-rate {
   width: 100%;
@@ -234,6 +250,8 @@
   color: #58695e;
   font-size: 13px;
 }
+/* 用等寬數字顯示租金，方便快速比對金額。
+  租金單位使用較小的字體，和主要金額做出層次。 */
 
 .equipment-directory-message {
   margin: 24px 0 0;
@@ -250,6 +268,8 @@
 .equipment-directory-message button {
   border: 0;
 }
+/* 這個容器用來顯示載入、查無資料及連線失敗訊息。
+  如果畫面同時有重試按鈕，外框和間距也會保持一致。 */
 
 .equipment-detail {
   min-height: 480px;
@@ -282,6 +302,8 @@
   overflow-wrap: anywhere;
 }
 
+/* 詳情頁預設把照片和資料分成兩欄，返回連結放在前面。
+  介紹區有自動換行和隨視窗調整的留白。 */
 .equipment-detail-content .equipment-category {
   display: inline-block;
 }
@@ -316,6 +338,8 @@
   color: #465649;
   white-space: pre-wrap;
 }
+/* 詳情的分類、名稱、租金和介紹各有不同的排版。
+  介紹文字使用 pre-wrap，保留資料裡原本的換行。 */
 
 @media (max-width: 700px) {
   .equipment-detail-layout {
@@ -328,6 +352,8 @@
     gap: 20px;
   }
 }
+/* 窄螢幕時，器材照片和詳情改為上下排列。
+  很小的螢幕也會縮短頁首導覽間距。 */
 .equipment-catalog-create {
   margin-top: 16px;
 }
@@ -339,3 +365,5 @@
 .equipment-catalog-create > .booking-card {
   margin-top: 12px;
 }
+/* 在器材列表和新增器材區塊之間保留空間。
+  表單展開後有自己的上方間距，入口也會以可點擊的游標提示。 */

@@ -20,6 +20,8 @@ const sampleMedia = new Map([
     author: 'Julian Fischer',
     description: '可折疊的旅行腳架，適合外拍時固定相機，例如拍長曝光照片或合照。',
   }],
+  // 這幾筆示範照片會記錄 Wikimedia 的檔名、作者和來源。
+  // 部分型號也附簡短介紹，供詳情頁在缺少正式介紹時使用。
   ['Sony A7 IV', {
     src: new URL('./photos/sony-a7-iv.jpg', import.meta.url).href,
   }],
@@ -57,16 +59,22 @@ const sampleMedia = new Map([
     src: new URL('./photos/zoom-h5.jpg', import.meta.url).href,
   }],
 ]);
+// 其餘型號依器材名稱對照專案內的照片檔。
+// new URL 會在前端建置時把本機檔案轉成可載入的網址。
 
 function mediaFor(name) {
   return sampleMedia.get(name.trim().replace(/[–—]/g, '-'));
 }
+// mediaFor 依器材名稱找對應的照片資料。
+// 比對前先去除首尾空白，再把不同的破折號統一，避免同型號因字元格式而找不到。
 
 export function equipmentDescription(item) {
   const description = item.description?.trim();
   if (description && description !== 'Demo equipment') return description;
   return mediaFor(item.name)?.description ?? '';
 }
+// equipmentDescription 優先顯示資料庫提供的器材介紹。
+// 如果介紹是空白或只有示範字樣，就查找本機對照表的補充介紹。
 
 export function EquipmentPhoto({ name, uploadedUrl, showCredit = false }) {
   const photo = uploadedUrl ? { src: uploadedUrl } : mediaFor(name);
@@ -75,11 +83,15 @@ export function EquipmentPhoto({ name, uploadedUrl, showCredit = false }) {
   if (!photo || failed) {
     return <div className="equipment-photo equipment-photo-empty">暫無照片</div>;
   }
+  // 照片未設定或載入失敗時，顯示「暫無照片」。
+  // 占位區會沿用照片樣式，讓器材卡片維持原本的大小。
 
   return (
     <figure className="equipment-photo">
       <img src={photo.src} alt={showCredit ? name : ''} loading={showCredit ? 'eager' : 'lazy'}
         referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+      {/* 列表照片延後載入，詳情照片則優先載入。
+        圖片發生錯誤時更新 failed，下一次顯示會改用占位區。 */}
       {showCredit && photo.file && photo.author && (
         <figcaption>
           {photo.caption && <span>{photo.caption} </span>}
@@ -88,6 +100,10 @@ export function EquipmentPhoto({ name, uploadedUrl, showCredit = false }) {
           <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>
         </figcaption>
       )}
+      {/* 只有需要展示來源，而且資料有 Wikimedia 檔名與作者時，才顯示署名。
+        這樣本機照片缺少作者欄位時，畫面不會產生空白或無效的來源連結。 */}
     </figure>
   );
 }
+// EquipmentPhoto 讓首頁、列表與詳情能共用器材照片的顯示方式。
+// 各頁只要提供器材名稱和需要的顯示設定，就能使用相同的備用畫面。

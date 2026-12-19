@@ -25,6 +25,8 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(set(inspect(engine).get_table_names()), {
                 "roles", "users", "products", "orders", "order_items",
                 "stock_movements", "anomalies", "equipment", "alembic_version",
+                # 遷移完成後，預期資料表中也要有器材目錄的 equipment 表。
+                # 少了這張表，這裡的清單比對就會失敗。
                 "equipment_units", "bookings", "rentals", "rental_events",
                 "inspections", "alerts", "payments",
                 "maintenance_records", "maintenance_policies", "equipment_maintenance_policies",
@@ -48,6 +50,8 @@ class DatabaseTests(unittest.TestCase):
                 "INSERT INTO stock_movements (product_id, quantity_delta, reason) VALUES (1, 0, 'invalid')",
                 "INSERT INTO anomalies (rule_code, description) VALUES ('test', 'No target')",
                 "INSERT INTO equipment (name, category, daily_rate, description) VALUES ('Camera', 'Camera', -1, '')",
+                # 這筆測試刻意放入負數的器材每日租金。
+                # 執行測試時，資料庫應因器材表的租金限制而拒絕寫入。
                 "DELETE FROM products WHERE id=1",
             ]
             for statement in invalid:
