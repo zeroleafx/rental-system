@@ -56,8 +56,8 @@ GET risk-assessment 回應 unit_id、category、unit_status、as_of、maintenanc
 
 - Calendar days：距最後一次真實保養完成的完整 24 小時數。
 - Usage days：以實際 checked_out / returned 事件時間為準；未歸還計至現在，裁切至最後保養後，重疊區間合併，總秒數除 86400 後向下取整。未取件預約不計。缺失、重複或矛盾事件造成無法判斷時回 null；不能用預約時間或 0 掩蓋未知。
-- 損耗：最近一次檢查（時間、ID 遞減）與歷史最高損耗；不使用手填 usage_days_since_service 作為實際使用時間，也不因保養而刪除歷史損耗。
-- 依 Phase 10.3 的 assess_risk：維護/退役或損耗 >=2 為高風險；超過門檻或輕微損耗為中風險；完整資料且沒有上述情況時為低風險。只要必要輸入缺失，level 為 null、missing 說明原因；已知門檻超標仍可 service_due=true。門檻為嚴格大於，等於時尚不超標。
+- 損耗：最近一次檢查（時間、ID 遞減）與歷史最高損耗；風險等級只採計最近一次保養完成之後的檢查，保養後尚未複檢時仍採計全部歷史，因此僅登記保養不會降低等級。回應的 historical_max_damage 仍為全部歷史的最高值；不使用手填 usage_days_since_service 作為實際使用時間，也不因保養而刪除歷史損耗。
+- 依 Phase 10.3 的 assess_risk：維護/退役或採計範圍內的損耗 >=2 為高風險；超過門檻或輕微損耗為中風險；完整資料且沒有上述情況時為低風險。只要必要輸入缺失，level 為 null、missing 說明原因；已知門檻超標仍可 service_due=true。門檻為嚴格大於，等於時尚不超標。
 - 這是規則型評估，非故障機率或自動禁止出租決策。
 
 ## 保養提醒

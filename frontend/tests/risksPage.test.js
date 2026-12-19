@@ -10,7 +10,7 @@ test('risk page initial rendering gates management and shows the correct routes'
     appType: 'custom',
   });
   try {
-    const { default: RisksPage, MaintenanceRecordEditor, AlertPageSummary } = await vite.ssrLoadModule('/src/pages/RisksPage.jsx');
+    const { default: RisksPage, MaintenanceRecordEditor, AlertPageSummary, InspectionEntry } = await vite.ssrLoadModule('/src/pages/RisksPage.jsx');
     const render = (session, section = 'alerts', unitId = null) => renderToStaticMarkup(
       React.createElement(RisksPage, { session, section, unitId }),
     );
@@ -35,13 +35,11 @@ test('risk page initial rendering gates management and shows the correct routes'
       { status: 'open', alert_type: 'damage' },
       { status: 'resolved', alert_type: 'overdue' },
     ]);
-    assert.match(markup, /本頁共 3 筆/);
-    assert.match(markup, /不是全系統總數/);
-    assert.match(markup, /器材損耗（本頁）<\/span><strong>2<\/strong>/);
-    assert.match(markup, /逾期未還（本頁）<\/span><strong>1<\/strong>/);
-    assert.match(markup, /租借時段重疊（本頁）<\/span><strong>0<\/strong>/);
+    assert.doesNotMatch(markup, /本頁共|全系統總數/);
+    assert.match(markup, /器材損耗<\/span><strong>2<\/strong>/);
+    assert.match(markup, /逾期未還<\/span><strong>1<\/strong>/);
+    assert.match(markup, /租借時段重疊<\/span><strong>0<\/strong>/);
     const empty = summary([]);
-    assert.match(empty, /本頁共 0 筆/);
     assert.equal((empty.match(/<strong>0<\/strong>/g) || []).length, 4);
     assert.match(render(viewer, 'units'), /實體器材 ID/);
     assert.doesNotMatch(render(viewer, 'units'), /全部分類/);
@@ -52,8 +50,17 @@ test('risk page initial rendering gates management and shows the correct routes'
     assert.match(overview, /異常總覽/);
     assert.match(overview, /損耗檢查/);
     assert.match(overview, /保養提醒/);
-    assert.match(render(owner, 'inspection'), /選擇要檢查的器材/);
-    assert.doesNotMatch(render(viewer, 'inspection'), /選擇要檢查的器材/);
+    assert.match(render(owner, 'inspection'), /各器材的檢查紀錄/);
+    assert.doesNotMatch(render(viewer, 'inspection'), /各器材的檢查紀錄/);
+    const entry = units => renderToStaticMarkup(React.createElement(InspectionEntry, {
+      units, models: new Map([[1, { name: '相機' }]]), session: owner,
+    }));
+    const unitRow = (unit_id, unit_status) => ({ unit_id, equipment_id: 1, asset_tag: 'EQ-' + unit_id, unit_status });
+    const picker = entry([unitRow(1, 'available'), unitRow(2, 'maintenance'), unitRow(3, 'retired')]);
+    assert.match(picker, /<option value="2"[^>]*>相機 · EQ-2<\/option>/);
+    assert.match(picker, /<option value="" selected="">請選擇器材/);
+    assert.doesNotMatch(picker, /EQ-1|EQ-3|重新查詢|<form/);
+    assert.match(entry([unitRow(1, 'available')]), /目前沒有維護中的器材/);
     assert.match(render(owner, 'policies'), /器材保養門檻/);
     assert.match(render(owner, 'units'), /重新整理器材清單/);
     assert.match(render(owner, 'units'), /全部分類/);

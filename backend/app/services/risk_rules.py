@@ -50,7 +50,7 @@ class RiskInput:
     calendar_days_since_service: int | None
     usage_days_since_service: int | None
     recent_damage: int | None
-    historical_max_damage: int | None
+    historical_max_damage: int | None  # within the period the caller considers relevant
     unit_status: str | None
 
 

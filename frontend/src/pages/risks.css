@@ -132,11 +132,6 @@
   line-height: 1.4;
 }
 
-.risk-page .risk-summary > .booking-muted {
-  margin: 8px 0 0;
-  font-size: 12px;
-}
-
 .risk-page .risk-alert-panel > .booking-heading {
   margin-top: 0;
 }
@@ -195,6 +190,25 @@
 .risk-alert-table .risk-alert-resolved {
   background: #e6f3e9;
   color: #245a36;
+}
+
+.risk-page .risk-unit-picker {
+  display: grid;
+  max-width: 480px;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.risk-page .risk-unit-picker select {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px;
+  border: 1px solid #b8c4b7;
+  border-radius: 7px;
+  background: #fff;
+  color: #213a31;
+  font: inherit;
 }
 
 .risk-page .risk-detail {

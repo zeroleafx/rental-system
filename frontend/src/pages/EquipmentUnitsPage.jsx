@@ -251,7 +251,8 @@ export function InspectionRetryNotice({ retryable, onRetry }) {
 }
 
 const initialInspection = { inspection_result: '', damage_level: '', rental_id: '', notes: '', usage_days_since_service: '' };
-export function UnitDetail({ unitId, identity, inspectionOnly = false }) {
+// `heading` embeds the detail in another page: no back link, page title or unit facts.
+export function UnitDetail({ unitId, identity, inspectionOnly = false, heading = null, onRecorded }) {
   const [params, setParams] = useState({ offset: 0, revision: 0 });
   const [state, setState] = useState({ loading: true });
   const [feedback, setFeedback] = useState(null);
@@ -319,6 +320,7 @@ export function UnitDetail({ unitId, identity, inspectionOnly = false }) {
       setFeedback({ text: message });
       setFields(initialInspection);
       load(0, true);
+      onRecorded?.();
     } catch (error) {
       if (!mounted.current) return;
       setFeedback({ error });
@@ -332,17 +334,17 @@ export function UnitDetail({ unitId, identity, inspectionOnly = false }) {
     setFields(old => ({ ...old, [name]: value }));
   }
   return <>
-    <a className="booking-link" href={inspectionOnly ? "#admin/risks/inspection" : "#admin/units"}>
+    {!heading && <a className="booking-link" href={inspectionOnly ? "#admin/risks/inspection" : "#admin/units"}>
       {inspectionOnly ? "← 選擇其他器材" : "← 返回實體器材管理"}
-    </a>
-    <div className="booking-heading"><h1>{inspectionOnly ? "損耗檢查" : "器材詳情與維護檢查"}</h1>
+    </a>}
+    <div className="booking-heading">{heading ?? <h1>{inspectionOnly ? "損耗檢查" : "器材詳情與維護檢查"}</h1>}
       <button className="booking-secondary" disabled={busy || state.loading} onClick={() => load()}>重新查詢</button>
     </div>
     {state.loading && <p role="status">正在查詢器材及檢查紀錄…</p>}
     <ErrorText error={state.error} />
     <Feedback value={feedback} />
     {unit && <>
-      <section className="booking-card">
+      {!heading && <section className="booking-card">
         <h2>{unit.asset_tag}</h2>
         <dl className="booking-facts">
           <div><dt>實體器材 ID</dt><dd>{unit.unit_id}</dd></div>
@@ -352,7 +354,7 @@ export function UnitDetail({ unitId, identity, inspectionOnly = false }) {
           <div><dt>本次維護開始（UTC+8）</dt><dd>{unit.maintenance_started_at === null && unit.unit_status !== 'maintenance' ? '目前無維護' : formatTaipeiSeconds(unit.maintenance_started_at)}</dd></div>
         </dl>
         <p className="booking-muted">目前 API 未提供器材的維護開始時間或當前維護週期。檢查週期是否合法由後端最終判斷。</p>
-      </section>
+      </section>}
       <PermissionNotice identity={identity} allowed={allowed} />
       {retryRequired && <InspectionRetryNotice retryable={retryable} onRetry={e => submit(e, 'retry')} />}
       {blocked && !retryRequired && <p className="booking-error" role="alert">此器材有處理中或結果不明的寫入，請重新查詢核對，不要重送。</p>}
@@ -377,7 +379,7 @@ export function UnitDetail({ unitId, identity, inspectionOnly = false }) {
       </p>}
       {unit.unit_status === 'maintenance' && <>
         <section className="booking-card">
-          <h2>{inspectionOnly ? "新增器材檢查紀錄" : "建立維護檢查"}</h2>
+          <h2>{heading ? "檢查內容" : inspectionOnly ? "新增器材檢查紀錄" : "建立維護檢查"}</h2>
           <p className="booking-muted">檢查人、檢查時間及本次週期由後端填寫。可選填對應已歸還的租借 ID。</p>
           <form onSubmit={e => submit(e, 'inspection')}>
             <div className="unit-grid">

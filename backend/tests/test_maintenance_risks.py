@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.auth.provider import AuthProvider, get_auth_provider
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import Base, get_db, make_engine
-from app.models import Alert, Booking, Equipment, EquipmentUnit, Inspection, MaintenancePolicy, MaintenanceRecord, Rental, RentalEvent, Role, User
+from app.models import Alert, Booking, Equipment, EquipmentMaintenancePolicy, EquipmentUnit, Inspection, MaintenancePolicy, MaintenanceRecord, Rental, RentalEvent, Role, User
 from app.routers.maintenance_risks import router
 from app.routers.risks import router as alerts_router
 from app.services import availability_service
@@ -351,3 +351,34 @@ def test_model_policies_are_independent_and_drive_service_due_alerts(setup):
 
     with client(UserRole.ADMIN, ("view_risks",)) as c:
         assert c.put(path + "/1", json={"calendar_days": 1, "usage_days": 1}).status_code == 403
+
+
+def test_level_drops_only_after_service_and_reinspection(setup):
+    _, engine = setup
+
+    def inspect(db, when, damage):
+        db.add(Inspection(unit_id=1, inspected_at=when, damage_level=damage, inspector_id=1,
+                          inspection_result="failed" if damage >= 2 else "passed", maintenance_cycle=1))
+        db.commit()
+        return assessment(db, 1, NOW)
+
+    def service(db, when):
+        db.add(MaintenanceRecord(unit_id=1, performed_by=1, serviced_at=when))
+        db.commit()
+        return assessment(db, 1, NOW)
+
+    with Session(engine) as db:
+        db.add(EquipmentMaintenancePolicy(equipment_id=1, calendar_days=30, usage_days=30,
+                                          updated_by=1, updated_at=NOW))
+        db.get(EquipmentUnit, 1).unit_status = "available"
+        service(db, NOW - timedelta(days=10))
+        assert inspect(db, NOW - timedelta(days=9), 3).level == "high"
+        # A passing inspection without another service does not clear the damage.
+        assert inspect(db, NOW - timedelta(days=8), 0).level == "high"
+        # A service without a later inspection does not clear it either.
+        assert service(db, NOW - timedelta(days=7)).level == "high"
+        repaired = inspect(db, NOW - timedelta(days=7), 0)
+        assert (repaired.level, repaired.reasons, repaired.recent_damage) == ("low", (), 0)
+        assert repaired.historical_max_damage == 3  # history stays visible
+        assert inspect(db, NOW - timedelta(days=6), 1).level == "medium"
+        assert inspect(db, NOW - timedelta(days=5), 2).level == "high"

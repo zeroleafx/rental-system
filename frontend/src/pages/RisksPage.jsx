@@ -115,11 +115,9 @@ export function AlertPageSummary({ items }) {
   return <section className="risk-summary" aria-label="本頁警示統計">
     <div className="risk-metrics">
       {Object.entries(ALERT_TYPES).map(([k, v]) => <article className="booking-card" key={k}>
-        <span>{v}（本頁）</span><strong>{items ? items.filter(row => row.alert_type === k).length : '—'}</strong>
+        <span>{v}</span><strong>{items ? items.filter(row => row.alert_type === k).length : '—'}</strong>
       </article>)}
     </div>
-    <p className="booking-muted">{items
-      ? `本頁共 ${items.length} 筆（依目前篩選與分頁，不是全系統總數）。` : '尚未取得警示統計。'}</p>
   </section>;
 }
 
@@ -260,7 +258,29 @@ function AssessmentCard({ assessment: a }) {
   </section>;
 }
 
-function UnitLookup({ session, inspection = false }) {
+// Only units under maintenance accept inspections, so only those are offered.
+export function InspectionEntry({ units, models, session, onRecorded }) {
+  const [unitId, setUnitId] = useState('');
+  const options = units.filter(row => row.unit_status === 'maintenance');
+  const selected = options.find(row => String(row.unit_id) === unitId);
+  const name = row => `${models.get(row.equipment_id)?.name ?? `器材型號 #${row.equipment_id}`} · ${row.asset_tag}`;
+  return <>
+    <section className="booking-card">
+      <h2>新增器材檢查紀錄</h2>
+      {options.length ? <label className="risk-unit-picker">要檢查的器材（僅列出維護中）
+        <select value={selected ? unitId : ''} onChange={event => setUnitId(event.target.value)}>
+          <option value="">請選擇器材</option>
+          {options.map(row => <option key={row.unit_id} value={row.unit_id}>{name(row)}</option>)}
+        </select>
+      </label> : <p>目前沒有維護中的器材。器材歸還後會自動進入維護，也可以到
+        <a className="booking-link" href="#admin/units">實體器材管理</a>把狀態改為維護中，再回來新增檢查。</p>}
+    </section>
+    {selected && <UnitDetail key={selected.unit_id} unitId={String(selected.unit_id)} identity={managementIdentity(session)}
+      inspectionOnly onRecorded={onRecorded} heading={<h2>{name(selected)}</h2>}/>}
+  </>;
+}
+
+function UnitLookup({ session, inspection = false, onRecorded }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState(null);
   const [category, setCategory] = useState('');
@@ -290,8 +310,10 @@ function UnitLookup({ session, inspection = false }) {
     catch (err) { setError(err); }
   }
   return <>
+    {inspection && inventory.data && !catalog.loading
+      && <InspectionEntry units={inventory.data} models={models} session={session} onRecorded={onRecorded}/>}
     <div className="booking-heading">
-      <h2>{inspection ? '選擇要檢查的器材' : '器材風險與保養紀錄'}</h2>
+      <h2>{inspection ? '各器材的檢查紀錄' : '器材風險與保養紀錄'}</h2>
       {canInventory && <button className="booking-secondary" disabled={inventory.loading || catalog.loading}
         onClick={() => { inventory.refresh(); catalog.refresh(); }}>重新整理器材清單</button>}
     </div>
@@ -332,7 +354,7 @@ function UnitLookup({ session, inspection = false }) {
         </tr></thead><tbody>{units.map(row => <tr key={row.unit_id}>
           <td>{row.asset_tag}</td>
           <td>{unitStatusLabel(row.unit_status)}</td>
-          <td><a className="booking-link" href={unitPath + row.unit_id}>{inspection ? "損耗檢查" : "風險與保養"}</a></td>
+          <td><a className="booking-link" href={unitPath + row.unit_id}>{inspection ? "檢查紀錄" : "風險與保養"}</a></td>
         </tr>)}</tbody></table></div>
       </details>)}
     </>}
@@ -475,7 +497,6 @@ function PoliciesPanel({ session }) {
       <button className="booking-secondary" disabled={action.busy || state.loading} onClick={() => {
         setConfirm(false); state.refresh();
       }}>重新查詢</button></div>
-    <p className="booking-muted">每個型號可設定自己的門檻，同型號的實體器材共用設定。累計天數超過門檻時會觸發提醒。</p>
     <ReadStatus state={state}/><Feedback action={action}/>
     {state.data && <>
       {manage && <section className="booking-card"><h2>設定或更新門檻</h2>
@@ -534,6 +555,7 @@ export default function RisksPage({ session, section, unitId, onRetry }) {
     <button className="booking-secondary" disabled={session?.status === 'loading'} onClick={onRetry}>重新確認登入狀態</button>
   </section>;
   const maintenance = section === 'units' || section === 'policies';
+  const refreshSummary = () => setSummaryRevision(n => n + 1);
   const alerts = section === 'alerts' || section === 'unresolved';
   const tabs = <nav className="risk-tabs" aria-label="風險管理導覽">
     <a aria-current={alerts ? 'page' : undefined} href="#admin/risks">異常總覽</a>
@@ -551,16 +573,15 @@ export default function RisksPage({ session, section, unitId, onRetry }) {
       {tabs}
     </>}
     {section === 'inspection' && (hasRiskPermission(session, 'inventory')
-      ? unitId === null ? <UnitLookup session={session} inspection/>
+      ? unitId === null ? <UnitLookup session={session} inspection onRecorded={refreshSummary}/>
         : <UnitDetail key={unitId} unitId={unitId} identity={managementIdentity(session)} inspectionOnly/>
       : <p className="booking-card">查看器材與損耗檢查紀錄需要庫存查看權限。</p>)}
-    {maintenance && <div className="risk-actions risk-maintenance-links">
-      {section === 'policies' ? <a className="booking-link" href="#admin/risks/units">← 返回保養提醒</a>
-        : <a className="booking-secondary" href="#admin/risks/policies">器材保養門檻</a>}
+    {section === 'units' && <div className="risk-actions risk-maintenance-links">
+      <a className="booking-secondary" href="#admin/risks/policies">器材保養門檻</a>
     </div>}
     {section === 'policies' && <PoliciesPanel session={session}/>}
     {section === 'units' && (unitId === null ? <>
-      <AlertsPanel session={session} reminders onRefresh={() => setSummaryRevision(n => n + 1)}/>
+      <AlertsPanel session={session} reminders onRefresh={refreshSummary}/>
       <UnitLookup session={session}/>
     </> : <UnitPanel key={unitId} unitId={unitId} session={session}/>)}
   </section>;
