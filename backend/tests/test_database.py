@@ -27,7 +27,7 @@ class DatabaseTests(unittest.TestCase):
                 "stock_movements", "anomalies", "equipment", "alembic_version",
                 "equipment_units", "bookings", "rentals", "rental_events",
                 "inspections", "alerts", "payments",
-                "maintenance_records", "maintenance_policies",
+                "maintenance_records", "maintenance_policies", "equipment_maintenance_policies",
                 "auth_sessions", "admin_permissions",
             })
             with engine.begin() as c:
