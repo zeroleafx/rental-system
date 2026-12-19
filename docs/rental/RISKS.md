@@ -27,7 +27,7 @@ GET alerts：limit 1–100（預設 50）、cursor 為正整數、status 為 ope
 
 PATCH alert：body 僅接受 status。open 可轉 investigating 或 resolved；investigating 可轉 resolved；resolved 不得重新開啟。同狀態重送成功；不存在 404 alert_not_found，不合法轉換 409 invalid_status_transition。狀態更新在序列化交易中驗證，不改動器材、付款或租借狀態。
 
-POST alerts/scan：不需 body；成功回傳 overdue_created、overlap_created、service_due_created（本次新增數）。逾期採 checked_out 且 now > end_at；在逾期歸還前亦於原歸還交易建立警示。同一租借只通報一次。檢查 damage_level >= 2 在原檢查交易建立警示（2 為 medium、3 為 high），以 inspection ID 區分。重疊掃描只針對已存在、仍占用器材的租借，採半開時段交集並以租借 ID 配對去重；公開查詢或失敗預約不產生警示。所有去重均包含已 resolved 的警示；交易失敗回滾。尚無自動排程。
+POST alerts/scan：不需 body；成功回傳 overdue_created、overlap_created、service_due_created（本次新增數）。逾期採 checked_out 且 now > end_at；在逾期歸還前亦於原歸還交易建立警示。同一租借只通報一次。檢查 damage_level >= 2 在原檢查交易建立警示（2 為 medium、3 為 high），以 inspection ID 區分。重疊掃描只針對已存在、仍占用器材的租借，採半開時段交集並以租借 ID 配對去重；公開查詢或失敗預約不產生警示。所有去重均包含已 resolved 的警示；交易失敗回滾。後端啟動時會自動掃描一次，之後依 `RISK_SCAN_INTERVAL_SECONDS`（預設 300 秒，設為 0 停用）在背景定期執行同一個 scan_risks；手動掃描仍可使用，兩者同時執行也會去重。排程掃描失敗（例如 SQLite 寫入鎖忙碌）只記錄錯誤，下一輪重試。
 
 逾期掃描效能：在同一個 BEGIN IMMEDIATE 寫入交易內，以 NOT EXISTS 排除相同警示類型、器材與租借 ID 的既有警示（不限制警示狀態或訊息），依租借主鍵遞增每批最多 500 筆；每批 flush 但不 commit，最後與重疊、保養警示一起 commit。保留 Python 嚴格時間比較 end_at < now，避免 SQLite 舊時間字串精度差異造成誤報；即使整批皆被排除也前移游標。歸還交易的單筆逾期檢查、付款占用與 API 契約不變；不新增索引或 migration。
 
@@ -74,7 +74,7 @@ POST alerts/scan 既有 overdue_created、overlap_created 保留，新增 servic
 
 頁面入口需 `view_risks`，管理操作另需 `manage_risks`，新增保養紀錄依 API 權限表要求；Owner 依既有角色規則操作。前端隱藏或停用控制項並非授權機制，後端須獨立檢查每個請求。禁止偽造身分欄位及自動重試寫入；寫入結果不明時，同一操作於當前 SPA 工作階段鎖定並提示先查詢核對。
 
-原有租借、付款、維護檢查與器材釋出流程不變。本階段沒有自動排程、正式門檻設定、統計儀表板或 Google 試算表變更；正式數值由團隊依器材分類配置。
+原有租借、付款、維護檢查與器材釋出流程不變。本階段已有背景定期掃描（見上方 alerts/scan 說明），但沒有正式門檻設定、統計儀表板或 Google 試算表變更；正式數值由團隊依器材分類配置。
 
 前端測試：在 frontend 目錄執行 `node --test tests/*.test.js` 與 `npm run build`。
 

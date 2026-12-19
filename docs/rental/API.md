@@ -644,7 +644,7 @@ Phase 9 增加 GET /api/v1/auth/me；Phase 10 再增加 7 條風險／保養路�
 
 第 2 節的八個操作均要求可信管理身分，並回傳 Cache-Control: no-store。警示列表與保養紀錄使用 limit（預設 50，1–100）及正整數 cursor；依各自 ID 遞減排序，下一頁傳回上一頁 next_cursor，沒有下一頁時為 null。警示可另以 status、alert_type、severity（low / medium / high）篩選；三者可組合，先篩選再分頁。未指定 severity 時仍回傳其他既有嚴重程度。所有操作成功均為 200；掃描不接受身分欄位。
 
-完整的 request、response、狀態轉換、保養時間、門檻及安全限制見 [RISKS.md](RISKS.md)。前端不得從警示自行修改租借、付款、器材狀態或假造保養紀錄。掃描目前由授權管理員手動觸發，未部署排程器。
+完整的 request、response、狀態轉換、保養時間、門檻及安全限制見 [RISKS.md](RISKS.md)。前端不得從警示自行修改租借、付款、器材狀態或假造保養紀錄。後端啟動後會立即掃描一次，之後依 `RISK_SCAN_INTERVAL_SECONDS` 自動掃描（預設 300 秒，0 為停用）；授權管理員也可手動觸發。
 
 ### 檢查寫入冪等性（Phase 12.8.7.5）
 
