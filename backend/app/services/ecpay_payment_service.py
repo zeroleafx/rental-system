@@ -121,10 +121,10 @@ def _settle(db: Session, merchant_trade_no: str, *, paid: bool, trade_no: str = 
                 db.rollback()
                 return booking_id
             if payment.status != "pending":
-                # Paid after we released the checkout: money taken, booking not held.
-                logger.error("ECPay %s: trade %s paid while payment is %s; manual refund needed",
-                             source, merchant_trade_no, payment.status)
+                # Paid after the checkout was abandoned or released: the booking is
+                # not held for it, so give the money back.
                 db.rollback()
+                _refund_late_payment(db, merchant_trade_no, trade_no, source)
                 return booking_id
             try:
                 confirm_payment_locked(db, booking_id, payment.payment_id,
@@ -157,6 +157,88 @@ def _settle(db: Session, merchant_trade_no: str, *, paid: bool, trade_no: str = 
     except Exception:
         db.rollback()
         raise
+
+
+def _refund_late_payment(db: Session, merchant_trade_no: str, trade_no: str, source: str):
+    """Refund a payment that arrived after its checkout was given up.
+
+    Claimed by recording the ECPay trade number first, so a repeated notify or
+    a query racing it does not refund twice. The payment keeps its failed /
+    expired status (the booking was never paid by it); refund_failed marks one
+    that still needs a person.
+    """
+    begin_write_transaction(db)
+    try:
+        payment = db.scalar(select(Payment).where(Payment.merchant_trade_no == merchant_trade_no,
+                                                  Payment.provider == PROVIDER))
+        if payment.status not in ("failed", "expired") or payment.provider_trade_no or not trade_no:
+            db.rollback()
+            return
+        payment.provider_trade_no = trade_no
+        claim = (payment.payment_id, payment.amount)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    payment_id, amount = claim
+    try:
+        message = ecpay.refund(ecpay.load_config(), merchant_trade_no=merchant_trade_no,
+                               trade_no=trade_no, amount=amount)
+        logger.warning("ECPay %s: late payment %s refunded (%s)", source, merchant_trade_no, message)
+        return
+    except (ecpay.ECPayRefundError, ecpay.ECPayRefundUncertain, ecpay.ECPayConfigError) as exc:
+        logger.error("ECPay %s: late payment %s NOT refunded, manual refund needed: %s",
+                     source, merchant_trade_no, exc)
+
+    begin_write_transaction(db)
+    try:
+        db.get(Payment, payment_id).status = "refund_failed"
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+
+def abandon_checkout(db: Session, identity: AuthenticatedUser, booking_id: int, *, client=None):
+    """The customer gives up the open ECPay checkout (e.g. closed the page).
+
+    ECPay is asked first: a payment that already went through is confirmed
+    instead. Otherwise the checkout is marked failed at once and the booking
+    returns to pending_payment, so it can be paid again or canceled. Should the
+    old ECPay page still be paid later, that payment is refunded automatically.
+    """
+    config = _config()
+    _require_customer(identity)
+    try:
+        booking = _own_booking(db, identity, booking_id)
+        payment = db.scalar(select(Payment).where(
+            Payment.booking_id == booking.booking_id, Payment.provider == PROVIDER,
+            Payment.status == "pending").order_by(Payment.payment_id.desc()).limit(1))
+        merchant_trade_no = None if payment is None else payment.merchant_trade_no
+    finally:
+        db.rollback()
+    if merchant_trade_no is None:
+        raise BookingServiceError(409, "payment_not_in_progress", "目前沒有進行中的綠界付款")
+
+    try:
+        result = ecpay.query_trade(config, merchant_trade_no, client=client)
+    except ecpay.ECPayQueryError as exc:
+        # Unknown whether it was paid: do not release the booking blindly.
+        logger.warning("ECPay query failed for %s: %s", merchant_trade_no, exc)
+        raise BookingServiceError(503, "payment_query_unavailable",
+                                  "暫時無法向綠界查詢付款結果，請稍後再試") from exc
+    if result.get("TradeStatus") == PAID:
+        _settle(db, merchant_trade_no, paid=True, trade_no=result.get("TradeNo", ""),
+                amount=_amount(result.get("TradeAmt")), source="abandon")
+    else:
+        _settle(db, merchant_trade_no, paid=False, source="abandon")
+
+    try:
+        booking = _own_booking(db, identity, booking_id)
+        return build_booking_detail(db, booking, availability_service.utc_now())
+    finally:
+        db.rollback()
 
 
 def _amount(value) -> int | None:

@@ -4,6 +4,7 @@ import {
   cancellationBlocked, cancelMyBooking, getMyBooking, listMyBookings, myBookingErrorMessage,
   paymentAction, paymentBlocked, payMyBookingMock,
   getPaymentSettings, ecpayTestCard, startEcpayCheckout, submitEcpayForm, refreshEcpayPayment,
+  openEcpayWindow, notifyEcpayOpener, abandonEcpayPayment, ECPAY_WINDOW,
 } from '../api/myBookingsApi.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
 import './my-bookings.css';
@@ -166,21 +167,32 @@ function MockPayment({ booking, onPaid, onUncertain }) {
 }
 
 function CopyValue({ label, value, display = value }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState(null);
   async function copy() {
+    let ok = false;
     try {
       await navigator.clipboard.writeText(value);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      ok = true;
     } catch {
-      setCopied(false);
+      // Clipboard API refused (no focus, not a secure context): use a selection copy.
+      const area = document.createElement('textarea');
+      area.value = value;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      area.remove();
     }
+    setCopied(ok ? 'ok' : 'fail');
+    setTimeout(() => setCopied(null), 2000);
   }
   return <div className="booking-test-card-row">
     <dt>{label}</dt>
-    <dd><code>{display}</code>
+    <dd><code className="booking-copy-value">{display}</code>
       <button type="button" className="booking-secondary booking-copy" onClick={copy} aria-label={`複製${label}`}>
-        {copied ? '已複製' : '複製'}
+        {copied === 'ok' ? '已複製' : copied === 'fail' ? '請手動選取' : '複製'}
       </button>
     </dd>
   </div>;
@@ -198,7 +210,7 @@ function EcpayTestCard() {
   </div>;
 }
 
-function EcpayPayment({ booking, stage, onUncertain }) {
+function EcpayPayment({ booking, stage, onStarted, onUncertain }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const busyRef = useRef(false);
@@ -209,10 +221,20 @@ function EcpayPayment({ booking, stage, onUncertain }) {
     busyRef.current = true;
     setBusy(true);
     setError(null);
+    // Open the window now, while the click still counts as a user gesture.
+    const popup = openEcpayWindow();
     try {
-      // Leaves the page; ECPay brings the browser back to this booking.
-      submitEcpayForm(await startEcpayCheckout(booking.booking_id));
+      const checkout = await startEcpayCheckout(booking.booking_id);
+      if (popup && !popup.closed) {
+        submitEcpayForm(checkout, document, ECPAY_WINDOW);
+        popup.focus();
+        onStarted(popup);
+      } else {
+        // Popup blocked or closed already: pay in this tab; ECPay's「返回商店」brings it back.
+        submitEcpayForm(checkout);
+      }
     } catch (failure) {
+      popup?.close();
       busyRef.current = false;
       setBusy(false);
       if (failure?.uncertain) onUncertain(myBookingErrorMessage(failure, 'pay'));
@@ -227,54 +249,92 @@ function EcpayPayment({ booking, stage, onUncertain }) {
       <div><dt>應付金額</dt><dd className="booking-payment-amount">{money(booking.total_amount)}</dd></div>
       <div><dt>付款期限</dt><dd>{time(booking.payment_deadline_at)}</dd></div>
     </dl>
-    <p className="booking-muted">將前往綠界的付款頁面，付款完成後按「返回商店」回到這筆預約。開始付款後，預約會保留到付款結果確認為止。</p>
+    <p className="booking-muted">會開一個綠界付款視窗，付款完成後關閉視窗或按「返回商店」，這裡就會自動更新。開始付款後，預約會保留到付款結果確認為止。</p>
     {stage && <EcpayTestCard />}
     {blocked && <p role="alert" className="booking-error">本頁面有付款處理中或結果未確認。請重新查詢訂單，勿重複付款。</p>}
     {error && <p role="alert" className="booking-error">{error}</p>}
     <div className="booking-actions booking-card-actions">
       <button type="button" className="primary" disabled={busy || blocked} onClick={pay}>
-        {busy ? '正在前往綠界…' : '前往綠界付款'}
+        {busy ? '正在開啟綠界…' : '前往綠界付款'}
       </button>
     </div>
   </section>;
 }
 
-function PaymentVerifying({ booking, onRefreshed }) {
-  const [busy, setBusy] = useState(false);
+function PaymentVerifying({ booking, stage, popupRef, onRefreshed }) {
+  const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
+  const [windowOpen, setWindowOpen] = useState(() => Boolean(popupRef.current && !popupRef.current.closed));
   const mounted = useRef(true);
   const busyRef = useRef(false);
   useEffect(() => () => { mounted.current = false; }, []);
-  // Coming back from ECPay lands here: ask ECPay for the result right away.
-  useEffect(() => { refresh(); }, [booking.booking_id]);
 
-  async function refresh() {
+  useEffect(() => {
+    // No popup (paid in this tab and came back): ask ECPay right away.
+    if (!popupRef.current || popupRef.current.closed) {
+      run('refresh');
+      return undefined;
+    }
+    // Popup open: wait until it closes or comes back to our site, then ask ECPay.
+    // Querying earlier could find no ECPay order yet and release the checkout.
+    const onMessage = event => {
+      if (event.origin === window.location.origin && event.data?.type === 'ecpay-returned'
+        && String(event.data.bookingId) === String(booking.booking_id)) finish();
+    };
+    const timer = setInterval(() => { if (popupRef.current?.closed) finish(); }, 800);
+    function finish() {
+      clearInterval(timer);
+      window.removeEventListener('message', onMessage);
+      popupRef.current = null;
+      if (mounted.current) setWindowOpen(false);
+      run('refresh');
+    }
+    window.addEventListener('message', onMessage);
+    return () => { clearInterval(timer); window.removeEventListener('message', onMessage); };
+  }, [booking.booking_id]);
+
+  async function run(kind) {
     if (busyRef.current) return;
     busyRef.current = true;
-    setBusy(true);
+    setBusy(kind);
     setError(null);
     try {
-      const row = await refreshEcpayPayment(booking.booking_id);
+      if (kind === 'abandon') {
+        popupRef.current?.close();
+        popupRef.current = null;
+        setWindowOpen(false);
+      }
+      const row = kind === 'abandon'
+        ? await abandonEcpayPayment(booking.booking_id)
+        : await refreshEcpayPayment(booking.booking_id);
       if (!mounted.current) return;
-      if (row.status === 'payment_verifying') setError('綠界尚未回報付款完成。若剛付款，請稍候再查詢；若已放棄付款，約 10 分鐘後可重新付款。');
-      else onRefreshed(row);
+      if (row.status === 'payment_verifying') setError('綠界尚未回報付款完成。若剛付款，請稍候再查詢；若不打算付款或付款視窗已關閉，可以放棄這次付款。');
+      else onRefreshed(row, kind);
     } catch (failure) {
       if (mounted.current) setError(myBookingErrorMessage(failure));
     } finally {
       busyRef.current = false;
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setBusy(null);
     }
   }
 
   return <section className="booking-card booking-payment" aria-label="付款確認中">
     <h2>付款確認中</h2>
-    <p>已前往綠界付款，正在向綠界確認付款結果。在綠界付款完成後，按頁面上的「返回商店」即可回到這裡。</p>
+    <p>{windowOpen
+      ? '已開啟綠界付款視窗。付款完成後關閉視窗或按「返回商店」，這裡會自動確認付款結果。'
+      : '正在向綠界確認付款結果。'}</p>
+    {stage && windowOpen && <EcpayTestCard />}
     {error && <p role="status" className="booking-muted">{error}</p>}
     <div className="booking-actions booking-card-actions">
-      <button type="button" className="booking-secondary" disabled={busy} onClick={refresh}>
-        {busy ? '查詢中…' : '向綠界查詢付款結果'}
+      {windowOpen && <button type="button" className="primary" onClick={() => popupRef.current?.focus()}>回到付款視窗</button>}
+      <button type="button" className="booking-secondary" disabled={Boolean(busy)} onClick={() => run('refresh')}>
+        {busy === 'refresh' ? '查詢中…' : '向綠界查詢付款結果'}
+      </button>
+      <button type="button" className="booking-secondary" disabled={Boolean(busy)} onClick={() => run('abandon')}>
+        {busy === 'abandon' ? '處理中…' : '放棄這次付款'}
       </button>
     </div>
+    <p className="booking-muted">放棄後可以重新付款或取消預約。若舊的付款頁之後仍被付款，系統會自動退款。</p>
   </section>;
 }
 
@@ -295,6 +355,7 @@ function BookingDetail({ bookingId }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const popupRef = useRef(null);
   const busyRef = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -376,17 +437,25 @@ function BookingDetail({ bookingId }) {
         key={booking.booking_id}
         booking={booking}
         stage={payment.stage}
+        onStarted={popup => {
+          popupRef.current = popup;
+          setFeedback(null);
+          setState(current => current.booking
+            ? { booking: { ...current.booking, status: 'payment_verifying' } } : current);
+        }}
         onUncertain={text => { setFeedback({ error: true, text }); setState({}); }}
       />}
       {paymentAction(booking) && mode === 'disabled' && <p className="booking-card">目前未開放線上付款，請聯絡店家。</p>}
       {booking.status === 'payment_verifying' && mode === 'ecpay' && <PaymentVerifying
         key={`verifying-${booking.booking_id}`}
         booking={booking}
-        onRefreshed={row => {
+        stage={payment.stage}
+        popupRef={popupRef}
+        onRefreshed={(row, kind) => {
           setState({ booking: row });
           setFeedback({ text: row.status === 'confirmed' ? '付款成功，預約已確認。請依預約時間到店取件。'
             : row.status === 'expired' ? '付款未完成，且已超過付款期限，預約已取消。'
-              : '付款未完成，可以重新付款。' });
+              : kind === 'abandon' ? '已放棄這次付款，可以重新付款或取消預約。' : '付款未完成，可以重新付款。' });
         }}
       />}
       <section className="booking-card">
@@ -425,6 +494,9 @@ function BookingDetail({ bookingId }) {
 }
 
 export default function MyBookingsPage({ bookingId }) {
+  // Inside the ECPay popup after「返回商店」: hand back to the booking page and close.
+  const [returned] = useState(() => bookingId !== null && notifyEcpayOpener(bookingId));
+  if (returned) return <p role="status">付款視窗已完成，正在回到預約頁…</p>;
   return <section className="my-bookings" aria-label="我的預約管理">
     {bookingId === null ? <BookingList /> : <BookingDetail bookingId={bookingId} />}
   </section>;

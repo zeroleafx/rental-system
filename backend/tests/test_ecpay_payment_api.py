@@ -374,3 +374,96 @@ def test_refund_network_error_is_uncertain():
 
     with pytest.raises(ecpay.ECPayRefundUncertain):
         do_refund(Down())
+
+
+# --- Abandoning a checkout and late payments --------------------------------
+
+def abandon(client, booking_id):
+    return client.post(f"{BASE_URL}/{booking_id}/payments/ecpay/abandon")
+
+
+def fake_refund(monkeypatch, error=None):
+    calls = []
+
+    def refund(config, *, merchant_trade_no, trade_no, amount, client=None):
+        calls.append((merchant_trade_no, trade_no, amount))
+        if error is not None:
+            raise error
+        return "N: 成功"
+
+    monkeypatch.setattr(ecpay, "refund", refund)
+    return calls
+
+
+def test_abandon_unpaid_checkout_frees_booking_at_once(api, monkeypatch):
+    client, _, engine = api
+    booking, fields = started(client)
+    fake_query(monkeypatch, status="0")  # ECPay order exists, not paid
+
+    response = abandon(client, booking["booking_id"])
+
+    assert response.status_code == 200 and response.json()["status"] == "pending_payment"
+    assert state(engine, booking["booking_id"]) == ("pending_payment", [("failed", None)])
+    # Can pay again with a new checkout, or cancel.
+    assert start(client, booking["booking_id"]).status_code == 200
+
+
+def test_abandoned_booking_can_be_canceled(api, monkeypatch):
+    client, _, _ = api
+    booking, _ = started(client)
+    fake_query(monkeypatch, status="10200047")
+    abandon(client, booking["booking_id"])
+    response = client.post(f"{BASE_URL}/{booking['booking_id']}/cancel")
+    assert response.status_code == 200 and response.json()["status"] == "canceled"
+
+
+def test_abandon_confirms_if_already_paid(api, monkeypatch):
+    client, _, engine = api
+    booking, fields = started(client)
+    fake_query(monkeypatch, status="1", amount=fields["TotalAmount"])
+
+    assert abandon(client, booking["booking_id"]).json()["status"] == "confirmed"
+    assert state(engine, booking["booking_id"]) == ("confirmed", [("paid", "Q1234567890")])
+
+
+def test_abandon_query_failure_keeps_checkout(api, monkeypatch):
+    client, _, engine = api
+    booking, _ = started(client)
+    fake_query(monkeypatch, status="0", **{"raise": ecpay.ECPayQueryError("down")})
+
+    assert_error(abandon(client, booking["booking_id"]), 503, "payment_query_unavailable")
+    assert state(engine, booking["booking_id"]) == ("payment_verifying", [("pending", None)])
+
+
+def test_abandon_without_open_checkout_is_409(api, monkeypatch):
+    client, _, _ = api
+    booking = create_booking(client)
+    fake_query(monkeypatch, status="0")
+    assert_error(abandon(client, booking["booking_id"]), 409, "payment_not_in_progress")
+
+
+def test_late_payment_after_abandon_is_refunded_once(api, monkeypatch):
+    client, _, engine = api
+    booking, fields = started(client)
+    fake_query(monkeypatch, status="0")
+    abandon(client, booking["booking_id"])
+    calls = fake_refund(monkeypatch)
+
+    # The old ECPay page was still open and got paid; ECPay notifies twice.
+    assert notify(client, result_params(fields)).text == "1|OK"
+    assert notify(client, result_params(fields)).text == "1|OK"
+
+    assert calls == [(fields["MerchantTradeNo"], "2412131234567890", int(fields["TotalAmount"]))]
+    # The booking is untouched and still payable.
+    assert state(engine, booking["booking_id"]) == ("pending_payment", [("failed", "2412131234567890")])
+
+
+def test_late_payment_refund_failure_needs_review(api, monkeypatch):
+    client, _, engine = api
+    booking, fields = started(client)
+    fake_query(monkeypatch, status="0")
+    abandon(client, booking["booking_id"])
+    fake_refund(monkeypatch, ecpay.ECPayRefundError("R: 失敗"))
+
+    assert notify(client, result_params(fields)).text == "1|OK"
+    assert state(engine, booking["booking_id"]) == ("pending_payment", [("refund_failed", "2412131234567890")])

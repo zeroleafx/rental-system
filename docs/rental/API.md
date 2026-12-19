@@ -71,6 +71,7 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 | POST | `/api/v1/bookings/{booking_id}/payments/mock` | Customer（本人，僅 mock 模式） | 200 | BookingRead |
 | POST | `/api/v1/bookings/{booking_id}/payments/ecpay` | Customer（本人，僅 ecpay 模式） | 200 | ECPayCheckout |
 | POST | `/api/v1/bookings/{booking_id}/payments/ecpay/refresh` | Customer（本人，僅 ecpay 模式） | 200 | BookingRead |
+| POST | `/api/v1/bookings/{booking_id}/payments/ecpay/abandon` | Customer（本人，僅 ecpay 模式） | 200 | BookingRead |
 | GET | `/api/v1/payments/mode` | 公開 | 200 | `{"mode": "mock" \| "ecpay" \| "disabled"}` |
 | POST | `/api/v1/payments/ecpay/notify` | 綠界伺服器（CheckMacValue） | 200 | `1\|OK` |
 | POST | `/api/v1/payments/ecpay/result` | 顧客瀏覽器自綠界返回（CheckMacValue） | 303 | 轉址到預約頁 |
@@ -354,7 +355,13 @@ Body：`{"outcome": "success" | "failure"}`，不接受其他欄位。
 
 核准綠界付款的取消申請（`POST /api/v1/admin/bookings/{booking_id}/cancellation`，`approve`）會直接向綠界退刷：先把 Booking 與 Payment 標為 `refunding` 並提交，再呼叫綠界，避免連線等待時鎖住資料庫，也防止重複退款。退款成功後改為 canceled / refunded 並釋放器材；綠界明確拒絕時回到 cancel_requested / paid，回 409 `refund_failed`（message 帶綠界原因）；結果不明時維持 refunding，回 503 `refund_uncertain`，可再次核准重試（此時不能駁回）。
 
-付款成功時沿用 `confirm_payment_locked` 的所有檢查。若綠界已扣款但訂單無法確認（例如器材已進維護），Payment 仍記為 paid、Booking 維持 payment_verifying，需人工處理退款；已放棄的付款若之後才付款成功，只記錄錯誤日誌，同樣需人工退款。綠界後台的「模擬付款」（`SimulatePaid=1`）只在 stage 接受。
+4. `POST /api/v1/bookings/{booking_id}/payments/ecpay/abandon`（本人 Customer）：顧客放棄進行中的付款（例如關掉付款頁）。先向綠界查詢：已付款就直接確認；否則 Payment 改 failed、Booking 立即回到 pending_payment，可重新付款或取消。查詢失敗為 503 `payment_query_unavailable`，不會盲目釋放；沒有進行中的付款為 409 `payment_not_in_progress`。
+
+已放棄或已釋放的付款若之後仍在舊付款頁完成，會先記錄綠界交易編號（防止重送通知時重複退款），再自動向綠界退款；退款失敗時 Payment 標為 `refund_failed`，需人工處理。
+
+前端以彈出視窗開啟綠界付款頁，預約頁保持開啟；視窗關閉或在視窗內按「返回商店」後，預約頁才向綠界查詢結果。彈出視窗被封鎖時改在同一分頁付款。
+
+付款成功時沿用 `confirm_payment_locked` 的所有檢查。若綠界已扣款但訂單無法確認（例如器材已進維護），Payment 仍記為 paid、Booking 維持 payment_verifying，需人工處理退款。綠界後台的「模擬付款」（`SimulatePaid=1`）只在 stage 接受。
 
 ### POST /api/v1/bookings/{booking_id}/cancel
 

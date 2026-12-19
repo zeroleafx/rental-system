@@ -39,3 +39,4 @@
 .booking-test-card-row dd { margin: 0; display: flex; align-items: center; gap: 10px; }
 .booking-test-card-row code { font-size: 16px; letter-spacing: .5px; }
 .booking-copy { padding: 4px 12px; font-size: 13px; }
+.booking-copy-value { user-select: all; }

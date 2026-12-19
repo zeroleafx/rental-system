@@ -204,10 +204,48 @@ export async function startEcpayCheckout(value) {
 }
 
 // Navigates away: the browser posts the signed form to ECPay.
-export function submitEcpayForm({ action_url: action, fields }, doc = document) {
+export const ECPAY_WINDOW = 'ecpay_checkout';
+
+// Must run synchronously inside the click handler, or popup blockers refuse it.
+// Returns null when the popup is blocked; the checkout then uses this tab.
+export function openEcpayWindow(win = window) {
+  const width = 520;
+  const height = 760;
+  const left = Math.max(0, Math.round((win.screenX ?? 0) + ((win.outerWidth ?? width) - width) / 2));
+  const top = Math.max(0, Math.round((win.screenY ?? 0) + ((win.outerHeight ?? height) - height) / 2));
+  let popup = null;
+  try {
+    popup = win.open('', ECPAY_WINDOW, `popup,width=${width},height=${height},left=${left},top=${top}`);
+  } catch {
+    popup = null;
+  }
+  if (!popup) return null;
+  try {
+    popup.document.title = '前往綠界付款';
+    popup.document.body.textContent = '正在前往綠界付款頁面…';
+  } catch {
+    // An old checkout window may still show ECPay (other origin): it is reused.
+  }
+  return popup;
+}
+
+// The popup came back to our site (ECPay「返回商店」): tell the booking page and close.
+export function notifyEcpayOpener(bookingId, win = window) {
+  if (win.name !== ECPAY_WINDOW || !win.opener || win.opener.closed) return false;
+  try {
+    win.opener.postMessage({ type: 'ecpay-returned', bookingId }, win.location.origin);
+  } catch {
+    return false;
+  }
+  win.close();
+  return true;
+}
+
+export function submitEcpayForm({ action_url: action, fields }, doc = document, target) {
   const form = doc.createElement('form');
   form.method = 'POST';
   form.action = action;
+  if (target) form.target = target;
   form.acceptCharset = 'UTF-8';
   form.hidden = true;
   for (const [name, value] of Object.entries(fields)) {
@@ -219,6 +257,14 @@ export function submitEcpayForm({ action_url: action, fields }, doc = document) 
   }
   doc.body.appendChild(form);
   form.submit();
+  form.remove();
+}
+
+export async function abandonEcpayPayment(value, { signal } = {}) {
+  const id = parseBookingId(value);
+  const row = await requestJson(`/api/v1/bookings/${id}/payments/ecpay/abandon`, { method: 'POST', signal });
+  if (!validDetail(row, id)) throw new ApiError('invalid_response');
+  return row;
 }
 
 export async function refreshEcpayPayment(value, { signal } = {}) {
@@ -253,6 +299,7 @@ export function myBookingErrorMessage(error, operation = 'read') {
     reserved_unit_not_found: '預約的器材資料異常，付款未完成，請聯絡管理員。',
     payment_amount_mismatch: '付款金額與訂單不符，付款未完成，請聯絡管理員。',
     payment_amount_invalid: '這筆訂單的金額無法使用線上付款，請聯絡管理員。',
+    payment_not_in_progress: '這筆預約目前沒有進行中的綠界付款，請重新查詢訂單。',
     payment_query_unavailable: '暫時無法向綠界查詢付款結果，請稍後再試。',
   };
   if (operation === 'cancel' && error?.code === 'authentication_unavailable') {

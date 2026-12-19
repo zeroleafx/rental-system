@@ -140,7 +140,7 @@ test('the ECPay form posts every signed field to the checkout URL', () => {
   const doc = {
     createElement: tag => {
       const el = { tag, children: [], appendChild(child) { this.children.push(child); },
-        submit() { submitted = this; } };
+        submit() { submitted = this; }, remove() {} };
       created.push(el);
       return el;
     },
@@ -178,4 +178,50 @@ test('test card expiry is always in the future', () => {
   const card = ecpayTestCard(new Date('2026-12-19T00:00:00Z'));
   assert.equal(card.expiry, '12/29');
   assert.equal(card.number, card.display.replaceAll('-', ''));
+});
+
+import { openEcpayWindow, notifyEcpayOpener, abandonEcpayPayment, ECPAY_WINDOW } from '../src/api/myBookingsApi.js';
+
+test('ECPay window opens as a named popup and reports a blocked popup as null', () => {
+  const calls = [];
+  const popup = { document: { title: '', body: { textContent: '' } } };
+  const win = { screenX: 0, screenY: 0, outerWidth: 1200, outerHeight: 900,
+    open: (...args) => { calls.push(args); return popup; } };
+  assert.equal(openEcpayWindow(win), popup);
+  assert.equal(calls[0][1], ECPAY_WINDOW);
+  assert.match(calls[0][2], /popup,width=520,height=760/);
+  assert.match(popup.document.body.textContent, /綠界/);
+  assert.equal(openEcpayWindow({ open: () => null }), null);
+  assert.equal(openEcpayWindow({ open: () => { throw new Error('blocked'); } }), null);
+});
+
+test('ECPay form posts into the popup when a target is given', () => {
+  const made = [];
+  const doc = {
+    body: { appendChild: node => made.push(node) },
+    createElement: tag => ({ tag, children: [], appendChild(c) { this.children.push(c); },
+      submit() { this.submitted = true; }, remove() { this.removed = true; } }),
+  };
+  submitEcpayForm({ action_url: 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5', fields: { A: '1' } }, doc, ECPAY_WINDOW);
+  assert.equal(made[0].target, ECPAY_WINDOW);
+  assert.equal(made[0].submitted, true);
+  assert.equal(made[0].removed, true);
+});
+
+test('popup hands back to its opener only when it is the ECPay window', () => {
+  const sent = [];
+  let closed = false;
+  const opener = { closed: false, postMessage: (data, origin) => sent.push([data, origin]) };
+  const win = { name: ECPAY_WINDOW, opener, location: { origin: 'http://127.0.0.1:5173' }, close: () => { closed = true; } };
+  assert.equal(notifyEcpayOpener('7', win), true);
+  assert.deepEqual(sent, [[{ type: 'ecpay-returned', bookingId: '7' }, 'http://127.0.0.1:5173']]);
+  assert.equal(closed, true);
+  assert.equal(notifyEcpayOpener('7', { ...win, name: '' }), false);
+  assert.equal(notifyEcpayOpener('7', { ...win, opener: null }), false);
+});
+
+test('abandon posts to the abandon endpoint', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => json(detail(9, 'pending_payment')));
+  assert.equal((await abandonEcpayPayment(9)).status, 'pending_payment');
+  assert.match(String(fetch.mock.calls[0].arguments[0]), /\/api\/v1\/bookings\/9\/payments\/ecpay\/abandon$/);
 });
