@@ -7,6 +7,7 @@ from sqlalchemy import text
 from app.database import engine
 
 from app.routers import (
+    admin_accounts,
     admin_bookings,
     admin_overview,
     auth_session,
@@ -46,6 +47,7 @@ app.include_router(availability.router)
 
 app.include_router(bookings.router)
 
+app.include_router(admin_accounts.router)
 app.include_router(admin_bookings.router)
 app.include_router(admin_overview.router)
 app.include_router(risks.router)

@@ -38,6 +38,7 @@ export function managementIdentity(session) {
       || !session.permissions.every(p => typeof p === 'string')) return null;
   const permissions = session.permissions;
   const parents = {
+    toggle_user_active: 'view_users',
     checkout_rentals: 'view_rentals', return_rentals: 'view_rentals',
     manage_equipment: 'view_products_inventory', update_equipment: 'view_products_inventory',
   };
@@ -57,7 +58,7 @@ export async function getBrowserSession({ signal } = {}) {
 }
 
 export const PERMISSION_GROUPS = Object.freeze({
-  view_users: ['toggle_user_active', 'force_logout'],
+  view_users: ['toggle_user_active'],
   view_rentals: ['edit_rentals', 'checkout_rentals', 'cancel_rentals', 'return_rentals'],
   view_products_inventory: ['manage_equipment', 'update_equipment'],
   view_risks: ['manage_risks'],
@@ -127,6 +128,18 @@ async function writeCredentials(action, username, password) {
 
 export const loginLocal = (username, password) => writeCredentials('login', username, password);
 export const registerLocal = (username, password) => writeCredentials('register', username, password);
+export async function changeLocalUsername(username) {
+  if (typeof username !== 'string' || usernameError(username)) throw new ApiError('validation_error');
+  const name = username.trim();
+  const data = await requestJson('/api/v1/auth/username', {
+    method: 'PUT', authRequest: true, body: { username: name },
+  });
+  if (!validId(data?.user_id) || data.username !== name || !['customer', 'admin', 'owner'].includes(data.role)) {
+    throw new ApiError('invalid_response', { uncertain: true });
+  }
+  return data.username;
+}
+
 export async function changeLocalPassword(currentPassword, newPassword) {
   await requestJson('/api/v1/auth/password', {
     method: 'PUT', authRequest: true, allowNoContent: true,
@@ -175,6 +188,10 @@ export function accountError(error) {
     account_inactive: '帳號已停用。',
     permission_denied: '目前沒有操作權限，或操作來源不符。',
     admin_not_found: '找不到指定的本機管理員。',
+    account_not_found: '找不到指定的本機帳號。',
+    account_status_changed: '帳號狀態已變更，請重新確認。',
+    account_target_changed: '帳號已變更，請重新查詢。',
+    account_has_history: '此帳號有訂單或其他歷史紀錄，請改用停用。',
     authentication_unavailable: '帳號服務暫時無法使用。',
   })[error?.code] ?? '操作失敗，請重新查詢後再試。';
 }

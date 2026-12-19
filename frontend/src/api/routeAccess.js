@@ -13,6 +13,7 @@ export function routeAccess(session) {
     bookings: authenticated,
     overview: !!identity,
     adminBookings: can('view_rentals'),
+    accounts: session?.mode === 'local' && Boolean(identity),
     units: can('view_products_inventory'),
     risks: !!identity && hasRiskPermission(session),
     permissions: !!identity && identity.role === 'Owner' && session.mode === 'local',
@@ -23,6 +24,7 @@ export function requiredAccess(hash) {
   if (hash === '#account/permissions') return 'permissions';
   if (hash === '#bookings' || hash.startsWith('#bookings/')) return 'bookings';
   if (hash === '#admin/bookings' || hash.startsWith('#admin/bookings/')) return 'adminBookings';
+  if (hash === '#admin/accounts') return 'accounts';
   if (hash === '#admin/units' || hash.startsWith('#admin/units/')) return 'units';
   if (hash === '#admin/risks' || hash.startsWith('#admin/risks/')) return 'risks';
   if (hash === '#admin' || hash.startsWith('#admin/')) return 'overview';

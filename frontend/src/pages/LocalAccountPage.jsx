@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { accountError, changeLocalPassword, getLocalAdmins, getAdminPermissions, loginLocal, registrationErrors, usernameError, checkUsername,
+import { accountError, changeLocalPassword, changeLocalUsername, getLocalAdmins, getAdminPermissions, loginLocal, registrationErrors, usernameError, checkUsername,
   registerLocal, saveAdminPermissions, toggleGrant, PERMISSION_GROUPS } from '../api/authApi.js';
 import './local-account.css';
 
 const labels = {
-  view_users: '查看使用者', toggle_user_active: '啟用／停用帳號', force_logout: '強制登出',
+  view_users: '帳號管理', toggle_user_active: '啟用／停用帳號',
   view_rentals: '查看租借', edit_rentals: '編輯租借', checkout_rentals: '器材出借',
   cancel_rentals: '取消租借', return_rentals: '器材歸還',
   view_products_inventory: '查看商品與庫存', manage_equipment: '管理器材', update_equipment: '更新器材',
@@ -132,7 +132,7 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
       ? session.role === 'Owner'
         ? <AdminPermissions key={session.username} />
         : <p role="alert">僅限系統擁有者管理權限。</p>
-      : <section className="account-panel account-profile" aria-label="帳號資訊">
+      : <section key={session.username} className="account-panel account-profile" aria-label="帳號資訊">
         <header className="account-profile-header">
           <div className="account-profile-identity">
             <span className="account-profile-avatar" aria-hidden="true">
@@ -151,7 +151,11 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
           </span>
           <span aria-hidden="true">→</span>
         </a>}
-        <PasswordSettings key={session.username} />
+        <UsernameSettings currentName={session.username} onSaved={name => {
+          setMessage(`使用者名稱已改為「${name}」。`);
+          refreshSession();
+        }} />
+        <PasswordSettings />
         {session.role === 'Owner' && <a className="primary" href="#account/permissions">管理員權限</a>}
         {session.role === 'Admin' && <section className="account-profile-permissions" aria-labelledby="account-grants">
           <h3 id="account-grants">目前權限</h3>
@@ -161,6 +165,83 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
         </section>}
       </section>)}
     {permissionsPage && <a href="#account">← 返回我的帳戶</a>}
+  </section>;
+}
+
+function UsernameSettings({ currentName, onSaved }) {
+  const [name, setName] = useState('');
+  const [issue, setIssue] = useState('');
+  const [available, setAvailable] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const request = useRef(null);
+  const lock = useRef(false);
+  useEffect(() => () => request.current?.abort(), []);
+
+  const validate = () => usernameError(name)
+    || (name.trim() === currentName ? '請輸入與目前帳號不同的名稱。' : '');
+
+  async function checkName() {
+    if (lock.current || uncertain || !name.trim()) return;
+    request.current?.abort();
+    const message = validate();
+    setIssue(message);
+    setAvailable(false);
+    if (message) return;
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      const free = await checkUsername(name, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (free) setAvailable(true);
+      else setIssue('此帳號已存在。');
+    } catch {
+      // The save request checks uniqueness even when the preview is unavailable.
+    }
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    if (lock.current || uncertain) return;
+    request.current?.abort();
+    const message = validate();
+    setIssue(message);
+    setAvailable(false);
+    if (message) return;
+    lock.current = true;
+    setSaving(true);
+    try {
+      onSaved(await changeLocalUsername(name));
+    } catch (error) {
+      setIssue(accountError(error));
+      setUncertain(Boolean(error?.uncertain));
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  }
+
+  return <section className="account-security" aria-labelledby="account-username-heading">
+    <h3 id="account-username-heading">帳號資料</h3>
+    <details>
+      <summary>更改使用者名稱</summary>
+      <form className="account-settings-form" noValidate onSubmit={save}>
+        <label>新使用者名稱
+          <input name="new_username" autoComplete="off" required disabled={saving || uncertain}
+            value={name} aria-invalid={Boolean(issue)}
+            aria-describedby={issue ? 'account-new-username-error' : 'account-new-username-hint'}
+            onBlur={checkName} onChange={event => {
+              request.current?.abort();
+              setName(event.target.value);
+              setIssue('');
+              setAvailable(false);
+            }} />
+        </label>
+        <p id="account-new-username-hint">{available ? '此名稱目前可以使用。' : '使用 3～100 個字元。更改後，請用新名稱登入。'}</p>
+        {issue && <p id="account-new-username-error" className="account-field-error" role="alert">{issue}</p>}
+        <button className="primary" disabled={saving || uncertain}>{saving ? '儲存中…' : '儲存使用者名稱'}</button>
+      </form>
+    </details>
   </section>;
 }
 
@@ -208,7 +289,7 @@ function PasswordSettings() {
     <h3 id="account-security-heading">帳號安全</h3>
     <details>
       <summary>變更密碼</summary>
-      <form className="account-password-form" onSubmit={save}>
+      <form className="account-settings-form" onSubmit={save}>
         <p>變更後，其他裝置需要重新登入。</p>
         <label>目前密碼
           <input name="current_password" type="password" autoComplete="current-password" maxLength={128} required disabled={saving} />

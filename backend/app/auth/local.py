@@ -144,7 +144,7 @@ def session_account(db: Session, request: Request):
 # Preserve the existing account service permission groups. Unknown stored keys
 # never authorize operations, and secondary grants require the primary grant.
 PERMISSION_GROUPS = {
-    "view_users": ("toggle_user_active", "force_logout"),
+    "view_users": ("toggle_user_active",),
     "view_rentals": ("edit_rentals", "checkout_rentals", "cancel_rentals", "return_rentals"),
     "view_products_inventory": ("manage_equipment", "update_equipment"),
     "view_risks": ("manage_risks",),
