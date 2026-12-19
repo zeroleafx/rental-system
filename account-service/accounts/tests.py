@@ -168,3 +168,30 @@ class RentalBrowserFlowTests(TestCase):
         self.assertRedirects(result, "/", fetch_redirect_response=False)
         store = import_module(settings.SESSION_ENGINE).SessionStore(session_key=old_key)
         self.assertIsNone(store.get("user_id"))
+
+
+class DefaultAdminPermissionTests(TestCase):
+    """Admins may answer support chats until an Owner explicitly revokes it."""
+
+    def check(self, rows):
+        from accounts import services
+        with patch("accounts.services._find_user_record", return_value=(None, 2, USER)), \
+                patch("accounts.services.get_worksheet"), \
+                patch("accounts.services.get_records", return_value=rows):
+            grants = services.get_admin_permissions(USER["user_id"], USER["user_id"])
+            try:
+                allowed = services.require_admin_permission(USER["user_id"], "handle_support")
+            except PermissionError:
+                allowed = False
+        self.assertEqual(grants["handle_support"], allowed)
+        return grants
+
+    def test_granted_without_a_stored_row(self):
+        grants = self.check([])
+        self.assertEqual([key for key, value in grants.items() if value], ["handle_support"])
+
+    def test_owner_can_revoke(self):
+        row = {"admin_user_id": USER["user_id"], "permission_key": "handle_support", "is_granted": "FALSE"}
+        self.assertFalse(self.check([row])["handle_support"])
+        # Another admin's revocation does not matter.
+        self.assertTrue(self.check([{**row, "admin_user_id": "other"}])["handle_support"])

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -441,3 +441,36 @@ class EquipmentMaintenancePolicy(Base):
     usage_days: Mapped[int] = mapped_column(Integer)
     updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     updated_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class SupportConversation(Base):
+    """A customer's chat with human support, opened when the bot hands off."""
+    __tablename__ = "support_conversations"
+    __table_args__ = (
+        CheckConstraint("status IN ('waiting', 'active', 'closed')", name="ck_support_status"),
+        # One open conversation per customer.
+        Index("uq_support_open_per_user", "user_id", unique=True,
+              sqlite_where=text("status != 'closed'")),
+    )
+
+    conversation_id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="waiting", server_default="waiting")
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class SupportMessage(Base):
+    __tablename__ = "support_messages"
+    __table_args__ = (
+        CheckConstraint("sender IN ('customer', 'bot', 'agent', 'system')", name="ck_support_sender"),
+    )
+
+    message_id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("support_conversations.conversation_id", ondelete="CASCADE"), index=True)
+    sender: Mapped[str] = mapped_column(String(20))
+    body: Mapped[str] = mapped_column(Text)
+    agent_name: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime)

@@ -9,6 +9,7 @@ const labels = {
   cancel_rentals: '取消租借', return_rentals: '器材歸還',
   view_products_inventory: '查看商品與庫存', manage_equipment: '管理器材', update_equipment: '更新器材',
   view_risks: '查看風險', manage_risks: '管理風險', view_logs: '查看紀錄',
+  handle_support: '回覆客服對話',
 };
 const roleLabels = { Customer: '顧客', Admin: '管理員', Owner: '系統擁有者' };
 

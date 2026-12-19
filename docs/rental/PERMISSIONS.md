@@ -47,6 +47,9 @@
 | POST | /api/v1/admin/bookings/{booking_id}/return | 拒絕 | 拒絕 | 指定權限 | 允許 | return_rentals |
 | POST | /api/v1/admin/bookings/{booking_id}/cancellation | 拒絕 | 拒絕 | 指定權限 | 允許 | cancel_rentals |
 | GET | /api/v1/admin/bookings/{booking_id}/events | 拒絕 | 拒絕 | 指定權限 | 允許 | view_rentals |
+| POST | /api/v1/support/bot、GET /api/v1/support/faq | 允許 | 允許 | 允許 | 允許 | — |
+| GET/POST | /api/v1/support/conversation（含 /messages、/close） | 拒絕 | 本人 | 拒絕 | 拒絕 | — |
+| GET/POST | /api/v1/admin/support/conversations（含 /{id}、/messages、/close） | 拒絕 | 拒絕 | 指定權限 | 允許 | handle_support |
 | GET | /api/v1/alerts | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks |
 | PATCH | /api/v1/alerts/{alert_id} | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks |
 | POST | /api/v1/alerts/scan | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks |
@@ -93,6 +96,7 @@
 | view_rentals | return_rentals | 已使用 |
 | view_products_inventory | manage_equipment | 已使用 |
 | view_products_inventory | update_equipment | 已使用 |
+| handle_support | （無次權限） | 客服對話：查看與回覆顧客、結束對話。管理員預設擁有，Owner 可取消 |
 | view_risks | manage_risks | 已使用；須同時具備主權限 |
 
 主權限本身也用於對應讀取 API。帳號分支的管理頁面提供 `confirm_rentals` 測試操作，以 view_rentals 檢查該操作；這不代表 FastAPI 有付款確認 HTTP 端點，也不代表僅有查看權就能確認付款。

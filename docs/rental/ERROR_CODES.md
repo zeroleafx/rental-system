@@ -134,6 +134,11 @@ Auth dependency 的 HTTPException 由對應 router 展平，details 為 null；�
 | `authentication_unavailable` | 身分驗證服務目前無法使用 | `dependencies.py` |
 | `refund_failed` | 綠界拒絕退款，訂單回到取消申請中 | `rental_service.py` |
 | `refund_uncertain` | 無法確認綠界退款結果（503），訂單維持退款處理中，可再次核准重試 | `rental_service.py` |
+| `support_not_open` | 顧客目前沒有進行中的真人客服對話 | `support_service.py` |
+| `support_closed` | 客服對話已結束，不能再回覆 | `support_service.py` |
+| `support_not_found` | 找不到客服對話（404） | `support_service.py` |
+| `support_conversation_full` | 對話訊息已達 300 則上限 | `support_service.py` |
+| `support_conflict` | 同時開啟客服對話等寫入衝突 | `support_service.py` |
 | `payment_not_in_progress` | 這筆預約沒有進行中的綠界付款可放棄 | `ecpay_payment_service.py` |
 | `payment_query_unavailable` | 暫時無法向綠界查詢付款結果 | `ecpay_payment_service.py` |
 | `payment_unavailable` | 目前未啟用付款服務（`RENTAL_PAYMENT_MODE` 不是 `mock`） | `mock_payment_service.py` |
