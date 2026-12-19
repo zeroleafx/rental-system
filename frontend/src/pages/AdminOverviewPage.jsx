@@ -101,7 +101,7 @@ export default function AdminOverviewPage({ access }) {
       {canRead && <button className="booking-secondary" type="button" disabled={loading}
         onClick={() => setVersion(value => value + 1)}>重新整理</button>}
     </div>
-    {!canRead && (access.units || access.permissions) && <p>目前帳號可使用下方的管理功能。</p>}
+    {!canRead && (access.units || access.permissions || access.support) && <p>目前帳號可使用下方的管理功能。</p>}
     {canRead && loading && <p role="status">正在讀取營運資料…</p>}
     {canRead && error && <p className="booking-error" role="alert">營運資料暫時無法載入，請重新整理。</p>}
     {canRead && data && <div className="overview-metrics">

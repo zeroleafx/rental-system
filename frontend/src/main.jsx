@@ -10,6 +10,8 @@ import AdminOverviewPage from './pages/AdminOverviewPage.jsx';
 import AdminBookingsPage from './pages/AdminBookingsPage.jsx';
 import EquipmentUnitsPage from './pages/EquipmentUnitsPage.jsx';
 import RisksPage from './pages/RisksPage.jsx';
+import AdminSupportPage from './pages/AdminSupportPage.jsx';
+import SupportWidget from './pages/SupportWidget.jsx';
 import { routeAccess, requiredAccess } from './api/routeAccess.js';
 import { Navigation, RestrictedPage } from './pages/RouteAccess.jsx';
 import './rental-theme.css';
@@ -50,6 +52,8 @@ function App() {
   const isUnitDetail = hash.startsWith('#admin/units/');
   const unitId = isUnitDetail ? hash.slice('#admin/units/'.length) : null;
   const isAdminAccounts = hash === '#admin/accounts';
+  const isAdminSupport = hash === '#admin/support' || hash.startsWith('#admin/support/');
+  const supportConversationId = hash.startsWith('#admin/support/') ? hash.slice('#admin/support/'.length) : null;
   const isAdminUnits = hash === '#admin/units' || isUnitDetail;
   const isRiskUnitDetail = hash.startsWith('#admin/risks/units/');
   const isUnresolvedAlerts = hash === '#admin/risks/unresolved';
@@ -62,7 +66,7 @@ function App() {
   const view = isAccount ? 'account' : hash === '#equipment' || isEquipmentDetail
     ? 'equipment'
     : hash === '#bookings' || isBookingDetail ? 'bookings'
-      : hash === '#admin' || isAdminBookings || isAdminAccounts || isAdminUnits || isAdminRisks ? 'admin' : 'customer';
+      : hash === '#admin' || isAdminBookings || isAdminAccounts || isAdminUnits || isAdminRisks || isAdminSupport ? 'admin' : 'customer';
 
   useEffect(() => {
     function updateHash() {
@@ -144,9 +148,12 @@ function App() {
       {isAdminUnits && !restricted && <EquipmentUnitsPage key={sessionKey + (unitId ?? 'list')} unitId={unitId} identity={identity} />}
       {isAdminRisks && !restricted && <RisksPage key={sessionKey + hash} session={session} section={riskSection} unitId={riskUnitId}
         onRetry={refreshSession} />}
+      {isAdminSupport && !restricted && <AdminSupportPage key={sessionKey} conversationId={supportConversationId} />}
       {hash === '#admin' && !restricted && <AdminOverviewPage key={sessionKey} access={access} />}
       {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="關閉提示">×</button></div>}
     </main>
+    {session.status === 'authenticated' && session.role === 'Customer'
+      && <SupportWidget key={session.username} />}
     <footer><a className="footer-brand" href="#" onClick={() => setNotice('')}>序品 <span>攝影器材租借</span></a><span>專題開發預覽</span></footer>
   </>;
 }

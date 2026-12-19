@@ -28,6 +28,7 @@ class DatabaseTests(unittest.TestCase):
                 "equipment_units", "bookings", "rentals", "rental_events",
                 "inspections", "alerts", "payments",
                 "maintenance_records", "maintenance_policies", "equipment_maintenance_policies",
+                "support_conversations", "support_messages",
                 "auth_sessions", "admin_permissions",
             })
             with engine.begin() as c:

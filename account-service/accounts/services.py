@@ -58,6 +58,13 @@ ADMIN_PERMISSION_GROUPS = (
         "primary_label": "允許進入日誌查詢",
         "secondary": (),
     },
+    {
+        "key": "support",
+        "label": "主要權限：處理客服對話",
+        "permission_key": "handle_support",
+        "primary_label": "允許回覆顧客的真人客服對話",
+        "secondary": (),
+    },
 )
 
 ADMIN_PERMISSION_LABELS = {
@@ -67,6 +74,8 @@ ADMIN_PERMISSION_LABELS = {
         ((group["permission_key"], group["label"]),) + group["secondary"]
     )
 }
+# Granted to every Admin until an Owner saves an explicit FALSE for them.
+ADMIN_DEFAULT_PERMISSIONS = frozenset({"handle_support"})
 ADMIN_PERMISSION_PARENTS = {
     permission_key: group["permission_key"]
     for group in ADMIN_PERMISSION_GROUPS
@@ -102,12 +111,11 @@ def require_admin_permission(actor_id, permission_key):
         raise PermissionError("此操作僅限 Owner 或具備權限的 Admin")
 
     sheet = get_worksheet("AdminPermissions")
-    grants = {
-        str(row.get("permission_key", ""))
-        for row in get_records(sheet)
-        if str(row.get("admin_user_id", "")) == str(actor_id)
-        and _active_flag(row.get("is_granted", ""))
-    }
+    stored = {key: True for key in ADMIN_DEFAULT_PERMISSIONS}
+    for row in get_records(sheet):
+        if str(row.get("admin_user_id", "")) == str(actor_id):
+            stored[str(row.get("permission_key", ""))] = _active_flag(row.get("is_granted", ""))
+    grants = {key for key, granted in stored.items() if granted}
     parent_key = ADMIN_PERMISSION_PARENTS.get(permission_key)
     if parent_key and parent_key not in grants:
         raise PermissionError("您沒有進入此功能的主要權限")
@@ -132,7 +140,7 @@ def get_admin_permissions(admin_user_id, actor_id):
 
     sheet = get_worksheet("AdminPermissions")
     granted = {
-        key: False for key in ADMIN_PERMISSION_LABELS
+        key: key in ADMIN_DEFAULT_PERMISSIONS for key in ADMIN_PERMISSION_LABELS
     }
     for row in get_records(sheet):
         if str(row.get("admin_user_id", "")) == str(admin_user_id):

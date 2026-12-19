@@ -1,0 +1,61 @@
+.support-widget { position: fixed; right: 24px; bottom: 24px; z-index: 900; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+.support-launcher { position: relative; width: 60px; height: 60px; border-radius: 50%; border: 0; background: #213a31; color: #fff; font-size: 28px; line-height: 1; cursor: pointer; box-shadow: 0 8px 24px #213a3140; display: grid; place-items: center; transition: transform .15s ease; }
+.support-launcher:hover { transform: scale(1.06); }
+.support-launcher:focus-visible { outline: 3px solid #b07624; outline-offset: 3px; }
+.support-badge { position: absolute; top: 4px; right: 4px; width: 14px; height: 14px; border-radius: 50%; background: #c8452d; border: 2px solid #fff; }
+.support-panel { width: min(380px, calc(100vw - 32px)); height: min(560px, calc(100vh - 120px)); display: flex; flex-direction: column; background: #fff; border: 1px solid var(--rental-line, #dddcd0); border-radius: 16px; box-shadow: 0 16px 48px #21302a2e; overflow: hidden; }
+.support-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; background: #213a31; color: #fff; }
+.support-head div { display: flex; flex-direction: column; gap: 2px; }
+.support-head span { font-size: 12px; opacity: .8; }
+.support-icon { background: none; border: 0; color: inherit; font-size: 24px; cursor: pointer; line-height: 1; padding: 0 4px; }
+.support-messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--rental-paper, #f8f7f2); }
+.support-bubble { max-width: 85%; display: flex; flex-direction: column; gap: 3px; }
+.support-bubble p { margin: 0; padding: 9px 12px; border-radius: 14px; white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.5; }
+.support-who { font-size: 11px; color: #68776a; padding: 0 4px; }
+.support-bot, .support-agent, .support-desk-customer { align-self: flex-start; }
+.support-bot p, .support-agent p, .support-desk-customer p { background: #fff; border: 1px solid var(--rental-line, #dddcd0); border-bottom-left-radius: 4px; }
+.support-agent p { border-color: #b07624; }
+.support-customer, .support-desk-agent { align-self: flex-end; align-items: flex-end; }
+.support-customer p, .support-desk-agent p { background: #213a31; color: #fff; border-bottom-right-radius: 4px; }
+.support-system, .support-desk-system { align-self: center; max-width: 95%; }
+.support-system p, .support-desk-system p { background: transparent; color: #68776a; font-size: 12px; text-align: center; padding: 4px 8px; }
+.support-typing p { color: #68776a; letter-spacing: 2px; }
+.support-chips { display: flex; gap: 6px; padding: 8px 12px; overflow-x: auto; border-top: 1px solid var(--rental-line, #dddcd0); background: #fff; }
+.support-chips button { flex: none; border: 1px solid var(--rental-line, #dddcd0); background: var(--rental-soft, #eeefe6); color: inherit; border-radius: 999px; padding: 5px 11px; font-size: 13px; cursor: pointer; }
+.support-chips button:hover:not(:disabled) { border-color: #213a31; }
+.support-error { margin: 0; padding: 6px 14px; color: #a3321f; font-size: 13px; background: #fdf1ee; }
+.support-input { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--rental-line, #dddcd0); background: #fff; }
+/* The field wrapper, not the textarea, takes the free space. Browsers and extensions
+   (e.g. Grammarly) may widen a textarea; max-width keeps it from pushing the button out. */
+.support-field { flex: 1 1 0; min-width: 0; }
+.support-input textarea { display: block; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; resize: none; border: 1px solid var(--rental-line, #dddcd0); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 14px; max-height: 120px; }
+.support-input button { flex: none; white-space: nowrap; }
+.support-foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px 12px; background: #fff; gap: 8px; }
+.support-handoff { border: 1px solid #213a31; background: #fff; color: #213a31; border-radius: 999px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+.support-handoff-hint { background: #213a31; color: #fff; animation: support-pulse 1.6s ease-in-out 2; }
+@keyframes support-pulse { 50% { box-shadow: 0 0 0 6px #213a3122; } }
+.support-link { background: none; border: 0; color: #68776a; font-size: 13px; text-decoration: underline; cursor: pointer; padding: 0; }
+@media (max-width: 480px) { .support-widget { right: 16px; bottom: 16px; } .support-panel { height: calc(100vh - 100px); } }
+@media (prefers-reduced-motion: reduce) { .support-launcher, .support-handoff-hint { transition: none; animation: none; } }
+
+.support-desk { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+.support-desk-layout { display: grid; grid-template-columns: 300px 1fr; gap: 16px; min-height: 560px; }
+.support-desk-list, .support-desk-chat { background: #fff; border: 1px solid var(--rental-line, #dddcd0); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+.support-desk-list { overflow-y: auto; max-height: 640px; }
+.support-tabs { display: flex; border-bottom: 1px solid var(--rental-line, #dddcd0); }
+.support-tabs button { flex: 1; padding: 10px; border: 0; background: none; cursor: pointer; font: inherit; color: #68776a; }
+.support-tabs button[aria-selected="true"] { color: #213a31; font-weight: 600; box-shadow: inset 0 -2px #213a31; }
+.support-desk-list > p { padding: 12px 14px; margin: 0; }
+.support-desk-row { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border-bottom: 1px solid var(--rental-line, #dddcd0); color: inherit; text-decoration: none; }
+.support-desk-row:hover, .support-desk-row.current { background: var(--rental-soft, #eeefe6); }
+.support-desk-name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.support-desk-preview { font-size: 13px; color: #4b5a4f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.support-desk-time { font-size: 12px; color: #68776a; }
+.support-badge-inline { font-size: 11px; font-weight: 600; background: #c8452d; color: #fff; padding: 1px 7px; border-radius: 999px; }
+.support-desk-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--rental-line, #dddcd0); }
+.support-desk-head h2 { margin: 0 0 2px; font-size: 18px; }
+.support-status { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--rental-soft, #eeefe6); }
+.support-status-waiting { background: #fbe9e5; color: #a3321f; }
+.support-desk-messages { min-height: 360px; max-height: 520px; }
+.support-desk-empty { display: grid; place-items: center; color: #68776a; }
+@media (max-width: 760px) { .support-desk-layout { grid-template-columns: 1fr; } }

@@ -659,3 +659,22 @@ Phase 9 增加 GET /api/v1/auth/me；Phase 10 再增加 7 條風險／保養路�
 - Migration `0010_inspection_idempotency` 僅增加 nullable `inspections.request_key` 及唯一索引；歷史紀錄為 NULL，API 回應不公開鍵。已有非 NULL 鍵時禁止降級，避免遺失重送保護。
 
 前後端應一起部署，避免由舊後端忽略新 Header。重送的保證限於同一鍵，並非所有內容相同的檢查都自動去重。
+
+## 15. 線上客服
+
+右下角的客服視窗只在顧客登入後顯示，先由規則式 FAQ 機器人回答（關鍵字比對，不讀取也不修改任何訂單），答不出來或顧客要求時可轉真人客服。
+
+| 方法 | 路徑 | 權限 | 說明 |
+|---|---|---|---|
+| POST | `/api/v1/support/bot` | 公開 | `{"message"}` → `{"answer", "suggestions", "handoff_suggested"}`，訊息上限 1000 字 |
+| GET | `/api/v1/support/faq` | 公開 | 常見問題（快速提問按鈕） |
+| GET | `/api/v1/support/conversation` | Customer 本人 | `{"conversation": ConversationRead \| null}`，只回傳進行中的對話；前端開啟視窗時每 4 秒、關閉時每 20 秒輪詢 |
+| POST | `/api/v1/support/conversation` | Customer 本人 | 轉真人客服：`{"transcript": [{"sender": "customer"\|"bot", "body"}], "message"?}`。轉接前最多 20 則機器人對話會存成一則系統訊息，供客服參考（由顧客端提供，僅作參考）。已有進行中對話時沿用同一段 |
+| POST | `/api/v1/support/conversation/messages` | Customer 本人 | `{"body"}` |
+| POST | `/api/v1/support/conversation/close` | Customer 本人 | 結束對話 |
+| GET | `/api/v1/admin/support/conversations?status=open\|closed` | `handle_support` | 最多 100 筆；等待中的排最前，`awaiting_reply` 表示最後一則是顧客訊息或尚未回覆 |
+| GET | `/api/v1/admin/support/conversations/{id}` | `handle_support` | 對話與全部訊息 |
+| POST | `/api/v1/admin/support/conversations/{id}/messages` | `handle_support` | `{"body"}`，狀態由 waiting 變 active |
+| POST | `/api/v1/admin/support/conversations/{id}/close` | `handle_support` | 結束對話 |
+
+對話狀態為 `waiting`（已轉接、等待客服）、`active`（客服已回覆）、`closed`。每位顧客同時只有一段進行中的對話（資料庫部分唯一索引），每段最多 300 則訊息。客服回覆頁面為前端 `#admin/support`。

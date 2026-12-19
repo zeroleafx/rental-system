@@ -15,7 +15,7 @@ from app.database import make_engine
 
 AUTH_HEAD = "0003_auth"
 RENTAL_HEAD = "0007_hourly_rental_pricing"
-MERGED_HEAD = "0013_equipment_model_policies"
+MERGED_HEAD = "0014_support_chat"
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
@@ -39,7 +39,13 @@ def assert_merged(engine, config):
         assert conn.exec_driver_sql("PRAGMA integrity_check").scalar_one() == "ok"
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
         assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
-        assert conn.scalar(text("SELECT COUNT(*) FROM admin_permissions")) == 0
+        # Only support chat is granted by default (0014), and only to local admins.
+        assert conn.execute(text(
+            "SELECT user_id, permission_key FROM admin_permissions ORDER BY user_id"
+        )).all() == conn.execute(text(
+            "SELECT users.id, 'handle_support' FROM users JOIN roles ON roles.id = users.role_id "
+            "WHERE lower(roles.name) = 'admin' AND users.external_user_id IS NULL ORDER BY users.id"
+        )).all()
 
 
 def test_upgrade_from_upstream_auth_preserves_users_sessions_and_orders(migration_db):
@@ -167,3 +173,24 @@ def test_inspection_key_migration_preserves_old_rows_and_downgrade_guard(migrati
     assert_merged(engine, config)
     with engine.connect() as conn:
         assert conn.scalar(text("SELECT COUNT(*) FROM inspections WHERE request_key IS NOT NULL")) == 1
+
+
+def test_support_permission_is_granted_to_existing_local_admins_only(migration_db):
+    engine, config = migration_db
+    command.upgrade(config, "0013_equipment_model_policies")
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO roles (id, name) VALUES (11, 'admin'), (12, 'customer'), (13, 'Owner')"))
+        conn.execute(text(
+            "INSERT INTO users (id, username, password_hash, external_user_id, role_id, is_active) VALUES "
+            "(1, 'a', 'x', NULL, 11, 1), (2, 'b', 'x', NULL, 12, 1), "
+            "(3, 'c', 'x', NULL, 13, 1), (4, 'd', NULL, 'ext', 11, 1)"
+        ))
+        conn.execute(text("INSERT INTO admin_permissions VALUES (1, 'view_rentals')"))
+    command.upgrade(config, "head")
+    with engine.connect() as conn:
+        assert conn.execute(text(
+            "SELECT user_id, permission_key FROM admin_permissions ORDER BY permission_key"
+        )).all() == [(1, "handle_support"), (1, "view_rentals")]
+    command.downgrade(config, "0013_equipment_model_policies")
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT user_id, permission_key FROM admin_permissions")).all() == [(1, "view_rentals")]
