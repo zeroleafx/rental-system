@@ -22,6 +22,40 @@ function BookingHeader({ booking }) {
   </dl>;
 }
 
+const nextSteps = {
+  payment_verifying: '等候付款確認。',
+  cancel_requested: '等候取消申請結果。',
+  cancel_rejected: '查看預約詳情，確認後續安排。',
+  refunding: '等候退款結果。',
+  completed: '租借已結束，可查看明細。',
+  canceled: '如仍有需要，可重新預約。',
+  expired: '付款期限已過，如仍有需要請重新預約。',
+};
+
+function BookingListSummary({ booking }) {
+  const active = ['confirmed', 'cancel_rejected'].includes(booking.status);
+  const returning = active && booking.next_return_at;
+  const pickingUp = active && booking.next_pickup_at;
+  const awaitingPayment = booking.status === 'pending_payment';
+  const status = returning ? '租借中' : pickingUp ? '待取件' : bookingStatusLabel(booking.status);
+  const next = awaitingPayment ? '在付款期限前確認訂單與付款資訊。'
+    : returning && pickingUp ? '準備歸還已借器材，並依預約時間領取其餘器材。'
+      : returning ? '在預計歸還時間前歸還器材。'
+        : pickingUp ? '依預約時間到店取件。'
+          : Object.hasOwn(nextSteps, booking.status) ? nextSteps[booking.status] : '查看預約詳情。';
+
+  return <>
+    <span className="booking-status">{status}</span>
+    <dl className="booking-facts booking-list-progress">
+      <div><dt>下一步</dt><dd>{next}</dd></div>
+      {awaitingPayment && <div><dt>付款截止時間</dt><dd>{time(booking.payment_deadline_at)}</dd></div>}
+      {pickingUp && <div><dt>預計取件</dt><dd>{time(booking.next_pickup_at)}</dd></div>}
+      {returning && <div><dt>預計歸還</dt><dd>{time(booking.next_return_at)}</dd></div>}
+    </dl>
+    <p className="booking-muted">{booking.rental_count} 件器材 · {money(booking.total_amount)}</p>
+  </>;
+}
+
 function BookingList() {
   const [offset, setOffset] = useState(0);
   const [attempt, setAttempt] = useState(0);
@@ -58,9 +92,13 @@ function BookingList() {
       <div className="booking-list">
         {state.rows.map(booking => <article key={booking.booking_id} className="booking-card">
           <h2>{booking.booking_number}</h2>
-          <BookingHeader booking={booking} />
-          <p>租借件數：{booking.rental_count} 件</p>
-          <a className="primary" href={`#bookings/${booking.booking_id}`}>查看預約詳情</a>
+          <BookingListSummary booking={booking} />
+          <div className="booking-actions booking-card-actions">
+            <a className="primary" href={`#bookings/${booking.booking_id}`}>查看預約詳情</a>
+            {booking.status === 'expired' && booking.rebook_equipment_id && (
+              <a className="login" href={`#equipment/${booking.rebook_equipment_id}`}>重新預約</a>
+            )}
+          </div>
         </article>)}
       </div>
     </>}

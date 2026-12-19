@@ -138,6 +138,12 @@ class BookingSummary(BaseModel):
     rental_count: int
 
 
+class CustomerBookingSummary(BookingSummary):
+    next_pickup_at: datetime | None
+    next_return_at: datetime | None
+    rebook_equipment_id: int | None
+
+
 class BookingError(BaseModel):
 
     error_code: str

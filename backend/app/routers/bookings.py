@@ -32,7 +32,7 @@ from app.auth.schemas import (
 from app.schemas.booking import (
     BookingCreate,
     BookingRead,
-    BookingSummary,
+    CustomerBookingSummary,
     BookingError,
 )
 
@@ -180,7 +180,7 @@ def create_booking_endpoint(
 
 @router.get(
     "/me",
-    response_model=list[BookingSummary],
+    response_model=list[CustomerBookingSummary],
     summary="查詢我的租借訂單",
 )
 def get_my_bookings_endpoint(

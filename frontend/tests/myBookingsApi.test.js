@@ -20,7 +20,7 @@ const rental = {
 const detail = (id = 1, status = 'pending_payment', rentalStatus = 'pending') => ({
   ...header, booking_id: id, status, rentals: [{ ...rental, status: rentalStatus }],
 });
-const summary = { ...header, rental_count: 1 };
+const summary = { ...header, rental_count: 1, next_pickup_at: null, next_return_at: null, rebook_equipment_id: 1 };
 const rejection = (code, status) => json({ error_code: code, message: 'server', details: {} }, status);
 
 test('my bookings list uses paginated same-origin GET without identity or body', async t => {

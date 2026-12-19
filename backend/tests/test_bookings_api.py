@@ -647,6 +647,30 @@ def test_list_my_bookings(api):
     )
 
     assert results[0]["rental_count"] == 1
+    assert results[0]["rebook_equipment_id"] == booking["rentals"][0]["equipment_id"]
+    assert results[0]["payment_deadline_at"] == booking["payment_deadline_at"]
+    assert results[0]["next_pickup_at"] is None
+    assert results[0]["next_return_at"] is None
+
+
+@pytest.mark.parametrize("rental_status,pickup,returning", [
+    ("confirmed", True, False),
+    ("checked_out", False, True),
+    ("returned", False, False),
+])
+def test_my_booking_summary_shows_pending_pickup_or_return(api, rental_status, pickup, returning):
+    client, _, engine = api
+    booking = create_booking(client)
+    with Session(engine) as db:
+        db.get(Booking, booking["booking_id"]).status = "confirmed"
+        db.get(Rental, booking["rentals"][0]["rental_id"]).status = rental_status
+        db.commit()
+
+    response = client.get(f"{BASE_URL}/me")
+    assert response.status_code == 200
+    row = response.json()[0]
+    assert row["next_pickup_at"] == (booking["rentals"][0]["start_at"] if pickup else None)
+    assert row["next_return_at"] == (booking["rentals"][0]["end_at"] if returning else None)
 
 
 @pytest.mark.security

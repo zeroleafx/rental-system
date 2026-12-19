@@ -47,7 +47,9 @@ export async function listMyBookings({ limit = PAGE_SIZE, offset = 0, signal } =
   if (!safe(limit, 1) || limit > 100 || !safe(offset)) throw new ApiError('invalid_pagination');
   const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   const rows = await requestJson(`/api/v1/bookings/me?${query}`, { signal });
-  if (!Array.isArray(rows) || rows.length > limit || !rows.every(row => validHeader(row) && safe(row.rental_count))
+  if (!Array.isArray(rows) || rows.length > limit || !rows.every(row => validHeader(row) && safe(row.rental_count)
+      && (row.rebook_equipment_id === null || safe(row.rebook_equipment_id, 1))
+      && [row.next_pickup_at, row.next_return_at].every(value => value === null || date(value)))
     || new Set(rows.map(row => row.booking_id)).size !== rows.length) throw new ApiError('invalid_response');
   return rows;
 }

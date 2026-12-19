@@ -32,7 +32,7 @@ from app.schemas.booking import (
     AdminRentalRead,
     BookingCreate,
     BookingRead,
-    BookingSummary,
+    CustomerBookingSummary,
     RentalRead,
     RentalEventRead,
 )
@@ -1200,10 +1200,38 @@ def list_my_bookings(
         .scalar_subquery()
     )
 
+    next_pickup = (
+        select(func.min(Rental.start_at))
+        .where(Rental.booking_id == Booking.booking_id, Rental.status == "confirmed")
+        .correlate(Booking)
+        .scalar_subquery()
+    )
+    next_return = (
+        select(func.min(Rental.end_at))
+        .where(Rental.booking_id == Booking.booking_id, Rental.status == "checked_out")
+        .correlate(Booking)
+        .scalar_subquery()
+    )
+
+    rebook_equipment = (
+        select(func.min(Equipment.equipment_id))
+        .select_from(Rental)
+        .join(EquipmentUnit, EquipmentUnit.unit_id == Rental.unit_id)
+        .join(Equipment, Equipment.equipment_id == EquipmentUnit.equipment_id)
+        .where(Rental.booking_id == Booking.booking_id)
+        .having(func.count(func.distinct(Equipment.equipment_id)) == 1)
+        .having(func.min(Equipment.is_listed) == 1)
+        .correlate(Booking)
+        .scalar_subquery()
+    )
+
     query = (
         select(
             Booking,
             rental_count.label("rental_count"),
+            next_pickup.label("next_pickup_at"),
+            next_return.label("next_return_at"),
+            rebook_equipment.label("rebook_equipment_id"),
         )
         .where(
             Booking.user_id == user.id
@@ -1220,10 +1248,10 @@ def list_my_bookings(
 
     results = []
 
-    for booking, count in records:
+    for booking, count, pickup_at, return_at, equipment_id in records:
 
         results.append(
-            BookingSummary(
+            CustomerBookingSummary(
                 booking_id=booking.booking_id,
                 booking_number=booking.booking_number,
                 total_amount=booking.total_amount,
@@ -1239,6 +1267,9 @@ def list_my_bookings(
                     booking.created_at
                 ),
                 rental_count=count,
+                next_pickup_at=to_utc_aware(pickup_at),
+                next_return_at=to_utc_aware(return_at),
+                rebook_equipment_id=equipment_id,
             )
         )
 
