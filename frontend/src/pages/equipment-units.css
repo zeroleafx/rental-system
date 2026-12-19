@@ -47,3 +47,30 @@
   flex-wrap: wrap;
   gap: 0.75rem;
 }
+
+.equipment-model-header h2 {
+  margin: 0 0 8px;
+}
+
+.equipment-model-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.equipment-restock {
+  min-width: 0;
+}
+
+.equipment-restock > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.equipment-model-group > .equipment-unit-group {
+  border-top: 1px solid #e0e5dc;
+  margin-top: 14px;
+  padding-top: 12px;
+}
