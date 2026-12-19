@@ -144,6 +144,13 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
             </div>
           </div>
         </header>
+        {session.role === 'Customer' && <a className="account-rental-history" href="#bookings">
+          <span>
+            <strong>租借紀錄</strong>
+            <small>查看預約狀態與租借明細</small>
+          </span>
+          <span aria-hidden="true">→</span>
+        </a>}
         <PasswordSettings key={session.username} />
         {session.role === 'Owner' && <a className="primary" href="#account/permissions">管理員權限</a>}
         {session.role === 'Admin' && <section className="account-profile-permissions" aria-labelledby="account-grants">
