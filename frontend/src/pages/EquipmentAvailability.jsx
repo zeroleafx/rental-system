@@ -4,6 +4,8 @@ import { MAX_QUANTITY, buildRentalItem, createBooking, formatTaipeiTime, getAvai
 import { formatRate } from './equipmentData.js';
 import { closingTime, isStoreClosed, openingTime, storeHours } from './storeHours.js';
 import './rental.css';
+// 租借區和門市資訊沿用 rental.css 的表單、庫存和版面樣式。
+// 營業時間由店家資訊和租借表單共用，因此顯示和驗證可以保持一致。
 
 // Prevent another submission after an ambiguous write even when navigating
 // between equipment pages in this SPA. The backend remains authoritative.
@@ -26,6 +28,8 @@ function PeriodEndpoint({ name, label, invalid }) {
 export default function EquipmentAvailability({ equipmentId }) {
   const [quantity, setQuantity] = useState(1);
   const [feedback, setFeedback] = useState(null);
+  // feedback 保存租借時間的查詢結果和操作提示。
+  // 它初始為空，等使用者選擇時段後再更新。
   const [booking, setBooking] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [bookingError, setBookingError] = useState('');
@@ -59,16 +63,22 @@ export default function EquipmentAvailability({ equipmentId }) {
     const fields = new FormData(form);
     const startDate = fields.get('start_date');
     const endDate = fields.get('end_date');
+    // 從表單讀出取件與歸還日期。
+    // 日期和時間分開收集，稍後才組成租借查詢需要的時間值。
     const startTime = fields.get('start_time');
     const endTime = fields.get('end_time');
 
     if (isStoreClosed(startDate) || isStoreClosed(endDate)) {
       throw new Error('週一公休，請另外選擇取件或歸還日期。');
     }
+    // 兩個日期都要檢查，因為門市週一公休。
+    // 只要取件或歸還有一端選到週一，就先請使用者改日期。
     if (!startDate || !endDate || !startTime || !endTime) return null;
     if ([startTime, endTime].some(time => time < openingTime || time > closingTime)) {
       throw new Error(`請選擇門市營業時間內的時間。${storeHours}。`);
     }
+    // 資料填齊後，比對取件和歸還時間是否在營業範圍內。
+    // 時段可以跨日，這裡檢查的是兩端能不能在營業時間交接器材。
 
     return buildRentalItem(equipmentId, `${startDate}T${startTime}`, `${endDate}T${endTime}`, 1);
   }
@@ -85,6 +95,8 @@ export default function EquipmentAvailability({ equipmentId }) {
       setFeedback({ error: error.message });
     }
   }
+  // 表單驗證遇到問題時，把錯誤訊息交給 feedback。
+  // 畫面會顯示需要修正的原因，再等使用者調整時段。
 
   async function checkPeriod(item) {
     const controller = new AbortController();
@@ -159,12 +171,16 @@ export default function EquipmentAvailability({ equipmentId }) {
             <PeriodEndpoint name="start" label="取件" />
             <PeriodEndpoint name="end" label="歸還" invalid={Boolean(feedback?.error)} />
           </div>
+          {/* 取件和歸還分開填寫，方便指定兩端的日期及時間。
+            這組欄位使用同一份門市營業時間，公休規則則由表單驗證。 */}
         </fieldset>
         {!feedback && !booking && <p className="rental-help">選好取件和歸還時間後，系統會自動查詢庫存。</p>}
         {feedback?.loading && <p className="rental-help" role="status">正在查詢庫存…</p>}
         {feedback?.error && (
           <p id="rental-period-error" className="rental-period-error" role="alert">{feedback.error}</p>
         )}
+        {/* 日期或時段不符合規定時，表單會把原因顯示在欄位下方。
+          role="alert" 也會讓使用輔助閱讀工具的人知道這次驗證失敗。 */}
         {feedback?.retryItem && (
           <button className="primary" type="button" disabled={locked}
             onClick={() => checkPeriod(feedback.retryItem)}>重新查詢庫存</button>

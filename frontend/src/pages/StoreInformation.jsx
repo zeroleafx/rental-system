@@ -18,6 +18,8 @@ export default function StoreInformation() {
             <dd>{storeHours}</dd>
           </dl>
         </div>
+        {/* 聯絡資訊用「項目、內容」的方式排版。
+          營業時間直接讀取共用設定，與器材詳情頁的租借限制一致。 */}
         <div className="rental-panel">
           <h3>租借須知</h3>
           <ol className="rental-notes">
@@ -27,7 +29,11 @@ export default function StoreInformation() {
             <li>每筆訂單需支付五成押金，租借前押金和租金一同支付，歸還後確認器材沒問題即可退回押金。</li>
           </ol>
         </div>
+        {/* 租借須知依序列出取件、歸還、改約和押金注意事項。
+          顧客可在首頁先確認這些資訊，再決定要租借的器材和時段。 */}
       </div>
     </section>
   );
 }
+// StoreInformation 提供首頁的門市資訊與租借須知。
+// 首頁用 rental-information 這個識別名稱導覽到此區。

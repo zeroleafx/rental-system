@@ -40,6 +40,8 @@ app = FastAPI(
 
 app.include_router(auth_session.router)
 app.include_router(equipment.router)
+# 把器材模組的路由掛到 FastAPI。
+# 前端查詢器材列表與詳情時，才會由這組路由接收請求。
 
 app.include_router(equipment_units.router)
 

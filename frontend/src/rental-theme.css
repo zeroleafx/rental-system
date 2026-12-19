@@ -18,6 +18,8 @@
   justify-content: flex-end;
   margin: 15px 0;
 }
+/* 在根元素集中設定租借網站的文字、背景、邊框和陰影。
+  頁首和系統狀態列會共用其中的顏色與間距。 */
 
 .camera-hero {
   display: grid;
@@ -52,6 +54,8 @@
   font-size: 13px;
   letter-spacing: .12em;
 }
+/* 首頁主視覺採用左右兩欄的版面。
+  標題大小和文字區留白會隨螢幕寬度調整。 */
 
 .camera-hero-actions {
   display: flex;
@@ -78,6 +82,8 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+/* 瀏覽器材與查看門市資訊的連結放在同一組操作區。
+  兩個入口用按鈕與底線區分，畫面較窄時會自動換行。 */
 
 .camera-hero .equipment-photo {
   align-self: stretch;
@@ -100,6 +106,8 @@
   background: #f3f0e6;
   font-size: 11px;
 }
+/* 主視覺的照片使用裁切和對齊設定填滿照片區。
+  如果有署名說明，會排在照片下方。 */
 
 .rental-services {
   padding: 42px 0 36px;
@@ -137,6 +145,8 @@
 .rental-journey small {
   font-size: 12px;
 }
+/* 調整首頁服務卡片和租借流程的留白、文字與排列。
+  卡片可讓介紹內容伸展，流程區在較寬的畫面使用左右欄。 */
 
 .catalog-filters {
   display: grid;
@@ -158,6 +168,8 @@
   font-size: 14px;
   font-weight: 600;
 }
+/* 名稱、分類和清除篩選分別占用網格的三個位置。
+  欄位標籤和輸入內容分開排列，底部對齊。 */
 
 .catalog-filters input,
 .catalog-filters select,
@@ -189,6 +201,8 @@
 .catalog-reset:hover {
   background: var(--rental-soft);
 }
+/* 使用相同高度和邊框呈現搜尋欄、分類選單及清除按鈕。
+  清除按鈕在滑鼠移入時會改變底色，方便識別可操作的範圍。 */
 
 .catalog-result-count {
   margin: 24px 0 12px;
@@ -206,6 +220,8 @@
 .equipment-back {
   text-underline-offset: 4px;
 }
+/* 用同一套邊框和陰影讓器材詳情、租借面板看起來一致。
+  結果筆數和返回連結各自保留適當的字級和間距。 */
 
 @media (max-width: 740px) {
   .camera-hero,
@@ -227,6 +243,8 @@
     justify-self: start;
   }
 }
+/* 窄畫面會將首頁主視覺、租借流程和篩選欄位改為單欄。
+  同時限制主視覺照片高度，避免照片推擠其他內容。 */
 
 .account-panel {
   max-width: 480px;

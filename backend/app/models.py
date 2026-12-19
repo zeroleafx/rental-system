@@ -84,6 +84,8 @@ class Product(TimestampMixin, Base):
 class Equipment(Base):
     __tablename__ = "equipment"
     __table_args__ = (CheckConstraint("daily_rate >= 0", name="ck_equipment_daily_rate"),)
+    # 用 equipment 表存放可展示的器材型號。
+    # 資料庫限制每日租金至少為 0，避免寫入負數租金。
 
     equipment_id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
@@ -91,6 +93,8 @@ class Equipment(Base):
     daily_rate: Mapped[int] = mapped_column(Integer)
     description: Mapped[str] = mapped_column(Text)
     is_listed: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # 這些欄位提供器材編號、名稱、分類、租金、介紹和上架狀態。
+    # 編號用來對應列表與詳情，is_listed 決定顧客的公開目錄是否顯示此器材。
 
 
     photo_content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
