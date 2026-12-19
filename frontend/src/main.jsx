@@ -50,9 +50,10 @@ function App() {
   const unitId = isUnitDetail ? hash.slice('#admin/units/'.length) : null;
   const isAdminUnits = hash === '#admin/units' || isUnitDetail;
   const isRiskUnitDetail = hash.startsWith('#admin/risks/units/');
-  const isAdminRisks = hash === '#admin/risks' || hash === '#admin/risks/units'
+  const isUnresolvedAlerts = hash === '#admin/risks/unresolved';
+  const isAdminRisks = hash === '#admin/risks' || isUnresolvedAlerts || hash === '#admin/risks/units'
     || hash === '#admin/risks/policies' || isRiskUnitDetail;
-  const riskSection = hash === '#admin/risks/policies' ? 'policies'
+  const riskSection = isUnresolvedAlerts ? 'unresolved' : hash === '#admin/risks/policies' ? 'policies'
     : hash === '#admin/risks/units' || isRiskUnitDetail ? 'units' : 'alerts';
   const riskUnitId = isRiskUnitDetail ? hash.slice('#admin/risks/units/'.length) : null;
   const isAccount = ['#account', '#account/permissions', '#login', '#register'].includes(hash);
@@ -124,7 +125,11 @@ function App() {
       <AccountControls session={session} onRetry={refreshSession} />
     </header>
     <main>
-      <div className="topline"><span className={`connection ${connection}`} role="status"><i />{connection === 'ok' ? '系統與資料庫已連線' : connection === 'loading' ? '正在檢查連線…' : '暫時無法連線'}{connection === 'error' && <button onClick={() => setAttempt(n => n + 1)}>重試</button>}</span></div>
+      {connection === 'error' && <div className="topline">
+        <span className="connection error" role="status"><i />暫時無法連線
+          <button onClick={() => setAttempt(n => n + 1)}>重試</button>
+        </span>
+      </div>}
       {view === 'equipment' && (equipmentId
         ? <EquipmentDetailPage key={equipmentId} equipmentId={equipmentId} />
         : <EquipmentListPage filters={filters} onFiltersChange={setFilters} identity={identity} />)}

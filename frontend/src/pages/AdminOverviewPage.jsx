@@ -6,7 +6,7 @@ import './admin-overview.css';
 const metrics = [
   { key: 'pending_pickups', label: '今日待取件', href: '#admin/bookings/today-pickups', link: '查看待取件訂單' },
   { key: 'pending_returns', label: '今日待歸還', href: '#admin/bookings/today-returns', link: '查看待歸還訂單' },
-  { key: 'pending_alerts', label: '待處理異常', href: '#admin/risks', link: '前往風險管理' },
+  { key: 'pending_alerts', label: '待處理異常', href: '#admin/risks/unresolved', link: '查看待處理與調查中的警示' },
 ];
 
 function OrderTrend({ days }) {

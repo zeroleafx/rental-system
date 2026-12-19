@@ -60,8 +60,9 @@ function pageQuery(limit, cursor) {
   return q;
 }
 
-export async function listAlerts({ status = '', type = '', severity = '', limit = PAGE_SIZE, cursor = null, signal } = {}) {
+export async function listAlerts({ status = '', type = '', severity = '', unresolved = false, limit = PAGE_SIZE, cursor = null, signal } = {}) {
   const q = pageQuery(limit, cursor);
+  if (unresolved) q.set('unresolved', 'true');
   if (status) {
     if (!Object.hasOwn(ALERT_STATUSES, status)) throw new ApiError('validation_error');
     q.set('status', status);
@@ -75,7 +76,11 @@ export async function listAlerts({ status = '', type = '', severity = '', limit 
     q.set('severity', severity);
   }
   const data = await requestJson(base + '/alerts?' + q, { signal });
+  if (unresolved && (!integer(data?.total) || data.total < (data.items?.length ?? 0))) {
+    throw new ApiError('invalid_response');
+  }
   return validatePage(data, 'alert_id', row => alertValid(row)
+    && (!unresolved || row.status === 'open' || row.status === 'investigating')
     && (!status || row.status === status) && (!type || row.alert_type === type)
     && (!severity || row.severity === severity), limit, cursor);
 }

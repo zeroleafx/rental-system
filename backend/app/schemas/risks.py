@@ -36,3 +36,4 @@ class AlertUpdate(BaseModel):
 class AlertPage(BaseModel):
     items: list[AlertRead]
     next_cursor: int | None
+    total: int | None = None

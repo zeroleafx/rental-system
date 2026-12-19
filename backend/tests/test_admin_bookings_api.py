@@ -3943,6 +3943,15 @@ def test_admin_overview_counts_taipei_day_and_limits_results_by_permission(api, 
     assert data["pending_pickups"] == 1
     assert data["pending_returns"] == 1
     assert data["pending_alerts"] == 2
+    alert_page = client.get("/api/v1/alerts", params={"unresolved": "true", "limit": 1}).json()
+    assert alert_page["total"] == data["pending_alerts"]
+    assert [item["status"] for item in alert_page["items"]] == ["investigating"]
+    next_page = client.get("/api/v1/alerts", params={
+        "unresolved": "true", "limit": 1, "cursor": alert_page["next_cursor"],
+    }).json()
+    assert next_page["total"] == data["pending_alerts"]
+    assert [item["status"] for item in next_page["items"]] == ["open"]
+    assert next_page["next_cursor"] is None
     assert [row["orders"] for row in data["order_trend"]] == [0, 0, 0, 0, 0, 1, 1]
     assert data["order_trend"][-1]["date"] == data["date"]
     for task, expected in [("pickup", pickup), ("return", returning)]:

@@ -23,6 +23,8 @@ test('risk page initial rendering gates management and shows the correct routes'
     assert.match(render(viewer), /目前僅有查看權限/);
     assert.doesNotMatch(render(viewer), /手動掃描/);
     assert.match(render(viewer), /警示嚴重程度/);
+    assert.ok(render(viewer, 'unresolved').includes('<h1>待處理異常</h1>'));
+    assert.doesNotMatch(render(viewer, 'unresolved'), /警示篩選/);
     assert.match(render(viewer), /全部嚴重程度/);
     assert.match(render(viewer), /<option value="high">高<\/option>/);
     assert.doesNotMatch(render(customer), /警示嚴重程度/);

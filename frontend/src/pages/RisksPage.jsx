@@ -128,7 +128,7 @@ export function AlertPageSummary({ items }) {
   </section>;
 }
 
-function AlertsPanel({ session }) {
+function AlertsPanel({ session, unresolved = false }) {
   const [status, setStatus] = useState('');
   const [type, setType] = useState('');
   const [severity, setSeverity] = useState('');
@@ -137,8 +137,8 @@ function AlertsPanel({ session }) {
   const action = useAction();
   const manage = hasRiskPermission(session, 'manage');
   const cursor = cursors.at(-1);
-  const state = useRead(JSON.stringify([status, type, severity, cursor]),
-    signal => listAlerts({ status, type, severity, cursor, signal }));
+  const state = useRead(JSON.stringify([unresolved, status, type, severity, cursor]),
+    signal => listAlerts({ unresolved, status, type, severity, cursor, signal }));
   const page = state.data;
   function reset() {
     setCursors([null]); setConfirm(null); state.refresh();
@@ -162,14 +162,14 @@ function AlertsPanel({ session }) {
     }, reset);
   }
   return <>
-    <div className="booking-heading"><h1>風險管理中心</h1><div className="risk-actions">
+    <div className="booking-heading"><h1>{unresolved ? '待處理異常' : '風險管理中心'}</h1><div className="risk-actions">
       <button className="booking-secondary" disabled={action.busy || state.loading} onClick={reset}>重新整理</button>
       {manage && <button className="primary" disabled={!page || action.busy || riskWriteBlocked('scan')} onClick={scan}>手動掃描</button>}
     </div></div>
     <p className="booking-muted">掃描只新增後端確認的異常警示，不會自動變更器材或租借狀態。警示嚴重度與器材風險等級是不同指標。</p>
     {!manage && <p className="booking-muted">目前僅有查看權限。</p>}
     {riskWriteBlocked('scan') && !action.busy && <p className="booking-error" role="alert">掃描結果待核對，請重新查詢警示，不要重送。</p>}
-    <section className="booking-card admin-filters" aria-label="警示篩選">
+    {!unresolved && <section className="booking-card admin-filters" aria-label="警示篩選">
       <label>警示類型<select value={type} disabled={action.busy} onChange={e => changeFilter(setType, e.target.value)}>
         <option value="">全部類型</option>{Object.entries(ALERT_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select></label>
@@ -179,10 +179,11 @@ function AlertsPanel({ session }) {
       <label>警示嚴重程度<select value={severity} disabled={action.busy} onChange={e => changeFilter(setSeverity, e.target.value)}>
         <option value="">全部嚴重程度</option>{Object.entries(LEVELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select></label>
-    </section>
+    </section>}
     <ReadStatus state={state}/><Feedback action={action}/>
     {page && <>
-      <AlertPageSummary items={page.items}/>
+      {unresolved ? <p className="booking-muted" role="status">待處理與調查中，共 {page.total} 筆。</p>
+        : <AlertPageSummary items={page.items}/>}
       {!page.items.length && <p className="booking-card">沒有符合條件的警示。</p>}
       {page.items.map(row => <article className="booking-card" key={row.alert_id}>
         <div className="risk-row"><h2>#{row.alert_id} · {ALERT_TYPES[row.alert_type]}</h2>
@@ -512,7 +513,7 @@ export default function RisksPage({ session, section, unitId, onRetry }) {
       <a aria-current={section === 'units' ? 'page' : undefined} href="#admin/risks/units">器材風險與保養</a>
       <a aria-current={section === 'policies' ? 'page' : undefined} href="#admin/risks/policies">保養門檻</a>
     </nav>
-    {section === 'alerts' ? <AlertsPanel session={session}/>
+    {['alerts', 'unresolved'].includes(section) ? <AlertsPanel session={session} unresolved={section === 'unresolved'}/>
       : section === 'policies' ? <PoliciesPanel session={session}/>
         : unitId === null ? <UnitLookup session={session}/> : <UnitPanel key={unitId} unitId={unitId} session={session}/>}
   </section>;

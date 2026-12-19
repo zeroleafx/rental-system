@@ -11,6 +11,7 @@ from app.database import get_db
 from app.models import Alert, Booking
 from app.services import availability_service
 from app.services.rental_tasks import TAIPEI_OFFSET, taipei_day_start, today_rental_task_time
+from app.services.risk_service import unresolved_alerts
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin-overview"])
 TREND_DAYS = 7
@@ -61,7 +62,7 @@ def read_overview(
 
     if identity.role == UserRole.OWNER or "view_risks" in identity.permissions:
         overview.pending_alerts = db.scalar(
-            select(func.count()).select_from(Alert).where(Alert.status.in_(("open", "investigating")))
+            select(func.count()).select_from(Alert).where(unresolved_alerts())
         )
 
     return overview
