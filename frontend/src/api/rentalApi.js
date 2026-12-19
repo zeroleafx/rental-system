@@ -1,6 +1,6 @@
 import { ApiError, requestJson } from './apiClient.js';
 
-const MAX_QUANTITY = 1000;
+export const MAX_QUANTITY = 1000;
 const HOUR_MS = 3600000;
 const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
 const safeInt = (value, min = 0) => Number.isSafeInteger(value) && value >= min;
@@ -27,20 +27,20 @@ export function buildRentalItem(equipmentId, start, end, quantity, now = Date.no
   if (!safeInt(count, 1) || count > MAX_QUANTITY) throw new Error('租借數量必須為 1 至 1000 的整數。');
   const start_at = taipeiToIso(start);
   const end_at = taipeiToIso(end);
-  if (!start.endsWith(':00') || !end.endsWith(':00')) throw new Error('租借起訖時間必須為台灣時間整點。');
   if (Date.parse(end_at) <= Date.parse(start_at)) throw new Error('租借結束時間必須晚於開始時間。');
+  if (Date.parse(end_at) - Date.parse(start_at) < HOUR_MS) throw new Error('最少租借 1 小時。');
   if (Date.parse(start_at) < now) throw new Error('租借開始時間不能早於現在。');
   return { equipment_id: id, quantity: count, start_at, end_at };
 }
 
-function wholeHour(value) {
+function wholeMinute(value) {
   // Date.parse truncates sub-millisecond fractions; reject nonzero seconds explicitly.
-  return Date.parse(value) % HOUR_MS === 0
+  return Date.parse(value) % 60000 === 0
     && /T\d{2}:\d{2}(?::00(?:\.0+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value);
 }
 
 function rentalHours(start, end) {
-  return (Date.parse(end) - Date.parse(start)) / HOUR_MS;
+  return Math.ceil((Date.parse(end) - Date.parse(start)) / HOUR_MS);
 }
 
 export function estimateHourlyPrice(rate, hours, quantity) {
@@ -58,8 +58,8 @@ function priceMatches(rate, hours, unit) {
 function cleanItem(item, now = Date.now()) {
   if (!item || !safeInt(item.equipment_id, 1) || !safeInt(item.quantity, 1)
     || item.quantity > MAX_QUANTITY || !awareTime(item.start_at) || !awareTime(item.end_at)
-    || !wholeHour(item.start_at) || !wholeHour(item.end_at)
-    || Date.parse(item.start_at) < now || Date.parse(item.end_at) <= Date.parse(item.start_at)) {
+    || !wholeMinute(item.start_at) || !wholeMinute(item.end_at)
+    || Date.parse(item.start_at) < now || Date.parse(item.end_at) - Date.parse(item.start_at) < HOUR_MS) {
     throw new ApiError('validation_error');
   }
   const { equipment_id, quantity, start_at, end_at } = item;

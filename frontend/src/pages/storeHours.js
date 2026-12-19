@@ -1,10 +1,8 @@
 const openingHour = 11;
 const closingHour = 19;
 
-export const storeHourOptions = Array.from(
-  { length: closingHour - openingHour + 1 },
-  (_, index) => String(openingHour + index).padStart(2, '0'),
-);
+export const openingTime = `${openingHour}:00`;
+export const closingTime = `${closingHour}:00`;
 
 export const storeHours = `週二至週日 ${openingHour}:00–${closingHour}:00，週一公休`;
 

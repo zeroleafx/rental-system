@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { accountError, getLocalAdmins, getAdminPermissions, loginLocal, registrationErrors, usernameError, checkUsername,
   registerLocal, saveAdminPermissions, toggleGrant, PERMISSION_GROUPS } from '../api/authApi.js';
 import './local-account.css';
-import LogoutButton from './LogoutButton.jsx';
 
 const labels = {
   view_users: '查看使用者', toggle_user_active: '啟用／停用帳號', force_logout: '強制登出',
@@ -90,7 +89,6 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
     }
   }
   return <section className="local-account">
-    <p className="eyebrow">ACCOUNT · 序品</p>
     <h1>{permissionsPage ? '管理員權限' : '我的帳戶'}</h1>
     {message && <p className="account-feedback" role="status">{message}</p>}
     {error && <p className="account-feedback error" role="alert">{error}</p>}
@@ -134,13 +132,25 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
       ? session.role === 'Owner'
         ? <AdminPermissions key={session.username} />
         : <p role="alert">僅限系統擁有者管理權限。</p>
-      : <section className="account-panel">
-        <h2>帳號資訊</h2><dl><dt>帳號</dt><dd>{session.username}</dd><dt>角色</dt><dd>{roleLabels[session.role]}</dd></dl>
-        {session.role === 'Admin' && <><h3>目前權限</h3>
-          {session.permissions.length ? <ul>{session.permissions.map(key => <li key={key}>{labels[key] ?? key}</li>)}</ul> : <p>尚未授權管理功能。</p>}</>}
+      : <section className="account-panel account-profile" aria-label="帳號資訊">
+        <header className="account-profile-header">
+          <div className="account-profile-identity">
+            <span className="account-profile-avatar" aria-hidden="true">
+              {Array.from(session.username)[0]?.toUpperCase()}
+            </span>
+            <div>
+              <h2>{session.username}</h2>
+              <span className="account-role">{roleLabels[session.role]}</span>
+            </div>
+          </div>
+        </header>
         {session.role === 'Owner' && <a className="primary" href="#account/permissions">管理員權限</a>}
-        <a className="login" href="#bookings">我的預約</a>
-        <LogoutButton onLogout={refreshSession} />
+        {session.role === 'Admin' && <section className="account-profile-permissions" aria-labelledby="account-grants">
+          <h3 id="account-grants">目前權限</h3>
+          {session.permissions.length ? <ul className="account-grants" role="list">
+            {session.permissions.map(key => <li key={key}>{labels[key] ?? key}</li>)}
+          </ul> : <p>尚未授權管理功能。</p>}
+        </section>}
       </section>)}
     {permissionsPage && <a href="#account">← 返回我的帳戶</a>}
   </section>;

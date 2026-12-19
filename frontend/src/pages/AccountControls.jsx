@@ -12,10 +12,13 @@ function LogoutControl({ session, onLogout }) {
 
 export default function AccountControls({ session, onRetry }) {
   if (session.status === 'authenticated') {
-    return <div className="account-controls">
-      <span className="account-identity"><strong>{session.username}</strong>
-        <small>{roleLabels[session.role]}</small></span>
-      <a className="login" href={session.mode === 'local' ? '#account' : PROFILE_URL}>帳戶</a>
+    return <div className="account-controls account-controls-signed-in">
+      <a className="account-identity account-profile-link"
+        href={session.mode === 'local' ? '#account' : PROFILE_URL}
+        aria-label={`帳戶：${session.username}（${roleLabels[session.role]}）`}>
+        <strong>{session.username}</strong>
+        <small>{roleLabels[session.role]}</small>
+      </a>
       <LogoutControl session={session} onLogout={onRetry} />
     </div>;
   }

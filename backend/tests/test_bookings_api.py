@@ -1189,37 +1189,41 @@ def test_fake_headers_cannot_bypass_auth(api):
 
 
 @pytest.mark.contract
-def test_hourly_quote_matches_booking_customer_and_admin_api(api):
+@pytest.mark.parametrize("start_clock,end_clock,hours,unit_amount", [
+    ("12:00", "13:00", 1, 42),
+    ("12:25", "13:40", 2, 83),
+])
+def test_hourly_quote_matches_booking_customer_and_admin_api(api, start_clock, end_clock, hours, unit_amount):
     client, provider, engine = api
     with Session(engine) as db:
         db.get(Equipment, 1).daily_rate = 1000
         db.commit()
-    start = "2030-01-10T23:00:00+08:00"
-    end = "2030-01-11T00:00:00+08:00"
+    start = f"2030-01-10T{start_clock}:00+08:00"
+    end = f"2030-01-10T{end_clock}:00+08:00"
     query = {"start_at": start, "end_at": end, "quantity": 2}
     quote = client.get("/api/v1/equipment/1/availability", params=query)
     assert quote.status_code == 200
-    assert quote.json()["rental_hours"] == 1
-    assert quote.json()["estimated_unit_amount"] == 42
+    assert quote.json()["rental_hours"] == hours
+    assert quote.json()["estimated_unit_amount"] == unit_amount
     created = client.post(BASE_URL, json=make_payload(quantity=2, start_at=start, end_at=end))
     assert created.status_code == 201
     booking = created.json()
-    assert booking["total_amount"] == quote.json()["estimated_total_amount"] == 84
-    assert all(r["rental_hours"] == 1 and r["rental_amount"] == 42 for r in booking["rentals"])
+    assert booking["total_amount"] == quote.json()["estimated_total_amount"] == unit_amount * 2
+    assert all(r["rental_hours"] == hours and r["rental_amount"] == unit_amount for r in booking["rentals"])
     bid = booking["booking_id"]
     assert client.get(f"{BASE_URL}/{bid}").json() == booking
     provider.identity = make_identity(2, UserRole.OWNER)
     admin = client.get(f"/api/v1/admin/bookings/{bid}")
     assert admin.status_code == 200
-    assert admin.json()["total_amount"] == 84
-    assert all(r["rental_hours"] == 1 and r["rental_amount"] == 42 for r in admin.json()["rentals"])
+    assert admin.json()["total_amount"] == unit_amount * 2
+    assert all(r["rental_hours"] == hours and r["rental_amount"] == unit_amount for r in admin.json()["rentals"])
 
 
 @pytest.mark.contract
-def test_non_hourly_api_requests_rejected(api):
+def test_subminute_api_requests_rejected(api):
     client, _, _ = api
     start = "2030-01-10T10:30:00+08:00"
-    end = "2030-01-10T11:30:00+08:00"
+    end = "2030-01-10T11:30:01+08:00"
     quote = client.get("/api/v1/equipment/1/availability", params={"start_at": start, "end_at": end})
     assert_error(quote, 422, "rental_hour_required")
     result = client.post(BASE_URL, json=make_payload(start_at=start, end_at=end))

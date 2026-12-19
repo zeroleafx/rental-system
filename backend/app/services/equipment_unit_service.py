@@ -90,6 +90,15 @@ def delete_equipment_unit(db: Session, unit_id: int, asset_tag: str) -> None:
         )
     db.delete(unit)
     try:
+        db.flush()
+        remaining_unit = db.scalar(
+            select(EquipmentUnit.unit_id)
+            .where(EquipmentUnit.equipment_id == unit.equipment_id)
+            .limit(1)
+        )
+        if remaining_unit is None:
+            equipment = db.get(Equipment, unit.equipment_id)
+            equipment.is_listed = False
         db.commit()
     except IntegrityError as exc:
         db.rollback()

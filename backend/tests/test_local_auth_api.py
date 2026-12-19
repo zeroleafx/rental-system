@@ -543,3 +543,37 @@ def test_delete_unit_requires_manage_permission_and_preserves_history(setup):
     assert protected.json()["error_code"] == "equipment_unit_has_history"
     assert client.delete(f"{path}/1?asset_tag=CAM-1", headers=HEADERS).status_code == 204
     assert [row["unit_id"] for row in client.get(path).json()] == [2]
+
+
+def test_deleting_last_unit_unlists_equipment_but_preserves_restock(setup):
+    client, engine = setup
+    with Session(engine) as db:
+        owner = seed_local_session(db, 10, "Owner", "o")
+        db.commit()
+    client.cookies.set(local.COOKIE_NAME, owner)
+    equipment_url = "/api/v1/equipment"
+    units_url = "/api/v1/equipment-units"
+    created = client.post(equipment_url, json={
+        "name": "測試相機", "category": "相機", "daily_rate": 800, "initial_quantity": 2,
+    }, headers=HEADERS)
+    assert created.status_code == 201
+    equipment_id = created.json()["equipment_id"]
+    detail_url = f"{equipment_url}/{equipment_id}"
+    units = client.get(units_url, params={"equipment_id": equipment_id}).json()
+
+    for unit, expected_status in zip(units, [200, 404], strict=True):
+        response = client.delete(f"{units_url}/{unit['unit_id']}", params={
+            "asset_tag": unit["asset_tag"],
+        }, headers=HEADERS)
+        assert response.status_code == 204
+        assert client.get(detail_url).status_code == expected_status
+
+    assert all(row["equipment_id"] != equipment_id for row in client.get(equipment_url).json())
+    catalog = client.get(f"{equipment_url}/catalog").json()
+    assert next(row for row in catalog if row["equipment_id"] == equipment_id)["is_listed"] is False
+    assert client.post(f"{units_url}/batch", json={
+        "equipment_id": equipment_id, "quantity": 1,
+    }, headers=HEADERS).status_code == 201
+    assert client.get(detail_url).status_code == 404
+    assert client.patch(f"{detail_url}/listing", json={"is_listed": True}, headers=HEADERS).status_code == 200
+    assert client.get(detail_url).status_code == 200

@@ -878,7 +878,7 @@ def test_empty_database_round_trip(
                 text("PRAGMA foreign_key_check")
             ).all()
 
-        assert revision == "0011_equipment_photo"
+        assert revision == "0012_unlist_empty_equipment"
         assert integrity == "ok"
         assert violations == []
 
@@ -912,5 +912,29 @@ def test_hourly_migration_preserves_legacy_amounts(legacy_database):
         command.downgrade(config, "0006_maintenance_records")
     with engine.connect() as c:
         assert c.scalar(text("SELECT rental_hours FROM rentals")) == 25
-        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0011_equipment_photo"
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0012_unlist_empty_equipment"
         assert c.exec_driver_sql("PRAGMA integrity_check").scalar_one() == "ok"
+
+
+def test_unlist_empty_equipment_migration_preserves_stocked_models(legacy_database):
+    engine, config = legacy_database
+    command.upgrade(config, "0011_equipment_photo")
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO equipment (equipment_id, name, category, daily_rate, description, is_listed)
+            VALUES (901, 'Empty', 'Camera', 100, '', TRUE),
+                   (902, 'Stocked', 'Camera', 100, '', TRUE),
+                   (903, 'Hidden', 'Camera', 100, '', FALSE)
+        """))
+        connection.execute(text("""
+            INSERT INTO equipment_units (equipment_id, asset_tag)
+            VALUES (902, 'TEST-STOCKED'), (903, 'TEST-HIDDEN')
+        """))
+
+    command.upgrade(config, "head")
+    with engine.connect() as connection:
+        assert connection.execute(text("""
+            SELECT equipment_id, is_listed FROM equipment
+            WHERE equipment_id BETWEEN 901 AND 903
+            ORDER BY equipment_id
+        """)).all() == [(901, 0), (902, 1), (903, 0)]
