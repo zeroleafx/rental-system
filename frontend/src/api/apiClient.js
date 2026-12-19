@@ -88,8 +88,8 @@ const messages = {
   validation_error: '資料格式不符，請確認時段及數量。',
   invalid_quantity: '租借數量必須介於 1 至 1000。',
   rental_start_in_past: '開始時間已經過去，請重新選擇。',
-  rental_hour_required: '租借起訖時間必須為台灣時間整點。',
-  invalid_rental_period: '租借結束時間必須晚於開始時間。',
+  rental_hour_required: '租借起訖時間須精確到分鐘。',
+  invalid_rental_period: '請確認歸還時間晚於取件時間，且至少租借 1 小時。',
   timezone_required: '租借時間缺少時區，請重新選擇。',
   booking_amount_too_large: '訂單總金額超過系統允許範圍。',
 };

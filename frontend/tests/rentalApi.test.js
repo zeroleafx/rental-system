@@ -132,13 +132,13 @@ test('external URLs are refused', async () => {
 });
 
 
-test('whole-hour selection and per-unit rounding across midnight', async t => {
-  const short = buildRentalItem(1, '2099-01-10T23:00', '2099-01-11T00:00', 2);
-  const correct = { ...quote, ...short, rental_days: 1, rental_hours: 1,
-    estimated_unit_amount: 42, estimated_total_amount: 84 };
+test('minute selection and per-unit rounding across midnight', async t => {
+  const short = buildRentalItem(1, '2099-01-10T23:30', '2099-01-11T00:45', 2);
+  const correct = { ...quote, ...short, rental_days: 1, rental_hours: 2,
+    estimated_unit_amount: 83, estimated_total_amount: 166 };
   t.mock.method(globalThis, 'fetch', async () => json(correct));
   assert.deepEqual(await getAvailability(short), correct);
-  assert.throws(() => buildRentalItem(1, '2099-01-10T23:30', '2099-01-11T00:30', 2));
+  assert.throws(() => buildRentalItem(1, '2099-01-10T23:30', '2099-01-11T00:29', 2));
   await assert.rejects(getAvailability({ ...short, start_at: '2099-01-10T15:00:00.000001Z' }),
     { code: 'validation_error' });
 });

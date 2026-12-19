@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
@@ -92,16 +92,21 @@ def validate_rental_period(
             "租借開始時間不能早於現在",
         )
 
-    if any(value.minute or value.second or value.microsecond for value in (start_at, end_at)):
+    if any(value.second or value.microsecond for value in (start_at, end_at)):
         raise AvailabilityServiceError(
-            422, "rental_hour_required", "租借起訖時間必須為台灣時間整點",
+            422, "rental_hour_required", "租借起訖時間須精確到分鐘",
+        )
+
+    if end_at - start_at < timedelta(hours=1):
+        raise AvailabilityServiceError(
+            422, "invalid_rental_period", "最少租借 1 小時",
         )
 
 
 def calculate_rental_price(daily_rate, start_at, end_at, quantity=1):
     """Price one physical unit, round half up to TWD, then multiply by quantity."""
     duration = end_at - start_at
-    hours = duration.days * 24 + duration.seconds // 3600
+    hours = duration.days * 24 + (duration.seconds + 3599) // 3600
     unit_amount = (daily_rate * hours + 12) // 24
     total = unit_amount * quantity
     if total > 2**63 - 1:

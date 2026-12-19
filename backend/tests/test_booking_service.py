@@ -1199,12 +1199,10 @@ def test_hourly_quote_matches_booking_and_storage(engine, rate, hours, unit_amou
 
 
 @pytest.mark.parametrize("start,end", [
-    ("2030-01-10T10:01:00+08:00", "2030-01-10T12:00:00+08:00"),
     ("2030-01-10T10:00:00+08:00", "2030-01-10T11:00:01+08:00"),
     ("2030-01-10T10:00:00.000001+08:00", "2030-01-10T11:00:00+08:00"),
-    ("2030-01-10T10:00:00+05:30", "2030-01-10T11:00:00+05:30"),
 ])
-def test_hourly_rejects_non_whole_taiwan_endpoints(engine, start, end):
+def test_rental_rejects_subminute_endpoints(engine, start, end):
     add_unit(engine)
     with Session(engine) as db, pytest.raises(availability_service.AvailabilityServiceError) as error:
         availability_service.check_availability(db, 1, datetime.fromisoformat(start), datetime.fromisoformat(end))

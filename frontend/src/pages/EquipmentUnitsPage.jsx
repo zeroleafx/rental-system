@@ -11,7 +11,6 @@ import { formatTaipeiTime } from '../api/rentalApi.js';
 import './my-bookings.css';
 import './admin-bookings.css';
 import './equipment-units.css';
-import EquipmentCreateForm from './EquipmentCreateForm.jsx';
 
 function ErrorText({ error }) {
   return error ? <p className="booking-error" role="alert">{equipmentUnitErrorMessage(error)}</p> : null;
@@ -116,7 +115,7 @@ function UnitList({ identity }) {
   }
   async function removeUnit(row) {
     if (!allowed || busyRef.current || unitWriteBlocked(row.unit_id)) return;
-    if (!window.confirm(`確定要刪除實體器材 ${row.asset_tag}？`)) return;
+    if (!window.confirm(`確定要刪除實體器材 ${row.asset_tag}？刪除最後一台時，該型號會自動下架。`)) return;
     busyRef.current = true;
     setBusy(true);
     setFeedback(null);
@@ -124,6 +123,7 @@ function UnitList({ identity }) {
       await deleteEquipmentUnit(row, identity);
       if (!mounted.current) return;
       setState(current => current.rows ? { rows: current.rows.filter(unit => unit.unit_id !== row.unit_id) } : current);
+      setCatalogVersion(value => value + 1);
       setFeedback({ text: `已刪除實體器材 ${row.asset_tag}。` });
     } catch (error) {
       if (!mounted.current) return;
@@ -166,14 +166,6 @@ function UnitList({ identity }) {
     <div className="booking-heading"><h1>實體器材管理</h1>
       <button className="booking-secondary" disabled={state.loading || busy} onClick={() => { load({ ...params }); setCatalogVersion(value => value + 1); }}>重新整理</button>
     </div>
-    {allowed ? <EquipmentCreateForm onCreated={row => {
-      setEquipmentId(String(row.equipment_id));
-      setCatalogVersion(value => value + 1);
-      setFilterId(String(row.equipment_id));
-      setFilterStatus('');
-      load({ equipmentId: String(row.equipment_id), status: '' });
-    }} />
-      : <p className="booking-muted">新增租借器材需要「管理器材」權限。</p>}
     <p className="booking-muted">每筆為一件實體器材。可供分配不代表任意時段均可出租，實際占用由租借紀錄決定。</p>
     <form className="booking-card admin-filters" onSubmit={event => {
       event.preventDefault(); if (!busy) load({ equipmentId: filterId, status: filterStatus });
