@@ -116,7 +116,8 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
       <div className="account-actions">
       <button className="primary" disabled={busy || uncertain}>{busy ? '處理中…' : register ? '註冊' : '登入'}</button>
       <button type="button" className="login" disabled={busy || uncertain} onClick={() => {
-        setRegister(value => !value); setFields({}); setPassword(''); setConfirmation(''); setError(''); setMessage('');
+        setRegister(!register); setFields({}); setPassword(''); setConfirmation(''); setError(''); setMessage('');
+        window.location.hash = register ? '#account' : '#register';
       }}>{register ? '\u8fd4\u56de\u767b\u5165' : '\u8a3b\u518a'}</button>
       </div>
       {!register && <a href="#forgot-password">忘記密碼？</a>}

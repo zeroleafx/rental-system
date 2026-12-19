@@ -19,6 +19,8 @@ test('account initial rendering distinguishes anonymous, inactive, unavailable a
     assert.match(page(anonymous), />註冊<\/button>/);
     assert.match(page(anonymous), /href="#forgot-password"/);
     assert.match(controls(anonymous), /href="#account"/);
+    assert.match(controls(anonymous), /href="#register">註冊/);
+    assert.doesNotMatch(controls({ mode: 'local', status: 'authenticated', role: 'Customer', username: 'c', permissions: [] }), /#register/);
     assert.match(controls({ mode: "local", status: "inactive" }), /<button[^>]*aria-expanded="false"[^>]*>登出<\/button>/);
     assert.doesNotMatch(page({ mode: 'local', status: 'unavailable' }), /type="password"/);
     const owner = { mode: 'local', status: 'authenticated', role: 'Owner', username: 'owner', permissions: [] };

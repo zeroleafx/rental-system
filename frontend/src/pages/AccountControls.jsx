@@ -16,7 +16,10 @@ export default function AccountControls({ session, onRetry }) {
     </div>;
   }
   if (session.status === 'anonymous') {
-    return <a className="login" href="#account">登入帳戶</a>;
+    return <div className="account-controls">
+      <a className="login" href="#account">登入帳戶</a>
+      <a className="login account-register" href="#register">註冊</a>
+    </div>;
   }
   if (session.status === 'inactive') {
     return <div className="account-controls">
