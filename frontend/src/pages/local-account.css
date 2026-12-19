@@ -15,3 +15,74 @@
 .account-feedback { padding: 12px 16px; background: #e7efe8; color: #274635; border-radius: 6px; }
 .account-feedback.error { background: #faefeb; color: #74362d; }
 .local-account button:disabled { opacity: .55; cursor: not-allowed; }
+
+.account-panel.account-profile {
+  max-width: none;
+  margin: 0;
+  padding: clamp(18px, 4vw, 28px);
+  gap: 24px;
+}
+
+.account-profile-header {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: clamp(14px, 3vw, 20px);
+  border-radius: 10px;
+  background: #edf1e8;
+}
+
+.account-profile-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.account-profile-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  background: #2e4d3d;
+  color: #fff;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.account-profile-identity h2 {
+  margin: 0 0 5px;
+  font-size: clamp(1.15rem, 3vw, 1.55rem);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.account-role {
+  color: #496454;
+  font-size: .875rem;
+}
+
+.account-profile-permissions h3 {
+  margin: 0 0 14px;
+  font-size: 1.05rem;
+}
+
+.account-grants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-grants li {
+  padding: 5px 11px;
+  border: 1px solid #dce4d9;
+  border-radius: 999px;
+  background: #f5f7f3;
+  color: #304b3d;
+  font-size: .875rem;
+}

@@ -58,3 +58,45 @@
 .account-panel .logout-popup {
   inset-inline: 0 auto;
 }
+
+.account-controls-signed-in {
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #d6e0d4;
+  border-radius: 12px;
+  background: #edf1e8;
+}
+
+.account-profile-link {
+  min-width: 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  color: #263e32;
+  text-decoration: none;
+  line-height: 1.2;
+}
+
+.account-profile-link:hover {
+  background: #dfe8dc;
+  text-decoration: underline;
+}
+
+.account-profile-link strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .9rem;
+}
+
+.account-controls-signed-in > .login,
+.account-controls-signed-in > .logout-control > .login {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: #fff;
+  font-size: .875rem;
+  white-space: nowrap;
+}
