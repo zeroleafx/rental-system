@@ -357,9 +357,13 @@ def test_registration_password_length(setup, length, status):
 def test_registration_allows_shared_names_but_not_shared_emails(setup):
     client, _ = setup
     name = "攝影 會員📷"
-    assert post(client, "/check-username", {"username": name}).json() == {"available": True, "username": name}
     credentials = {"username": name, "email": "Member@Example.com", "password": "demo-pass8"}
+    check = {"email": " MEMBER@example.com "}
+    assert post(client, "/check-email", check).json() == {"available": True}
     assert post(client, "/register", credentials).status_code == 201
+    assert post(client, "/check-email", check).json() == {"available": False}
+    assert post(client, "/check-email", {"email": "not-an-email"}).status_code == 422
+    assert post(client, "/check-email", check, headers={}).status_code == 403
     duplicate = post(client, "/register", {**credentials, "email": "member@example.com"})
     assert duplicate.status_code == 409 and duplicate.json()["error_code"] == "email_conflict"
     assert post(client, "/register", {**credentials, "email": "other@example.com"}).status_code == 201

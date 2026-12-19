@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getBrowserSession, loginLocal, registerLocal, logoutLocal,
+import { checkEmail, getBrowserSession, loginLocal, registerLocal, logoutLocal,
   getAdminPermissions, saveAdminPermissions, toggleGrant, validGrants } from '../src/api/authApi.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
 
@@ -36,6 +36,18 @@ test('login and registration post same-origin credentials only, with explicit he
   await assert.rejects(registerLocal('ab', 'a@example.com', pwd), { code: 'validation_error' });
   await assert.rejects(registerLocal('customer_a', 'not-an-email', pwd), { code: 'validation_error' });
   assert.equal(calls, 2);
+});
+
+test('email check normalizes the address and requires a boolean answer', async t => {
+  const spy = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/v1/auth/check-email');
+    assert.equal(options.headers['X-Auth-Request'], '1');
+    assert.deepEqual(JSON.parse(options.body), { email: 'a@example.com' });
+    return json({ available: false });
+  });
+  assert.equal(await checkEmail(' A@Example.com '), false);
+  spy.mock.mockImplementation(async () => json({}));
+  await assert.rejects(checkEmail('a@example.com'), { code: 'invalid_response' });
 });
 
 test('login failures are not retried and malformed success is uncertain', async t => {

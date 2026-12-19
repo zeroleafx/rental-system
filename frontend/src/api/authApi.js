@@ -86,21 +86,23 @@ export function usernameError(username) {
   return length < 3 || length > 100 ? '帳號須為 3～100 個字元。' : '';
 }
 
+export const emailError = email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? '' : '請輸入有效的 Email。';
+
 export function registrationErrors(username, email, password) {
   const length = Array.from(password).length;
   const usernameLength = Array.from(username.trim()).length;
   return {
     username: !usernameLength ? '請輸入使用者名稱。'
       : usernameLength < 3 || usernameLength > 100 ? '使用者名稱須為 3～100 個字元。' : '',
-    email: !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? '請輸入有效的 Email。' : '',
+    email: emailError(email),
     password: !length ? '請輸入密碼。'
       : length >= 8 && length <= 16 ? '' : '密碼須為 8～16 個字元。',
   };
 }
 
-export async function checkUsername(username, { signal } = {}) {
-  const result = await requestJson('/api/v1/auth/check-username', {
-    method: 'POST', body: { username: username.trim() }, authRequest: true, signal,
+export async function checkEmail(email, { signal } = {}) {
+  const result = await requestJson('/api/v1/auth/check-email', {
+    method: 'POST', body: { email: email.trim().toLowerCase() }, authRequest: true, signal,
   });
   if (typeof result?.available !== 'boolean') throw new ApiError('invalid_response');
   return result.available;

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { accountError, changeLocalPassword, changeLocalUsername, loginLocal, registrationErrors, usernameError, checkUsername, registerLocal } from '../api/authApi.js';
+import { accountError, changeLocalPassword, changeLocalUsername, loginLocal, registrationErrors, usernameError, emailError, checkEmail, registerLocal } from '../api/authApi.js';
 import { permissionLabels } from './AdminPermissionEditor.jsx';
 import './local-account.css';
 
@@ -17,12 +17,31 @@ export default function LocalAccountPage({ session, refreshSession, initialRegis
   const [uncertain, setUncertain] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const usernameCheck = useRef(null);
-  useEffect(() => () => usernameCheck.current?.abort(), []);
+  const emailCheck = useRef(null);
+  useEffect(() => () => emailCheck.current?.abort(), []);
+
+  async function validateEmail() {
+    if (!register || lock.current || uncertain || !email.trim()) return;
+    emailCheck.current?.abort();
+    const issue = emailError(email);
+    setFields(current => ({ ...current, email: issue }));
+    if (issue) return;
+    const controller = new AbortController();
+    emailCheck.current = controller;
+    try {
+      const available = await checkEmail(email, { signal: controller.signal });
+      if (!controller.signal.aborted && !available) {
+        setFields(current => ({ ...current, email: '此 Email 已註冊。' }));
+      }
+    } catch {
+      // Registration still checks for duplicates if this early request fails.
+    }
+  }
 
   async function act(event, action) {
     event.preventDefault();
     if (lock.current || uncertain || session.mode !== 'local') return;
+    emailCheck.current?.abort();
     if (action === 'register') {
       const errors = registrationErrors(username, email, password);
       errors.confirmation = !confirmation ? '請再次輸入密碼。'
@@ -84,7 +103,8 @@ export default function LocalAccountPage({ session, refreshSession, initialRegis
       <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254}
         value={email} aria-invalid={Boolean(fields.email)}
         aria-describedby={fields.email ? 'account-email-error' : undefined}
-        onChange={e => { setEmail(e.target.value); setFields(current => ({ ...current, email: '' })); }}
+        onBlur={validateEmail}
+        onChange={e => { emailCheck.current?.abort(); setEmail(e.target.value); setFields(current => ({ ...current, email: '' })); }}
         disabled={busy || uncertain} />
         {fields.email && <small id="account-email-error" className="account-field-error" role="alert">{fields.email}</small>}
       </label>
@@ -107,6 +127,7 @@ export default function LocalAccountPage({ session, refreshSession, initialRegis
       <div className="account-actions">
       <button className="primary" disabled={busy || uncertain}>{busy ? '處理中…' : register ? '註冊' : '登入'}</button>
       <button type="button" className="login" disabled={busy || uncertain} onClick={() => {
+        emailCheck.current?.abort();
         setRegister(!register); setFields({}); setPassword(''); setConfirmation(''); setError(''); setMessage('');
         window.location.hash = register ? '#account' : '#register';
       }}>{register ? '\u8fd4\u56de\u767b\u5165' : '\u8a3b\u518a'}</button>
@@ -151,42 +172,18 @@ export default function LocalAccountPage({ session, refreshSession, initialRegis
 function UsernameSettings({ currentName, onSaved }) {
   const [name, setName] = useState('');
   const [issue, setIssue] = useState('');
-  const [available, setAvailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uncertain, setUncertain] = useState(false);
-  const request = useRef(null);
   const lock = useRef(false);
-  useEffect(() => () => request.current?.abort(), []);
 
   const validate = () => usernameError(name)
     || (name.trim() === currentName ? '請輸入與目前帳號不同的名稱。' : '');
 
-  async function checkName() {
-    if (lock.current || uncertain || !name.trim()) return;
-    request.current?.abort();
-    const message = validate();
-    setIssue(message);
-    setAvailable(false);
-    if (message) return;
-    const controller = new AbortController();
-    request.current = controller;
-    try {
-      const free = await checkUsername(name, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      if (free) setAvailable(true);
-      else setIssue('此帳號已存在。');
-    } catch {
-      // The save request checks uniqueness even when the preview is unavailable.
-    }
-  }
-
   async function save(event) {
     event.preventDefault();
     if (lock.current || uncertain) return;
-    request.current?.abort();
     const message = validate();
     setIssue(message);
-    setAvailable(false);
     if (message) return;
     lock.current = true;
     setSaving(true);
@@ -210,14 +207,12 @@ function UsernameSettings({ currentName, onSaved }) {
           <input name="new_username" autoComplete="off" required disabled={saving || uncertain}
             value={name} aria-invalid={Boolean(issue)}
             aria-describedby={issue ? 'account-new-username-error' : 'account-new-username-hint'}
-            onBlur={checkName} onChange={event => {
-              request.current?.abort();
+            onChange={event => {
               setName(event.target.value);
               setIssue('');
-              setAvailable(false);
             }} />
         </label>
-        <p id="account-new-username-hint">{available ? '此名稱目前可以使用。' : '使用 3～100 個字元。更改後，請用新名稱登入。'}</p>
+        <p id="account-new-username-hint">使用 3～100 個字元。</p>
         {issue && <p id="account-new-username-error" className="account-field-error" role="alert">{issue}</p>}
         <button className="primary" disabled={saving || uncertain}>{saving ? '儲存中…' : '儲存使用者名稱'}</button>
       </form>

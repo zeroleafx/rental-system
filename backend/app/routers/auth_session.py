@@ -117,25 +117,38 @@ def validated_username(value: str) -> str:
     return username
 
 
-@router.post("/check-username", dependencies=[Depends(require_local_write)])
-def check_username(data: UsernameCheck, db: Session = Depends(get_db)):
-    username = validated_username(data.username)
-    return {"available": True, "username": username}
+class EmailCheck(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+def validated_email(value: str) -> str:
+    email = value.strip().casefold()
+    if "@" not in email or len(email) > 254:
+        raise auth_error(422, "validation_error", "請輸入有效的 Email")
+    return email
+
+
+def email_taken(db: Session, email: str) -> bool:
+    return db.scalar(select(User.id).where(func.lower(User.email) == email)) is not None
+
+
+@router.post("/check-email", dependencies=[Depends(require_local_write)])
+def check_email(data: EmailCheck, db: Session = Depends(get_db)):
+    # Display names may repeat, so only the email has to be unique.
+    return {"available": not email_taken(db, validated_email(data.email))}
 
 
 @router.post("/register", response_model=AccountRead, status_code=201,
              dependencies=[Depends(require_local_write)])
 def register(data: Registration, db: Session = Depends(get_db)):
     username = validated_username(data.username)
-    email = data.email.strip().casefold()
-    if "@" not in email or len(email) > 254:
-        raise auth_error(422, "validation_error", "請輸入有效的 Email")
+    email = validated_email(data.email)
     if not 8 <= len(data.password) <= 16:
         raise auth_error(422, "invalid_password_length", "密碼須為 8～16 個字元")
     encoded = local.hash_password(data.password)
     db.execute(insert(Role).values(name="customer").on_conflict_do_nothing(index_elements=["name"]))
     role_id = db.scalar(select(Role.id).where(Role.name == "customer"))
-    if db.scalar(select(User.id).where(func.lower(User.email) == email)) is not None:
+    if email_taken(db, email):
         db.rollback()
         raise auth_error(409, "email_conflict", "此 Email 已註冊")
     user = User(username=username, email=email, password_hash=encoded, role_id=role_id)
