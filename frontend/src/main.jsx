@@ -161,7 +161,7 @@ function App() {
       {restricted && <RestrictedPage session={session} accountLink={accountLink} onRetry={refreshSession} />}
       {view === 'bookings' && !restricted && <MyBookingsPage key={sessionKey + (bookingId ?? 'list')} bookingId={bookingId} />}
       {isAccount && !restricted && <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />}
-      {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} />}
+      {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} access={access} />}
       {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + hash} bookingId={adminBookingId} identity={identity} todayTask={todayTask} listHash={adminBookingListHash} />}
       {isAdminAccounts && !restricted && <AdminAccountsPage key={sessionKey} identity={identity} />}
       {isAdminUnits && !restricted && <EquipmentUnitsPage key={sessionKey + (unitId ?? 'list')} unitId={unitId} identity={identity} />}
