@@ -24,6 +24,8 @@ export default function LogoutButton({ onLogout }) {
     try {
       await logoutLocal();
       setOpen(false);
+      // Back to the customer home page, like the Django logout redirect to "/".
+      if (window.location.hash && window.location.hash !== '#') window.location.hash = '';
       onLogout();
     } catch (failure) {
       setError(failure);
