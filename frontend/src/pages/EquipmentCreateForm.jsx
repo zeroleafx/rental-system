@@ -1,7 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { requestJson } from '../api/apiClient.js';
+import './equipment-create.css';
 
 const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const maxPhotoBytes = 2 * 1024 * 1024;
+const validPhoto = file => file?.size > 0 && file.size <= maxPhotoBytes && photoTypes.has(file.type);
 
 function readPhoto(file) {
   return new Promise((resolve, reject) => {
@@ -12,12 +15,33 @@ function readPhoto(file) {
   });
 }
 
-export default function EquipmentCreateForm({ onCreated }) {
+export default function EquipmentCreateForm({ onCreated, onCancel }) {
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
+  const [photoFile, setPhotoFile] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState(null);
+  const photoHint = useId();
+
+  useEffect(() => {
+    if (!validPhoto(photoFile)) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(photoFile);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photoFile]);
+
+  function cancel(event) {
+    event.currentTarget.form.reset();
+    setPhotoFile(null);
+    setError('');
+    setResult(null);
+    onCancel();
+  }
 
   async function submit(event) {
     event.preventDefault();
@@ -42,7 +66,7 @@ export default function EquipmentCreateForm({ onCreated }) {
       return;
     }
 
-    if (photo?.name && (!photo.size || photo.size > 2 * 1024 * 1024 || !photoTypes.has(photo.type))) {
+    if (photo?.name && !validPhoto(photo)) {
       setError('請選擇 2 MB 以內的 JPEG、PNG 或 WebP 照片。');
       return;
     }
@@ -69,6 +93,7 @@ export default function EquipmentCreateForm({ onCreated }) {
       onCreated(row);
       setResult(row);
       form.reset();
+      setPhotoFile(null);
       submitting.current = false;
     } catch (failure) {
       if (failure.code === 'permission_denied' || failure.code === 'authentication_required'
@@ -88,21 +113,43 @@ export default function EquipmentCreateForm({ onCreated }) {
     }
   }
 
-  return <section className="booking-card">
+  return <section className="booking-card equipment-create">
     <h2>新增租借器材</h2>
-    {result && <p role="status">已新增「{result.name}」，已建立 {result.units_created} 台實體器材。</p>}
+    {result && <p className="equipment-create-success" role="status">已新增「{result.name}」，已建立 {result.units_created} 台實體器材。</p>}
     {error && <p className="booking-error" role="alert">{error}</p>}
-    <form className="admin-filters unit-form" onSubmit={submit}>
-      <fieldset disabled={busy || blocked} className="admin-filters equipment-create-fields">
-        <label>器材名稱<input name="name" required maxLength={200} /></label>
-        <label>分類<input name="category" required maxLength={100} /></label>
-        <label>每日租金（NT$）<input name="daily_rate" type="number" min={0} max={Number.MAX_SAFE_INTEGER} step={1} required /></label>
-        <label>器材台數<input name="initial_quantity" type="number" min={1} max={100} step={1} defaultValue={1} required /></label>
-        <label>器材照片<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" /></label>
-        <label>器材介紹<textarea name="description" maxLength={2000} /></label>
-        <label className="equipment-create-listed"><input name="is_listed" type="checkbox" defaultChecked />立即上架</label>
-        <button type="submit" className="booking-secondary">{busy ? '新增中…' : '新增器材'}</button>
+    <form onSubmit={submit}>
+      <fieldset disabled={busy || blocked} className="equipment-create-fields">
+        <div className="equipment-create-layout">
+          <div className="equipment-create-info">
+            <label>器材名稱<input name="name" required maxLength={200} /></label>
+            <label>分類<input name="category" required maxLength={100} /></label>
+            <label>每日租金（NT$）<input name="daily_rate" type="number" min={0} max={Number.MAX_SAFE_INTEGER} step={1} required /></label>
+            <label>初始庫存（台）<input name="initial_quantity" type="number" min={1} max={100} step={1} defaultValue={1} required /></label>
+            <label className="equipment-create-description">
+              器材介紹 <textarea name="description" maxLength={2000} rows={4} />
+            </label>
+          </div>
+          <div className="equipment-create-media">
+            <label>
+              器材照片
+              <input name="photo" type="file" accept="image/jpeg,image/png,image/webp"
+                aria-describedby={photoHint} onChange={event => setPhotoFile(event.target.files[0] ?? null)} />
+            </label>
+            <p id={photoHint}>選填。JPEG、PNG 或 WebP，最多 2 MB。</p>
+            {previewUrl && <img className="equipment-create-preview" src={previewUrl} alt="待上傳的器材照片預覽" />}
+          </div>
+        </div>
       </fieldset>
+      <div className="equipment-create-actions">
+        <label className="equipment-create-listed">
+          <input name="is_listed" type="checkbox" defaultChecked disabled={busy || blocked} />
+          <span>立即上架<small>讓顧客在瀏覽器材時看見此型號。</small></span>
+        </label>
+        <div className="equipment-create-buttons">
+          <button type="button" className="booking-secondary" disabled={busy} onClick={cancel}>取消</button>
+          <button type="submit" className="primary" disabled={busy || blocked}>{busy ? '新增中…' : '新增器材'}</button>
+        </div>
+      </div>
     </form>
   </section>;
 }
