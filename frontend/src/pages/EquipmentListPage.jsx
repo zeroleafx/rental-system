@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { hasEquipmentPermission } from '../api/equipmentUnitsApi.js';
 import EquipmentCreateForm from './EquipmentCreateForm.jsx';
 import { EquipmentPhoto } from './EquipmentPhoto.jsx';
@@ -27,6 +27,8 @@ export default function EquipmentListPage({ filters, onFiltersChange, identity }
   });
   const hasFilters = Boolean(filters.category || terms.length);
   const canCreateEquipment = hasEquipmentPermission(identity, 'manage_equipment');
+  const createDisclosure = useRef(null);
+  const createTrigger = useRef(null);
 
   function refreshCatalog(equipment) {
     if (equipment.is_listed && hasFilters) onFiltersChange({ query: '', category: '' });
@@ -41,9 +43,12 @@ export default function EquipmentListPage({ filters, onFiltersChange, identity }
       </div>
 
       {canCreateEquipment && (
-        <details className="equipment-catalog-create">
-          <summary className="primary">新增器材</summary>
-          <EquipmentCreateForm onCreated={refreshCatalog} />
+        <details ref={createDisclosure} className="equipment-catalog-create">
+          <summary ref={createTrigger} className="primary">新增器材</summary>
+          <EquipmentCreateForm onCreated={refreshCatalog} onCancel={() => {
+            createDisclosure.current.open = false;
+            createTrigger.current.focus();
+          }} />
         </details>
       )}
 

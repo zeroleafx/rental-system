@@ -30,6 +30,7 @@ test('all management routes require their corresponding grants', () => {
   }
   for (const [hash,key] of [
     ['#admin','overview'],['#admin/bookings','adminBookings'],['#admin/bookings/1','adminBookings'],
+    ['#admin/bookings/today-pickups','adminBookings'],['#admin/bookings/today-returns','adminBookings'],
     ['#admin/units','units'],['#admin/units/1','units'],['#admin/risks','risks'],
     ['#admin/risks/units','risks'],['#admin/risks/units/1','risks'],['#admin/risks/policies','risks'],
     ['#account/permissions','permissions'],['#bookings/1','bookings'],['#admin/unknown','overview'],
@@ -41,6 +42,7 @@ test('rendered navigation, management links, and denial messages match verified 
   const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom' });
   try {
     const { Navigation, ManagementEntries, RestrictedPage } = await vite.ssrLoadModule('/src/pages/RouteAccess.jsx');
+    const { default: AdminBookingsPage } = await vite.ssrLoadModule('/src/pages/AdminBookingsPage.jsx');
     const render = (C, props) => renderToStaticMarkup(React.createElement(C, props));
     for (const s of [session('Customer'), { status:'anonymous', mode:'local' }, {status:'loading'}, {status:'inactive'}, {status:'unavailable'}]) {
       const nav = render(Navigation, {view:'admin',access:routeAccess(s)});
@@ -49,12 +51,24 @@ test('rendered navigation, management links, and denial messages match verified 
     }
     const admin = routeAccess(session('Admin',['view_rentals']));
     assert.match(render(Navigation,{view:'admin',access:admin}), /管理概覽/);
+    for (const role of ['Admin', 'Owner']) {
+      assert.doesNotMatch(render(Navigation, {view:'admin', access:routeAccess(session(role))}), /href="#bookings"/);
+    }
+    assert.match(render(Navigation, {view:'bookings', access:routeAccess(session('Customer'))}), /href="#bookings"/);
     const entries = render(ManagementEntries,{access:admin});
     assert.match(entries,/href="#admin\/bookings"/);
     assert.doesNotMatch(entries, /#admin\/units|#admin\/risks|#account\/permissions/);
     assert.match(render(ManagementEntries,{access:routeAccess(session('Admin'))}),/尚未獲授權/);
     for (const href of ['#admin/bookings','#admin/units','#admin/risks','#account/permissions'])
       assert.ok(render(ManagementEntries,{access:routeAccess(session('Owner'))}).includes(href));
+    for (const [todayTask, route, label] of [
+      ['pickup', 'today-pickups', '今日待取件'], ['return', 'today-returns', '今日待歸還'],
+    ]) {
+      const listHash = `#admin/bookings/${route}`;
+      const detail = render(AdminBookingsPage, { bookingId: '1', todayTask, listHash });
+      assert.ok(detail.includes(`href="${listHash}">← 返回${label}`));
+      assert.equal(requiredAccess(`${listHash}/1`), 'adminBookings');
+    }
     const denied = render(RestrictedPage,{session:session('Customer'),accountLink:'#account'});
     assert.match(denied,/沒有存取權限/);
     assert.doesNotMatch(denied,/前往登入|href="#account"/);

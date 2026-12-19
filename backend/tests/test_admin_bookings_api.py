@@ -3904,3 +3904,94 @@ def test_booking_events_api_cancel_event(api):
         engine,
         booking_id,
     ) == 1
+
+
+def test_admin_overview_counts_taipei_day_and_limits_results_by_permission(api, monkeypatch):
+    from app.models import Alert
+
+    client, provider, engine = api
+    pickup = create_booking(client, provider, quantity=2)
+    returning = create_booking(client, provider, number=2)
+    tomorrow = create_booking(client, provider, number=3)
+    with Session(engine) as db:
+        db.get(Booking, pickup["booking_id"]).created_at = datetime(2030, 1, 9, 15, 59)
+        db.get(Booking, returning["booking_id"]).created_at = datetime(2030, 1, 9, 16)
+        db.get(Booking, tomorrow["booking_id"]).created_at = datetime(2030, 1, 10, 16)
+        for booking, status in [(pickup, "confirmed"), (returning, "checked_out"), (tomorrow, "confirmed")]:
+            db.get(Booking, booking["booking_id"]).status = "confirmed"
+            for item in booking["rentals"]:
+                rental = db.get(Rental, item["rental_id"])
+                rental.status = status
+                if booking is returning:
+                    rental.start_at = datetime(2030, 1, 9, 10)
+                    rental.end_at = datetime(2030, 1, 9, 16)
+                elif booking is tomorrow:
+                    rental.start_at = datetime(2030, 1, 10, 16)
+        db.add_all([
+            Alert(unit_id=index, alert_type="damage", severity="low", status=status, message="測試異常")
+            for index, status in enumerate(["open", "investigating", "resolved"], 1)
+        ])
+        db.commit()
+
+    monkeypatch.setattr(availability_service, "utc_now", lambda: datetime(2030, 1, 10, 1))
+    path = "/api/v1/admin/overview"
+    provider.identity = make_owner()
+    response = client.get(path)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["date"] == "2030-01-10"
+    assert data["pending_pickups"] == 1
+    assert data["pending_returns"] == 1
+    assert data["pending_alerts"] == 2
+    alert_page = client.get("/api/v1/alerts", params={"unresolved": "true", "limit": 1}).json()
+    assert alert_page["total"] == data["pending_alerts"]
+    assert [item["status"] for item in alert_page["items"]] == ["investigating"]
+    next_page = client.get("/api/v1/alerts", params={
+        "unresolved": "true", "limit": 1, "cursor": alert_page["next_cursor"],
+    }).json()
+    assert next_page["total"] == data["pending_alerts"]
+    assert [item["status"] for item in next_page["items"]] == ["open"]
+    assert next_page["next_cursor"] is None
+    assert [row["orders"] for row in data["order_trend"]] == [0, 0, 0, 0, 0, 1, 1]
+    assert data["order_trend"][-1]["date"] == data["date"]
+    for task, expected in [("pickup", pickup), ("return", returning)]:
+        filtered = client.get(BASE_URL, params={"today_task": task})
+        assert filtered.status_code == 200
+        assert [row["booking_id"] for row in filtered.json()] == [expected["booking_id"]]
+    assert client.get(BASE_URL, params={"today_task": "unknown"}).status_code == 422
+
+    provider.identity = make_admin()
+    assert client.get(path).json()["pending_alerts"] is None
+    provider.identity = make_identity(role=UserRole.ADMIN, permissions=["view_risks"])
+    risk_only = client.get(path).json()
+    assert risk_only["pending_alerts"] == 2
+    assert risk_only["pending_pickups"] is None
+    assert risk_only["pending_returns"] is None
+    assert risk_only["order_trend"] is None
+    provider.identity = make_identity()
+    assert client.get(path).status_code == 403
+
+
+@pytest.mark.parametrize("task,rental_status", [("pickup", "confirmed"), ("return", "checked_out")])
+def test_today_task_list_sorts_by_earliest_matching_time_before_pagination(api, monkeypatch, task, rental_status):
+    client, provider, engine = api
+    later = create_booking(client, provider)
+    earlier = create_booking(client, provider, number=2, quantity=2)
+    with Session(engine) as db:
+        for booking, hours in [(later, [9]), (earlier, [10, 8])]:
+            db.get(Booking, booking["booking_id"]).status = "confirmed"
+            for item, hour in zip(booking["rentals"], hours, strict=True):
+                rental = db.get(Rental, item["rental_id"])
+                scheduled_at = datetime(2030, 1, 10, hour)
+                rental.status = rental_status
+                rental.start_at = scheduled_at if task == "pickup" else scheduled_at - timedelta(days=1)
+                rental.end_at = scheduled_at + timedelta(days=1) if task == "pickup" else scheduled_at
+        db.commit()
+
+    monkeypatch.setattr(availability_service, "utc_now", lambda: datetime(2030, 1, 10, 1))
+    for offset, booking, hour in [(0, earlier, 8), (1, later, 9)]:
+        response = client.get(BASE_URL, params={"today_task": task, "limit": 1, "offset": offset})
+        assert response.status_code == 200
+        (row,) = response.json()
+        assert row["booking_id"] == booking["booking_id"]
+        assert row["task_scheduled_at"] == f"2030-01-10T{hour:02}:00:00Z"

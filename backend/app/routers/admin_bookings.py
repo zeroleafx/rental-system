@@ -26,6 +26,7 @@ from app.schemas.booking import (
 
 from app.routers.bookings import BookingRoute
 
+from app.services.rental_tasks import TodayTask
 from app.services.rental_service import (
     list_admin_bookings,
     get_admin_booking,
@@ -101,6 +102,7 @@ BookingId = Annotated[
 @router.get(
     "",
     response_model=list[AdminBookingSummary],
+    response_model_exclude_unset=True,
     summary="管理員查詢所有租借訂單",
 )
 def list_admin_bookings_endpoint(
@@ -110,6 +112,7 @@ def list_admin_bookings_endpoint(
         str | None,
         Query(max_length=40),
     ] = None,
+    today_task: TodayTask | None = None,
     keyword: Annotated[
         str | None,
         Query(max_length=100),
@@ -129,6 +132,7 @@ def list_admin_bookings_endpoint(
         identity=identity,
         booking_status=booking_status,
         keyword=keyword,
+        today_task=today_task,
         limit=limit,
         offset=offset,
     )

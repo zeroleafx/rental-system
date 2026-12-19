@@ -87,7 +87,7 @@ def setup(tmp_path, monkeypatch):
 def test_permissions(setup, role, permissions, active, read, policy, record):
     client, engine = setup
     with client(role, permissions, active) as c:
-        for path in (POLICY, RECORD, ASSESS):
+        for path in (POLICY, RECORD, ASSESS, "/api/v1/equipment-maintenance-policies"):
             response = c.get(path)
             assert response.status_code == read
             assert response.headers["cache-control"] == "no-store"
@@ -97,6 +97,22 @@ def test_permissions(setup, role, permissions, active, read, policy, record):
     with Session(engine) as db:
         assert len(db.scalars(select(MaintenancePolicy)).all()) == int(policy == 200)
         assert len(db.scalars(select(MaintenanceRecord)).all()) == int(record == 200)
+
+
+def test_model_policies_include_unlisted_models(setup):
+    client, engine = setup
+    with Session(engine) as db:
+        db.add_all([
+            Equipment(name="Camera 2", category="camera", daily_rate=100, description=""),
+            Equipment(name="Lens", category="lens", daily_rate=100, description="", is_listed=False),
+        ])
+        db.commit()
+    with client(UserRole.ADMIN, ("view_risks",)) as c:
+        response = c.get("/api/v1/equipment-maintenance-policies")
+        assert response.status_code == 200
+        assert [(row["name"], row["category"], row["policy"]) for row in response.json()] == [
+            ("Camera", "camera", None), ("Camera 2", "camera", None), ("Lens", "lens", None),
+        ]
 
 
 @pytest.mark.contract
@@ -306,3 +322,32 @@ def test_read_metadata_and_server_time(setup, monkeypatch):
         data = c.get(ASSESS).json()
         assert data["maintenance_cycle"] == 1
         assert data["maintenance_started_at"] is None
+
+
+def test_model_policies_are_independent_and_drive_service_due_alerts(setup):
+    client, engine = setup
+    path = "/api/v1/equipment-maintenance-policies"
+    with Session(engine) as db:
+        db.add(Equipment(equipment_id=2, name="Camera B", category="camera", daily_rate=100, description=""))
+        db.flush()
+        db.add_all([
+            EquipmentUnit(unit_id=2, equipment_id=2, asset_tag="TEST-2"),
+            EquipmentUnit(unit_id=3, equipment_id=1, asset_tag="TEST-3"),
+        ])
+        db.flush()
+        db.add_all(MaintenanceRecord(unit_id=unit_id, performed_by=1, serviced_at=NOW-timedelta(days=10))
+                   for unit_id in (1, 2, 3))
+        db.commit()
+
+    with client() as c:
+        assert c.put(path + "/1", json={"calendar_days": 5, "usage_days": 30}).status_code == 200
+        assert c.put(path + "/2", json={"calendar_days": 20, "usage_days": 30}).status_code == 200
+        assert c.put(path + "/999", json={"calendar_days": 1, "usage_days": 1}).status_code == 404
+        assert [(row["equipment_id"], row["policy"]["calendar_days"]) for row in c.get(path).json()] == [(1, 5), (2, 20)]
+        for unit_id, due in [(1, True), (2, False), (3, True)]:
+            assessment_url = f"/api/v1/equipment-units/{unit_id}/risk-assessment"
+            assert c.get(assessment_url).json()["service_due"] is due
+        assert c.post("/api/v1/alerts/scan").json()["service_due_created"] == 2
+
+    with client(UserRole.ADMIN, ("view_risks",)) as c:
+        assert c.put(path + "/1", json={"calendar_days": 1, "usage_days": 1}).status_code == 403

@@ -153,6 +153,7 @@ class AdminBookingSummary(BookingSummary):
 
     user_id: int
     username: str
+    task_scheduled_at: datetime | None = None
 
 
 class AdminRentalRead(RentalRead):

@@ -1,6 +1,6 @@
 """Adapted alert query and transition logic from feature/risks (744d1d4)."""
 from collections.abc import Callable
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.models import Alert
 from app.schemas.risks import AlertPage, AlertRead, AlertSeverityFilter, AlertStatus, AlertType
@@ -19,21 +19,30 @@ class RiskError(Exception):
         super().__init__(message)
 
 
+def unresolved_alerts():
+    return Alert.status.in_(("open", "investigating"))
+
+
 def list_alerts(db: Session, *, limit: int, cursor: int | None,
                 status: AlertStatus | None, alert_type: AlertType | None,
-                severity: AlertSeverityFilter | None = None) -> AlertPage:
+                severity: AlertSeverityFilter | None = None,
+                unresolved: bool = False) -> AlertPage:
     query = select(Alert)
-    if cursor is not None:
-        query = query.where(Alert.alert_id < cursor)
+    if unresolved:
+        query = query.where(unresolved_alerts())
     if status is not None:
         query = query.where(Alert.status == status)
     if alert_type is not None:
         query = query.where(Alert.alert_type == alert_type)
     if severity is not None:
         query = query.where(Alert.severity == severity)
+    total = db.scalar(query.with_only_columns(func.count(Alert.alert_id))) if unresolved else None
+    if cursor is not None:
+        query = query.where(Alert.alert_id < cursor)
     rows = list(db.scalars(query.order_by(Alert.alert_id.desc()).limit(limit + 1)))
     return AlertPage(items=[AlertRead.model_validate(row) for row in rows[:limit]],
-                     next_cursor=rows[limit - 1].alert_id if len(rows) > limit else None)
+                     next_cursor=rows[limit - 1].alert_id if len(rows) > limit else None,
+                     **({"total": total} if unresolved else {}))
 
 
 def update_alert(db: Session, alert_id: int, status: AlertStatus, *,

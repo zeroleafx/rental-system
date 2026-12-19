@@ -878,7 +878,7 @@ def test_empty_database_round_trip(
                 text("PRAGMA foreign_key_check")
             ).all()
 
-        assert revision == "0012_unlist_empty_equipment"
+        assert revision == "0013_equipment_model_policies"
         assert integrity == "ok"
         assert violations == []
 
@@ -912,7 +912,7 @@ def test_hourly_migration_preserves_legacy_amounts(legacy_database):
         command.downgrade(config, "0006_maintenance_records")
     with engine.connect() as c:
         assert c.scalar(text("SELECT rental_hours FROM rentals")) == 25
-        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0012_unlist_empty_equipment"
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0013_equipment_model_policies"
         assert c.exec_driver_sql("PRAGMA integrity_check").scalar_one() == "ok"
 
 
@@ -938,3 +938,25 @@ def test_unlist_empty_equipment_migration_preserves_stocked_models(legacy_databa
             WHERE equipment_id BETWEEN 901 AND 903
             ORDER BY equipment_id
         """)).all() == [(901, 0), (902, 1), (903, 0)]
+
+
+def test_model_policy_migration_copies_thresholds_to_existing_models(legacy_database):
+    engine, config = legacy_database
+    command.upgrade(config, "0012_unlist_empty_equipment")
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO equipment (equipment_id, name, category, daily_rate, description, is_listed)
+            SELECT 901, 'Second model', category, 100, '', FALSE FROM equipment WHERE equipment_id = 1
+        """))
+        connection.execute(text("""
+            INSERT INTO maintenance_policies (category, calendar_days, usage_days, updated_by, updated_at)
+            SELECT category, 45, 12, (SELECT min(id) FROM users), '2029-12-01 00:00:00'
+            FROM equipment WHERE equipment_id = 1
+        """))
+
+    command.upgrade(config, "head")
+    with engine.connect() as connection:
+        assert connection.execute(text("""
+            SELECT equipment_id, calendar_days, usage_days FROM equipment_maintenance_policies
+            ORDER BY equipment_id
+        """)).all() == [(1, 45, 12), (901, 45, 12)]

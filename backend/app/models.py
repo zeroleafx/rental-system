@@ -424,3 +424,16 @@ class MaintenancePolicy(Base):
     usage_days: Mapped[int] = mapped_column(Integer)
     updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     updated_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class EquipmentMaintenancePolicy(Base):
+    __tablename__ = "equipment_maintenance_policies"
+    __table_args__ = (
+        CheckConstraint("calendar_days BETWEEN 1 AND 36500", name="ck_model_policy_calendar"),
+        CheckConstraint("usage_days BETWEEN 1 AND 36500", name="ck_model_policy_usage"),
+    )
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.equipment_id"), primary_key=True)
+    calendar_days: Mapped[int] = mapped_column(Integer)
+    usage_days: Mapped[int] = mapped_column(Integer)
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime)

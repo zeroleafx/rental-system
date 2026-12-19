@@ -60,8 +60,9 @@ function pageQuery(limit, cursor) {
   return q;
 }
 
-export async function listAlerts({ status = '', type = '', severity = '', limit = PAGE_SIZE, cursor = null, signal } = {}) {
+export async function listAlerts({ status = '', type = '', severity = '', unresolved = false, limit = PAGE_SIZE, cursor = null, signal } = {}) {
   const q = pageQuery(limit, cursor);
+  if (unresolved) q.set('unresolved', 'true');
   if (status) {
     if (!Object.hasOwn(ALERT_STATUSES, status)) throw new ApiError('validation_error');
     q.set('status', status);
@@ -75,22 +76,24 @@ export async function listAlerts({ status = '', type = '', severity = '', limit 
     q.set('severity', severity);
   }
   const data = await requestJson(base + '/alerts?' + q, { signal });
+  if (unresolved && (!integer(data?.total) || data.total < (data.items?.length ?? 0))) {
+    throw new ApiError('invalid_response');
+  }
   return validatePage(data, 'alert_id', row => alertValid(row)
+    && (!unresolved || row.status === 'open' || row.status === 'investigating')
     && (!status || row.status === status) && (!type || row.alert_type === type)
     && (!severity || row.severity === severity), limit, cursor);
 }
 
-export async function listPolicies({ signal } = {}) {
-  const data = await requestJson(base + '/maintenance-policies', { signal });
-  if (!Array.isArray(data) || !data.every(policyValid)
-      || new Set(data.map(row => row.category)).size !== data.length) throw new ApiError('invalid_response');
-  return data;
-}
+const equipmentPolicyValid = row => row && integer(row.equipment_id, 1)
+  && text(row.name, 200) && categoryValid(row.category)
+  && (row.policy === null || (policyValid(row.policy) && row.policy.category === row.category));
 
-export async function listRiskCategories({ signal } = {}) {
-  const rows = await requestJson(base + '/equipment', { signal });
-  if (!Array.isArray(rows) || !rows.every(row => row && categoryValid(row.category))) throw new ApiError('invalid_response');
-  return [...new Set(rows.map(row => row.category))].sort((a, b) => a.localeCompare(b, 'zh-TW'));
+export async function listPolicies({ signal } = {}) {
+  const data = await requestJson(base + '/equipment-maintenance-policies', { signal });
+  if (!Array.isArray(data) || !data.every(equipmentPolicyValid)
+      || new Set(data.map(row => row.equipment_id)).size !== data.length) throw new ApiError('invalid_response');
+  return data;
 }
 
 export async function listMaintenanceRecords(value, { limit = PAGE_SIZE, cursor = null, signal } = {}) {
@@ -103,7 +106,8 @@ export async function listMaintenanceRecords(value, { limit = PAGE_SIZE, cursor 
 export async function getRiskAssessment(value, { signal } = {}) {
   const id = parseUnitId(value);
   const row = await requestJson(base + '/equipment-units/' + id + '/risk-assessment', { signal });
-  if (!row || row.unit_id !== id || !categoryValid(row.category) || !UNIT_STATUSES.includes(row.unit_status)
+  if (!row || row.unit_id !== id || !categoryValid(row.category) || !text(row.equipment_name, 200) || !text(row.asset_tag, 100)
+      || !UNIT_STATUSES.includes(row.unit_status)
       || !date(row.as_of) || !validMaintenanceMetadata(row) || !nullable(row.maintenance_id, 1)
       || (row.last_serviced_at !== null && !date(row.last_serviced_at))
       || (row.maintenance_id === null) !== (row.last_serviced_at === null)
@@ -163,7 +167,7 @@ export function buildMaintenanceRecord(fields) {
 const pending = new Set(), uncertain = new Set();
 export const riskWriteBlocked = key => pending.has(key) || uncertain.has(key);
 const definite = {
-  404: ['alert_not_found', 'equipment_category_not_found', 'equipment_unit_not_found'],
+  404: ['alert_not_found', 'equipment_not_found', 'equipment_unit_not_found'],
   409: ['alert_status_changed', 'invalid_status_transition', 'maintenance_record_conflict', 'maintenance_record_not_allowed',
     'invalid_service_time', 'user_identity_conflict'],
   422: ['validation_error', 'invalid_service_time'],
@@ -201,15 +205,12 @@ export async function scanAlerts(session) {
     result => result && ['overdue_created', 'overlap_created', 'service_due_created'].every(k => integer(result[k])));
 }
 
-export async function savePolicy(category, fields, session) {
-  // FastAPI uses a single path segment; slash, backslash and dot segments cannot be safely addressed.
-  if (!categoryValid(category) || /[/\\]/.test(category) || category === '.' || category === '..') {
-    throw new ApiError('invalid_category');
-  }
+export async function savePolicy(equipmentId, fields, session) {
+  if (!integer(equipmentId, 1)) throw new ApiError('invalid_equipment_id');
   const body = buildPolicy(fields);
-  return write('policy:' + category, session, 'manage', base + '/maintenance-policies/' + encodeURIComponent(category),
-    { method: 'PUT', body }, result => policyValid(result) && result.category === category
-    && result.calendar_days === body.calendar_days && result.usage_days === body.usage_days);
+  return write('policy:' + equipmentId, session, 'manage', base + '/equipment-maintenance-policies/' + equipmentId,
+    { method: 'PUT', body }, result => equipmentPolicyValid(result) && result.equipment_id === equipmentId
+    && result.policy?.calendar_days === body.calendar_days && result.policy.usage_days === body.usage_days);
 }
 
 export async function addMaintenanceRecord(assessment, fields, session) {
@@ -235,7 +236,7 @@ export function riskErrorMessage(error) {
     invalid_unit_id: '實體器材 ID 必須為正整數。',
     invalid_pagination: '分頁參數不正確。',
     invalid_policy: '兩個保養門檻均須為 1 至 36500 的整數。',
-    invalid_category: '器材分類名稱無效，或不能用於單一路徑區段。',
+    invalid_equipment_id: '請選擇有效的器材型號。',
     validation_error: '輸入欄位格式不符。',
     invalid_service_time_format: '保養時間格式不正確，請輸入有效的台灣日期及時間。',
     invalid_service_time: error?.status === 409 ? '後端拒絕：保養時間早於已記錄的實際租借活動。'
@@ -245,7 +246,7 @@ export function riskErrorMessage(error) {
     alert_status_changed: '警示已被更新，請重新整理警示列表後再操作。',
     invalid_status_transition: '此警示狀態不能進行這項變更，請重新查詢。',
     alert_not_found: '找不到指定警示。',
-    equipment_category_not_found: '找不到指定器材分類。',
+    equipment_not_found: '找不到指定器材型號。',
     equipment_unit_not_found: '找不到指定實體器材。',
     maintenance_record_conflict: '此保養時間已存在不同紀錄，或未晚於最近保養。',
     maintenance_record_not_allowed: '器材必須在已知維護週期中，且沒有尚未歸還的租借。',

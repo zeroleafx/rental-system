@@ -1,11 +1,12 @@
 """Physical servicing records and evidence-based risk projection."""
 from datetime import timezone
 
-from sqlalchemy import select
+from sqlalchemy import literal, select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from app.models import Equipment, EquipmentUnit, Inspection, MaintenancePolicy, MaintenanceRecord, Rental, RentalEvent
-from app.schemas.maintenance_risks import PolicyRead, RecordPage, RecordRead, RiskAssessment
+from app.models import Equipment, EquipmentMaintenancePolicy, EquipmentUnit, Inspection, MaintenancePolicy, MaintenanceRecord, Rental, RentalEvent
+from app.schemas.maintenance_risks import EquipmentPolicyRead, PolicyRead, RecordPage, RecordRead, RiskAssessment
 from app.services import availability_service
 from app.services.risk_rules import MaintenanceThresholds, RiskInput, assess_risk
 from app.services.risk_service import RiskError
@@ -46,8 +47,55 @@ def put_policy(db, category, data, identity):
         row.usage_days = data.usage_days
         row.updated_by = actor
         row.updated_at = availability_service.utc_now()
+        # Older clients may initialize models that have no policy of their own.
+        db.execute(insert(EquipmentMaintenancePolicy).from_select(
+            ["equipment_id", "calendar_days", "usage_days", "updated_by", "updated_at"],
+            select(Equipment.equipment_id, literal(row.calendar_days), literal(row.usage_days),
+                   literal(actor), literal(row.updated_at)).where(Equipment.category == category),
+        ).on_conflict_do_nothing(index_elements=["equipment_id"]))
         db.flush()
         result = PolicyRead.model_validate(row)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+
+
+def model_policy_read(equipment, policy):
+    return PolicyRead(
+        category=equipment.category, calendar_days=policy.calendar_days, usage_days=policy.usage_days,
+        updated_by=policy.updated_by, updated_at=policy.updated_at,
+    ) if policy else None
+
+
+def equipment_policy_read(equipment, policy):
+    return EquipmentPolicyRead(equipment_id=equipment.equipment_id, name=equipment.name,
+                               category=equipment.category, policy=model_policy_read(equipment, policy))
+
+
+def list_equipment_policies(db):
+    rows = db.execute(select(Equipment, EquipmentMaintenancePolicy).outerjoin(EquipmentMaintenancePolicy)
+                      .order_by(Equipment.category, Equipment.name, Equipment.equipment_id))
+    return [equipment_policy_read(equipment, policy) for equipment, policy in rows]
+
+
+def put_equipment_policy(db, equipment_id, data, identity):
+    try:
+        begin_write_transaction(db)
+        equipment = db.get(Equipment, equipment_id)
+        if equipment is None:
+            raise RiskError(404, "equipment_not_found", "找不到器材型號")
+        actor = actor_id(db, identity)
+        row = db.get(EquipmentMaintenancePolicy, equipment_id)
+        if row is None:
+            row = EquipmentMaintenancePolicy(equipment_id=equipment_id)
+            db.add(row)
+        row.calendar_days = data.calendar_days
+        row.usage_days = data.usage_days
+        row.updated_by = actor
+        row.updated_at = availability_service.utc_now()
+        result = equipment_policy_read(equipment, row)
         db.commit()
         return result
     except Exception:
@@ -158,8 +206,9 @@ def actual_usage_days(db, unit_id, baseline, now):
 def assessment(db, unit_id, now=None):
     unit = get_unit(db, unit_id)
     now = now if now is not None else availability_service.utc_now()
-    category = db.get(Equipment, unit.equipment_id).category
-    policy = db.get(MaintenancePolicy, category)
+    equipment = db.get(Equipment, unit.equipment_id)
+    category = equipment.category
+    policy = db.get(EquipmentMaintenancePolicy, unit.equipment_id)
     last = latest_record(db, unit_id)
     baseline = last.serviced_at if last is not None else None
     calendar = (now - baseline).days if baseline is not None and baseline <= now else None
@@ -170,7 +219,8 @@ def assessment(db, unit_id, now=None):
     maximum = max((row.damage_level for row in inspections), default=None)
     policies = {category: MaintenanceThresholds(policy.calendar_days, policy.usage_days)} if policy else {}
     result = assess_risk(RiskInput(category, calendar, usage, recent, maximum, unit.unit_status), policies)
-    return RiskAssessment(unit_id=unit_id, category=category, unit_status=unit.unit_status,
+    return RiskAssessment(unit_id=unit_id, equipment_name=equipment.name, asset_tag=unit.asset_tag,
+                          category=category, unit_status=unit.unit_status,
                           as_of=now.replace(tzinfo=timezone.utc), maintenance_id=last.maintenance_id if last else None,
                           maintenance_cycle=unit.maintenance_cycle,
                           maintenance_started_at=(unit.maintenance_started_at.replace(tzinfo=timezone.utc)
@@ -178,15 +228,15 @@ def assessment(db, unit_id, now=None):
                           last_serviced_at=baseline.replace(tzinfo=timezone.utc) if baseline else None,
                           calendar_days_since_service=calendar, usage_days_since_service=usage,
                           recent_damage=recent, historical_max_damage=maximum,
-                          policy=PolicyRead.model_validate(policy) if policy else None,
+                          policy=model_policy_read(equipment, policy),
                           level=result.level, reasons=result.reasons, missing=result.missing,
                           service_due=result.service_due, recommendation=result.recommendation)
 
 
 def due_units(db: Session, now):
-    # Only units with a real baseline and configured category can be due.
-    ids = db.scalars(select(EquipmentUnit.unit_id).join(Equipment)
-                     .join(MaintenancePolicy, MaintenancePolicy.category == Equipment.category)
+    # Only units with a real baseline and a configured model can be due.
+    ids = db.scalars(select(EquipmentUnit.unit_id)
+                     .join(EquipmentMaintenancePolicy, EquipmentMaintenancePolicy.equipment_id == EquipmentUnit.equipment_id)
                      .where(EquipmentUnit.unit_status != "retired",
                             select(MaintenanceRecord.maintenance_id).where(
                                 MaintenanceRecord.unit_id == EquipmentUnit.unit_id).exists())).all()

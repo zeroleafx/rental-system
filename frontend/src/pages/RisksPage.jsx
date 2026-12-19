@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { requestJson } from '../api/apiClient.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
 import { parseUnitId, listEquipmentUnits, unitStatusLabel, formatTaipeiSeconds } from '../api/equipmentUnitsApi.js';
 import {
   ALERT_TYPES, ALERT_STATUSES, LEVELS, alertChoices, hasRiskPermission, listAlerts,
-  listPolicies, listRiskCategories, listMaintenanceRecords, getRiskAssessment,
+  listPolicies, listMaintenanceRecords, getRiskAssessment,
   updateAlert, scanAlerts, savePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage, maintenanceReferenceInput,
 } from '../api/risksApi.js';
 import './my-bookings.css';
@@ -25,7 +26,7 @@ const reasonLabels = {
   recent_damage: '最近檢查損耗',
   historical_max_damage: '歷史最高損耗',
   unit_status: '器材狀態',
-  category_thresholds: '分類保養門檻',
+  category_thresholds: '器材型號保養門檻',
 };
 
 function useRead(key, loader) {
@@ -127,7 +128,7 @@ export function AlertPageSummary({ items }) {
   </section>;
 }
 
-function AlertsPanel({ session }) {
+function AlertsPanel({ session, unresolved = false }) {
   const [status, setStatus] = useState('');
   const [type, setType] = useState('');
   const [severity, setSeverity] = useState('');
@@ -136,8 +137,8 @@ function AlertsPanel({ session }) {
   const action = useAction();
   const manage = hasRiskPermission(session, 'manage');
   const cursor = cursors.at(-1);
-  const state = useRead(JSON.stringify([status, type, severity, cursor]),
-    signal => listAlerts({ status, type, severity, cursor, signal }));
+  const state = useRead(JSON.stringify([unresolved, status, type, severity, cursor]),
+    signal => listAlerts({ unresolved, status, type, severity, cursor, signal }));
   const page = state.data;
   function reset() {
     setCursors([null]); setConfirm(null); state.refresh();
@@ -161,14 +162,14 @@ function AlertsPanel({ session }) {
     }, reset);
   }
   return <>
-    <div className="booking-heading"><h1>風險管理中心</h1><div className="risk-actions">
+    <div className="booking-heading"><h1>{unresolved ? '待處理異常' : '風險管理中心'}</h1><div className="risk-actions">
       <button className="booking-secondary" disabled={action.busy || state.loading} onClick={reset}>重新整理</button>
       {manage && <button className="primary" disabled={!page || action.busy || riskWriteBlocked('scan')} onClick={scan}>手動掃描</button>}
     </div></div>
     <p className="booking-muted">掃描只新增後端確認的異常警示，不會自動變更器材或租借狀態。警示嚴重度與器材風險等級是不同指標。</p>
     {!manage && <p className="booking-muted">目前僅有查看權限。</p>}
     {riskWriteBlocked('scan') && !action.busy && <p className="booking-error" role="alert">掃描結果待核對，請重新查詢警示，不要重送。</p>}
-    <section className="booking-card admin-filters" aria-label="警示篩選">
+    {!unresolved && <section className="booking-card admin-filters" aria-label="警示篩選">
       <label>警示類型<select value={type} disabled={action.busy} onChange={e => changeFilter(setType, e.target.value)}>
         <option value="">全部類型</option>{Object.entries(ALERT_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select></label>
@@ -178,10 +179,11 @@ function AlertsPanel({ session }) {
       <label>警示嚴重程度<select value={severity} disabled={action.busy} onChange={e => changeFilter(setSeverity, e.target.value)}>
         <option value="">全部嚴重程度</option>{Object.entries(LEVELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select></label>
-    </section>
+    </section>}
     <ReadStatus state={state}/><Feedback action={action}/>
     {page && <>
-      <AlertPageSummary items={page.items}/>
+      {unresolved ? <p className="booking-muted" role="status">待處理與調查中，共 {page.total} 筆。</p>
+        : <AlertPageSummary items={page.items}/>}
       {!page.items.length && <p className="booking-card">沒有符合條件的警示。</p>}
       {page.items.map(row => <article className="booking-card" key={row.alert_id}>
         <div className="risk-row"><h2>#{row.alert_id} · {ALERT_TYPES[row.alert_type]}</h2>
@@ -212,7 +214,7 @@ function AlertsPanel({ session }) {
 
 function AssessmentCard({ assessment: a }) {
   return <section className="booking-card">
-    <div className="risk-row"><h2>器材 #{a.unit_id} · {a.category}</h2><Severity value={a.level} assessment/></div>
+    <div className="risk-row"><h2>{a.equipment_name} · {a.asset_tag}</h2><Severity value={a.level} assessment/></div>
     <div className="risk-row"><span className="booking-status">{unitStatusLabel(a.unit_status)}</span>
       {a.service_due && <span className="risk-badge risk-medium">已超過保養門檻</span>}</div>
     <p className="booking-muted">評估時間（UTC+8）：{formatTaipeiSeconds(a.as_of)}。由後端規則評估，非故障機率。</p>
@@ -237,29 +239,77 @@ function AssessmentCard({ assessment: a }) {
 function UnitLookup({ session }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState(null);
+  const [category, setCategory] = useState('');
+  const [modelId, setModelId] = useState('');
   const canInventory = hasRiskPermission(session, 'inventory');
   const inventory = useRead(canInventory ? 'inventory' : null, signal => listEquipmentUnits({ signal }));
+  const catalog = useRead(canInventory ? 'equipment-catalog' : null,
+    signal => requestJson('/api/v1/equipment/catalog', { signal }));
+  const models = new Map((catalog.data ?? []).map(model => [model.equipment_id, model]));
+  const groups = new Map();
+  for (const row of inventory.data ?? []) {
+    if (!groups.has(row.equipment_id)) groups.set(row.equipment_id, []);
+    groups.get(row.equipment_id).push(row);
+  }
+  const categories = [...new Set([...groups.keys()].map(id => models.get(id)?.category).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'zh-TW'));
+  const selected = categories.includes(category) ? category : '';
+  const categoryGroups = [...groups]
+    .filter(([id]) => !selected || models.get(id)?.category === selected)
+    .sort(([a], [b]) => (models.get(a)?.name ?? '').localeCompare(models.get(b)?.name ?? '', 'zh-TW') || a - b);
+  const selectedModel = selected && categoryGroups.some(([id]) => String(id) === modelId) ? modelId : '';
+  const visibleGroups = categoryGroups.filter(([id]) => !selectedModel || String(id) === selectedModel);
   function go(event) {
     event.preventDefault();
     try { window.location.hash = '#admin/risks/units/' + parseUnitId(value); }
     catch (err) { setError(err); }
   }
   return <>
-    <div className="booking-heading"><h1>器材風險與保養</h1></div>
-    <form className="booking-card admin-filters" onSubmit={go}>
-      <label>實體器材 ID<input required inputMode="numeric" value={value} onChange={e => { setValue(e.target.value); setError(null); }}/></label>
-      <button className="booking-secondary" type="submit">查詢器材</button>
-    </form>
-    {error && <p className="booking-error" role="alert">{riskErrorMessage(error)}</p>}
-    <p className="booking-muted">具備器材庫存查看權限時可從下方清單選取；僅有風險查看權限，也可直接輸入實體器材 ID。</p>
+    <div className="booking-heading">
+      <h1>器材風險與保養</h1>
+      {canInventory && <button className="booking-secondary" disabled={inventory.loading || catalog.loading}
+        onClick={() => { inventory.refresh(); catalog.refresh(); }}>重新整理器材清單</button>}
+    </div>
+    {!canInventory && <>
+      <form className="booking-card admin-filters" onSubmit={go}>
+        <label>實體器材 ID<input required inputMode="numeric" value={value}
+          onChange={e => { setValue(e.target.value); setError(null); }}/></label>
+        <button className="booking-secondary" type="submit">查詢器材</button>
+      </form>
+      {error && <p className="booking-error" role="alert">{riskErrorMessage(error)}</p>}
+    </>}
     {canInventory && <>
+      <div className="booking-card admin-filters">
+        <label>器材分類
+          <select value={selected} disabled={inventory.loading || catalog.loading || !categories.length}
+            onChange={event => { setCategory(event.target.value); setModelId(''); }}>
+            <option value="">全部分類</option>
+            {categories.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <label>器材型號（選填）
+          <select value={selectedModel} disabled={!selected || inventory.loading || catalog.loading}
+            onChange={event => setModelId(event.target.value)}>
+            <option value="">{selected ? '該分類的全部型號' : '請先選擇分類'}</option>
+            {selected && categoryGroups.map(([id]) => (
+              <option key={id} value={id}>{models.get(id).name}</option>
+            ))}
+          </select>
+        </label>
+      </div>
       <ReadStatus state={inventory}/>
-      <button className="booking-secondary" disabled={inventory.loading} onClick={inventory.refresh}>重新查詢器材清單</button>
-      {inventory.data && (!inventory.data.length ? <p>沒有實體器材。</p> :
+      {inventory.data && <ReadStatus state={catalog}/>}
+      {inventory.data && !inventory.data.length && <p>沒有實體器材。</p>}
+      {!catalog.loading && visibleGroups.map(([id, units]) => <details key={id} open className="booking-card equipment-unit-group">
+        <summary>{models.get(id)?.name ?? `器材型號 #${id}`} · {units.length} 台</summary>
         <div className="admin-table-wrap"><table className="admin-booking-table"><thead><tr>
-          <th scope="col">資產編號</th><th scope="col">實體 ID</th><th scope="col">狀態</th><th scope="col">評估</th>
-        </tr></thead><tbody>{inventory.data.map(row => <tr key={row.unit_id}><td>{row.asset_tag}</td><td>{row.unit_id}</td>
-          <td>{unitStatusLabel(row.unit_status)}</td><td><a className="booking-link" href={'#admin/risks/units/' + row.unit_id}>風險與保養</a></td></tr>)}</tbody></table></div>)}
+          <th scope="col">資產編號</th><th scope="col">狀態</th><th scope="col">評估</th>
+        </tr></thead><tbody>{units.map(row => <tr key={row.unit_id}>
+          <td>{row.asset_tag}</td>
+          <td>{unitStatusLabel(row.unit_status)}</td>
+          <td><a className="booking-link" href={`#admin/risks/units/${row.unit_id}`}>風險與保養</a></td>
+        </tr>)}</tbody></table></div>
+      </details>)}
     </>}
   </>;
 }
@@ -365,65 +415,85 @@ function UnitPanel({ unitId, session }) {
 }
 
 function PoliciesPanel({ session }) {
-  const state = useRead('policies', signal => listPolicies({ signal }));
-  const categories = useRead('categories', signal => listRiskCategories({ signal }));
-  const [category, setCategory] = useState('');
+  const state = useRead('equipment-policies', signal => listPolicies({ signal }));
+  const [modelId, setModelId] = useState('');
   const [fields, setFields] = useState({ calendar_days: '', usage_days: '' });
   const [confirm, setConfirm] = useState(false);
   const action = useAction();
   const manage = hasRiskPermission(session, 'manage');
-  const blocked = riskWriteBlocked('policy:' + category);
-  const canEdit = Boolean(state.data && manage && !action.busy);
+  const models = state.data ?? [];
+  const selected = models.find(model => String(model.equipment_id) === modelId);
+  const blocked = riskWriteBlocked('policy:' + modelId);
+  const configured = models.filter(model => model.policy);
+
   function choose(value) {
-    const old = state.data?.find(row => row.category === value);
-    setCategory(value); setFields({ calendar_days: old ? String(old.calendar_days) : '', usage_days: old ? String(old.usage_days) : '' }); setConfirm(false);
+    const policy = models.find(model => String(model.equipment_id) === value)?.policy;
+    setModelId(value);
+    setFields({ calendar_days: policy ? String(policy.calendar_days) : '', usage_days: policy ? String(policy.usage_days) : '' });
+    setConfirm(false);
   }
-  function update(name, value) { setFields(old => ({ ...old, [name]: value })); setConfirm(false); }
+  function update(name, value) {
+    setFields(old => ({ ...old, [name]: value }));
+    setConfirm(false);
+  }
   function submit(event) {
     event.preventDefault();
-    if (!canEdit || blocked || !confirm) return;
-    action.run(() => savePolicy(category, fields, session), row => {
-      state.refresh(); setConfirm(false);
-      return '後端已確認「' + row.category + '」的保養門檻設定。';
+    if (!manage || !selected || action.busy || blocked || !confirm) return;
+    action.run(() => savePolicy(selected.equipment_id, fields, session), model => {
+      state.refresh();
+      setConfirm(false);
+      return `已儲存「${model.name}」的保養門檻。`;
     }, () => { state.refresh(); setConfirm(false); });
   }
-  const names = [...new Set([...(categories.data ?? []), ...(state.data ?? []).map(row => row.category)])];
   return <>
-    <div className="booking-heading"><h1>分類保養門檻</h1>
-      <button className="booking-secondary" disabled={action.busy || state.loading || categories.loading} onClick={() => {
-        setConfirm(false); state.refresh(); categories.refresh();
+    <div className="booking-heading"><h1>器材保養門檻</h1>
+      <button className="booking-secondary" disabled={action.busy || state.loading} onClick={() => {
+        setConfirm(false); state.refresh();
       }}>重新查詢</button></div>
-    <p className="booking-muted">門檻由管理者依器材分類設定；沒有預設值。日曆天數與使用天數均以完整 24 小時為一天，嚴格大於門檻才算超標。</p>
+    <p className="booking-muted">每個型號可設定自己的門檻，同型號的實體器材共用設定。累計天數超過門檻時會觸發提醒。</p>
     <ReadStatus state={state}/><Feedback action={action}/>
     {state.data && <>
+      {manage && <section className="booking-card"><h2>設定或更新門檻</h2>
+        {!models.length && <p className="booking-muted">請先新增器材型號。</p>}
+        {blocked && !action.busy && <p className="booking-error" role="alert">此型號的寫入結果待核對，不要重送。</p>}
+        <form onSubmit={submit}>
+          <label className="unit-field">器材型號<select required disabled={!models.length || action.busy}
+            value={selected ? modelId : ''} onChange={event => choose(event.target.value)}>
+            <option value="">選擇器材型號</option>
+            {models.map(model => <option key={model.equipment_id} value={model.equipment_id}>
+              {model.name}（{model.category}）
+            </option>)}
+          </select></label>
+          <fieldset className="unit-grid risk-policy-thresholds" disabled={!selected || action.busy}>
+            <label className="unit-field">日曆天數門檻
+              <small>上次保養後經過的完整 24 小時數。</small>
+              <input type="number" min="1" max="36500" step="1" required
+                value={fields.calendar_days} onChange={event => update('calendar_days', event.target.value)} />
+            </label>
+            <label className="unit-field">實際使用天數門檻
+              <small>上次保養後實際借出的時間，每累計 24 小時計為 1 天。</small>
+              <input type="number" min="1" max="36500" step="1" required
+                value={fields.usage_days} onChange={event => update('usage_days', event.target.value)} />
+            </label>
+          </fieldset>
+          <label className="booking-confirm"><input type="checkbox" checked={confirm} disabled={!selected || action.busy}
+            onChange={event => setConfirm(event.target.checked)}/>確認此門檻適用於這個型號的所有實體器材。</label>
+          <button type="submit" className="primary"
+            disabled={!selected || action.busy || blocked || !confirm || !fields.calendar_days || !fields.usage_days}>儲存門檻</button>
+        </form>
+      </section>}
       <section className="booking-card"><h2>已設定門檻</h2>
-        {!state.data.length && <p>尚未設定任何分類門檻。</p>}
-        {state.data.map(row => <article className="booking-item" key={row.category}>
-          <div className="risk-row"><h3>{row.category}</h3>{manage && <button className="booking-secondary" disabled={action.busy}
-            onClick={() => choose(row.category)}>載入至編輯表單</button>}</div>
-          <dl className="booking-facts"><div><dt>日曆天數</dt><dd>{row.calendar_days}</dd></div><div><dt>使用天數</dt><dd>{row.usage_days}</dd></div>
-            <div><dt>最後更新</dt><dd>{time(row.updated_at)}</dd></div><div><dt>更新者 ID</dt><dd>{row.updated_by}</dd></div></dl>
+        {!configured.length && <p>尚未設定任何器材門檻。</p>}
+        {configured.map(model => <article className="booking-item" key={model.equipment_id}>
+          <div className="risk-row"><h3>{model.name}（{model.category}）</h3>
+            {manage && <button className="booking-secondary" disabled={action.busy}
+              onClick={() => choose(String(model.equipment_id))}>載入至編輯表單</button>}
+          </div>
+          <dl className="booking-facts"><div><dt>日曆天數</dt><dd>{model.policy.calendar_days}</dd></div>
+            <div><dt>使用天數</dt><dd>{model.policy.usage_days}</dd></div>
+            <div><dt>最後更新</dt><dd>{time(model.policy.updated_at)}</dd></div></dl>
         </article>)}
       </section>
-      {manage ? <section className="booking-card"><h2>設定或更新門檻</h2>
-        <p className="booking-muted">使用既有器材分類的精確名稱。清單來自已上架型號與既有政策；未上架的分類可手動輸入。</p>
-        {categories.error && <p role="alert" className="booking-error">器材分類清單載入失敗，仍可手動輸入已知分類名稱。</p>}
-        {blocked && !action.busy && <p className="booking-error" role="alert">此分類的寫入結果待核對，不要重送。</p>}
-        <form onSubmit={submit}>
-          <label className="unit-field">器材分類<input list="risk-categories" required maxLength={100} disabled={!canEdit} value={category}
-            onChange={e => choose(e.target.value)}/></label>
-          <datalist id="risk-categories">{names.map(name => <option key={name} value={name}/>)}</datalist>
-          <div className="unit-grid">
-            <label className="unit-field">日曆天數門檻<input type="number" min="1" max="36500" step="1" required disabled={!canEdit}
-              value={fields.calendar_days} onChange={e => update('calendar_days', e.target.value)}/></label>
-            <label className="unit-field">使用天數門檻<input type="number" min="1" max="36500" step="1" required disabled={!canEdit}
-              value={fields.usage_days} onChange={e => update('usage_days', e.target.value)}/></label>
-          </div>
-          <label className="booking-confirm"><input type="checkbox" checked={confirm} disabled={!canEdit} onChange={e => setConfirm(e.target.checked)}/>
-            確認此分類使用上述門檻，並了解會影響後續風險評估。</label>
-          <button type="submit" className="primary" disabled={!canEdit || blocked || !confirm || !category || !fields.calendar_days || !fields.usage_days}>儲存門檻</button>
-        </form>
-      </section> : <p className="booking-muted">目前僅有查看權限。</p>}
     </>}
   </>;
 }
@@ -438,14 +508,12 @@ export default function RisksPage({ session, section, unitId, onRetry }) {
     <button className="booking-secondary" disabled={session?.status === 'loading'} onClick={onRetry}>重新確認登入狀態</button>
   </section>;
   return <section className="my-bookings admin-bookings equipment-units risk-page" aria-label="風險管理">
-    <a className="booking-link" href="#admin">← 管理概覽</a>
-    <p className="booking-muted">管理作業 · 所有時間以台灣時間（UTC+8）顯示</p>
     <nav className="risk-tabs" aria-label="風險管理導覽">
       <a aria-current={section === 'alerts' ? 'page' : undefined} href="#admin/risks">異常警示</a>
       <a aria-current={section === 'units' ? 'page' : undefined} href="#admin/risks/units">器材風險與保養</a>
       <a aria-current={section === 'policies' ? 'page' : undefined} href="#admin/risks/policies">保養門檻</a>
     </nav>
-    {section === 'alerts' ? <AlertsPanel session={session}/>
+    {['alerts', 'unresolved'].includes(section) ? <AlertsPanel session={session} unresolved={section === 'unresolved'}/>
       : section === 'policies' ? <PoliciesPanel session={session}/>
         : unitId === null ? <UnitLookup session={session}/> : <UnitPanel key={unitId} unitId={unitId} session={session}/>}
   </section>;

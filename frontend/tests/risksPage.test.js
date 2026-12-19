@@ -23,6 +23,8 @@ test('risk page initial rendering gates management and shows the correct routes'
     assert.match(render(viewer), /目前僅有查看權限/);
     assert.doesNotMatch(render(viewer), /手動掃描/);
     assert.match(render(viewer), /警示嚴重程度/);
+    assert.ok(render(viewer, 'unresolved').includes('<h1>待處理異常</h1>'));
+    assert.doesNotMatch(render(viewer, 'unresolved'), /警示篩選/);
     assert.match(render(viewer), /全部嚴重程度/);
     assert.match(render(viewer), /<option value="high">高<\/option>/);
     assert.doesNotMatch(render(customer), /警示嚴重程度/);
@@ -44,11 +46,15 @@ test('risk page initial rendering gates management and shows the correct routes'
     assert.match(empty, /本頁共 0 筆/);
     assert.equal((empty.match(/<strong>0<\/strong>/g) || []).length, 7);
     assert.match(render(viewer, 'units'), /實體器材 ID/);
-    assert.doesNotMatch(render(viewer, 'units'), /重新查詢器材清單/);
+    assert.doesNotMatch(render(viewer, 'units'), /全部分類/);
+    assert.doesNotMatch(render(viewer, 'units'), /重新整理器材清單/);
     const owner = { status: 'authenticated', role: 'Owner', permissions: [] };
     assert.match(render(owner), /手動掃描/);
-    assert.match(render(owner, 'policies'), /分類保養門檻/);
-    assert.match(render(owner, 'units'), /重新查詢器材清單/);
+    assert.match(render(owner, 'policies'), /器材保養門檻/);
+    assert.match(render(owner, 'units'), /重新整理器材清單/);
+    assert.match(render(owner, 'units'), /全部分類/);
+    assert.match(render(owner, 'units'), /器材型號（選填）<select disabled=""><option value="" selected="">請先選擇分類/);
+    assert.doesNotMatch(render(owner, 'units'), /查詢器材<\/button>/);
     assert.match(render(owner, 'units', '1'), /器材風險評估與保養紀錄/);
     const a = { unit_status: 'maintenance', maintenance_cycle: 1,
       maintenance_started_at: '2026-12-10T00:00:00Z', as_of: '2026-12-10T00:00:05Z' };
