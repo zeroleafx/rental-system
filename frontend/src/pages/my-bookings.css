@@ -29,3 +29,6 @@
 @media (max-width: 800px) {
   .header nav { flex-wrap: wrap; gap: 8px 18px; }
 }
+.booking-payment { border-color: #254e3d; }
+.booking-payment-badge { display: inline-block; margin: 0 0 4px; padding: 3px 10px; border-radius: 5px; background: #fff7e0; color: #7a5a00; font-size: 13px; }
+.booking-payment-amount { font-size: 22px; font-weight: 700; color: #254e3d; }

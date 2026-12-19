@@ -74,7 +74,7 @@ DjangoAuthProvider 驗證並轉成 AuthenticatedUser；瀏覽器不可自行提�
 
 Admin 必須有精確權限鍵；Owner 通過管理權限檢查，但仍受帳號啟用及業務限制；Customer 不因擁有管理權限字串而能使用管理路由。建立預約是 Customer 專屬，本人預約查詢及取消仍受資料歸屬限制。
 
-Django 私有身分 API 只回傳有效租借權限，次權限必須同時具有所屬主權限；FastAPI 仍以回傳的精確權限逐端點檢查。不可將 view_rentals 自動當作 checkout_rentals。帳號頁面的 edit_rentals、cancel_rentals 尚無對應的管理修改或取消審核 API；confirm_rentals 是帳號頁面測試操作名稱，提供的差異顯示其檢查 view_rentals，不能因此授予付款確認能力。
+Django 私有身分 API 只回傳有效租借權限，次權限必須同時具有所屬主權限；FastAPI 仍以回傳的精確權限逐端點檢查。不可將 view_rentals 自動當作 checkout_rentals。cancel_rentals 對應管理端取消申請審核 API；edit_rentals 尚無對應的修改預約 API；confirm_rentals 是帳號頁面測試操作名稱，提供的差異顯示其檢查 view_rentals，不能因此授予付款確認能力。
 
 舊鍵 view_equipment_units、manage_equipment_units、update_equipment_status 不應被當成新鍵的自動別名。詳見 [PERMISSIONS.md](PERMISSIONS.md)。
 
@@ -102,7 +102,9 @@ Django 私有身分 API 只回傳有效租借權限，次權限必須同時具�
 
 ### 3.1 已實作與未實作的分界
 
-預約建立會產生 Booking 與 Rental、價格快照、總額及 15 分鐘付款期限，但不會自動建立 Payment 或發送金流請求。付款確認目前是 Python 內部服務，不是公開的管理員或顧客 HTTP API。存在 provider 預設值 ecpay 不代表已實作該平台付款或驗證流程。
+預約建立會產生 Booking 與 Rental、價格快照、總額及 15 分鐘付款期限，但不會自動建立 Payment 或發送金流請求。付款確認是 Python 內部服務，沒有開放給真實金流的 HTTP 通知端點。存在 provider 預設值 ecpay 不代表已實作該平台付款或驗證流程。
+
+展示與測試用的模擬金流：設定 `RENTAL_PAYMENT_MODE=mock` 後，顧客可在「預約詳情」頁按「模擬付款成功／失敗」，呼叫 `POST /api/v1/bookings/{booking_id}/payments/mock`（見 API.md）。成功時沿用同一個確認流程（`confirm_payment_locked`），Payment 的 provider 為 `mock`。本機 Compose 預設為 mock；正式部署在串接真實金流前必須不設定或改為其他值，否則顧客可以不付款就確認訂單。
 
 | Payment 欄位 | 契約 |
 | --- | --- |

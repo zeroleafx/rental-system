@@ -34,7 +34,10 @@ from app.schemas.booking import (
     BookingRead,
     CustomerBookingSummary,
     BookingError,
+    MockPaymentRequest,
 )
+
+from app.services.mock_payment_service import pay_booking_mock
 
 from app.services.rental_service import (
     BookingServiceError,
@@ -238,4 +241,27 @@ def cancel_my_booking_endpoint(
         db,
         identity,
         booking_id,
+    )
+
+
+# API 5：模擬付款（僅 RENTAL_PAYMENT_MODE=mock）
+
+@router.post(
+    "/{booking_id}/payments/mock",
+    response_model=BookingRead,
+    status_code=status.HTTP_200_OK,
+    summary="以模擬金流付款",
+)
+def pay_booking_mock_endpoint(
+    booking_id: BookingId,
+    payment: MockPaymentRequest,
+    identity: CustomerIdentity,
+    db: DatabaseSession,
+):
+
+    return pay_booking_mock(
+        db,
+        identity,
+        booking_id,
+        payment.outcome,
     )

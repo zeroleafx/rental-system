@@ -60,6 +60,17 @@ class SessionIdentityTests(TestCase):
             "permissions": ["view_rentals", "checkout_rentals"],
         })
 
+    def test_cancel_permission_requires_view_rentals(self):
+        with patch("accounts.internal_auth._find_user_record", return_value=(None, 2, USER)):
+            for grants, expected in (
+                ({"cancel_rentals": True}, []),
+                ({"view_rentals": True, "cancel_rentals": True}, ["view_rentals", "cancel_rentals"]),
+            ):
+                with patch("accounts.internal_auth.get_admin_permissions", return_value=grants):
+                    result = self.get_identity()
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.json()["permissions"], expected)
+
     def test_risk_permissions_require_parent(self):
         with patch("accounts.internal_auth._find_user_record", return_value=(None, 2, USER)):
             for grants, expected in (

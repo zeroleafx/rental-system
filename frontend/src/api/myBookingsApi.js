@@ -103,8 +103,57 @@ export async function cancelMyBooking(value) {
   }
 }
 
+// Mock gateway: the backend decides whether payment is allowed and runs the
+// same confirmation checks as a real provider. Never retry an uncertain write.
+export const paymentAction = booking => booking?.status === 'pending_payment'
+  && booking.rentals?.length > 0 && booking.rentals.every(row => row.status === 'pending')
+  && (booking.payment_deadline_at === null || Date.parse(booking.payment_deadline_at) > Date.now());
+
+const definitePaymentRejections = new Set([
+  'booking_not_payable', 'payment_deadline_passed', 'booking_payment_requires_review',
+  'reserved_unit_unavailable', 'reserved_unit_conflict', 'reserved_unit_not_found',
+  'invalid_rental_status', 'booking_has_no_rentals', 'payment_amount_mismatch',
+]);
+const payingNow = new Set();
+const payingUncertain = new Set();
+export const paymentBlocked = id => payingNow.has(id) || payingUncertain.has(id);
+
+export async function payMyBookingMock(value, outcome) {
+  const id = parseBookingId(value);
+  if (!['success', 'failure'].includes(outcome)) throw new ApiError('validation_error');
+  if (paymentBlocked(id)) throw new ApiError('payment_blocked', { uncertain: true });
+  payingNow.add(id);
+  try {
+    const row = await requestJson(`/api/v1/bookings/${id}/payments/mock`, {
+      method: 'POST', body: { outcome },
+    });
+    const expected = outcome === 'success' ? 'confirmed' : 'pending_payment';
+    if (!validDetail(row, id) || row.status !== expected) {
+      throw new ApiError('invalid_response', { uncertain: true });
+    }
+    return row;
+  } catch (error) {
+    if (error instanceof ApiError && (
+      (error.status === 404 && error.code === 'booking_not_found')
+      || (error.status === 409 && definitePaymentRejections.has(error.code))
+      || (error.status === 503 && error.code === 'payment_unavailable')
+      || (error.status === 403 && ['permission_denied', 'account_inactive'].includes(error.code))
+    )) {
+      throw new ApiError(error.code, { status: error.status });
+    }
+    if (error.uncertain) payingUncertain.add(id);
+    throw error;
+  } finally {
+    payingNow.delete(id);
+  }
+}
+
 export function myBookingErrorMessage(error, operation = 'read') {
-  if (error?.uncertain) return '無法確認取消結果。請先重新查詢訂單，若仍不明確請聯絡管理員；勿重複送出。';
+  if (error?.uncertain) {
+    return operation === 'pay'
+      ? '無法確認付款結果。請先重新查詢訂單，若仍不明確請聯絡管理員；勿重複付款。'
+      : '無法確認取消結果。請先重新查詢訂單，若仍不明確請聯絡管理員；勿重複送出。';
+  }
   const messages = {
     authentication_unavailable: '目前帳號驗證服務尚未接通或暫時無法使用，無法存取預約。',
     booking_not_found: '找不到這筆預約，或你沒有存取權限。',
@@ -115,6 +164,14 @@ export function myBookingErrorMessage(error, operation = 'read') {
     invalid_rental_status: '租借項目狀態已有變動，無法取消。',
     booking_has_no_rentals: '此預約沒有可取消的租借項目。',
     payment_requires_review: '付款紀錄需要核對，暫時不能取消。請聯絡管理員。',
+    payment_unavailable: '目前未啟用付款服務。',
+    booking_not_payable: '目前的預約狀態不允許付款，請重新查詢。',
+    payment_deadline_passed: '付款期限已過，請重新預約。',
+    booking_payment_requires_review: '此預約已有付款紀錄需要核對，請聯絡管理員。',
+    reserved_unit_unavailable: '預約的器材目前無法使用，付款未完成，請聯絡管理員。',
+    reserved_unit_conflict: '預約的器材與其他租借衝突，付款未完成，請聯絡管理員。',
+    reserved_unit_not_found: '預約的器材資料異常，付款未完成，請聯絡管理員。',
+    payment_amount_mismatch: '付款金額與訂單不符，付款未完成，請聯絡管理員。',
   };
   if (operation === 'cancel' && error?.code === 'authentication_unavailable') {
     return '目前帳號驗證服務尚未接通或暫時無法使用，未執行取消。';

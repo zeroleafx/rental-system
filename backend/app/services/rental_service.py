@@ -444,7 +444,9 @@ def checkout_booking(
 
         # 4. 檢查訂單狀態
 
-        if booking.status != "confirmed":
+        # 取消申請被駁回的訂單維持原預約，可照常借出
+
+        if booking.status not in ("confirmed", "cancel_rejected"):
 
             raise BookingServiceError(
                 409,
@@ -832,7 +834,7 @@ def return_booking(
 
         # 6. 確認訂單狀態
 
-        if booking.status != "confirmed":
+        if booking.status not in ("confirmed", "cancel_rejected"):
 
             raise BookingServiceError(
                 409,
@@ -1974,3 +1976,201 @@ def list_booking_events(
         results.append(record)
 
     return results
+
+
+# 退款可以直接完成的付款來源（模擬金流與本機展示付款）。
+# 真實金流尚未串接退款，不得在此自動標示為已退款。
+
+AUTO_REFUND_PROVIDERS = (
+    "mock",
+    "local_demo",
+)
+
+
+def review_cancellation(
+    db: Session,
+    identity: AuthenticatedUser,
+    booking_id: int,
+    decision: str,
+):
+
+    # 1. 驗證操作人員權限
+
+    validate_rental_operation_permission(
+        identity,
+        "cancel_rentals",
+    )
+
+    if decision not in ("approve", "reject"):
+
+        raise BookingServiceError(
+            422,
+            "validation_error",
+            "審核結果格式錯誤",
+        )
+
+    try:
+
+        # 2. 在查詢資料庫前取得寫入鎖
+
+        begin_write_transaction(db)
+
+        now = availability_service.utc_now()
+
+        booking = db.get(
+            Booking,
+            booking_id,
+        )
+
+        if booking is None:
+
+            raise BookingServiceError(
+                404,
+                "booking_not_found",
+                "找不到指定的租借訂單",
+            )
+
+        # 3. 只有取消申請中的訂單可以審核
+
+        if booking.status != "cancel_requested":
+
+            raise BookingServiceError(
+                409,
+                "booking_not_reviewable",
+                "只有取消申請中的訂單可以審核",
+            )
+
+        rentals = db.scalars(
+            select(Rental)
+            .where(
+                Rental.booking_id == booking_id
+            )
+            .order_by(
+                Rental.rental_id
+            )
+        ).all()
+
+        if not rentals:
+
+            raise BookingServiceError(
+                409,
+                "booking_has_no_rentals",
+                "此訂單沒有租借項目",
+            )
+
+        # 取消申請只允許在借出前提出，所有項目必須仍為 confirmed
+
+        if any(
+            rental.status != "confirmed"
+            for rental in rentals
+        ):
+
+            raise BookingServiceError(
+                409,
+                "invalid_rental_status",
+                "租借項目狀態異常，無法審核取消申請",
+            )
+
+        if decision == "reject":
+
+            # 4a. 駁回：維持原預約，之後可照常借出
+
+            booking.status = "cancel_rejected"
+
+        else:
+
+            # 4b. 核准：確認唯一有效付款後退款，取消所有租借並釋放器材
+
+            payments = db.scalars(
+                select(Payment).where(
+                    Payment.booking_id == booking_id,
+                    Payment.status.not_in(
+                        ("failed", "expired")
+                    ),
+                )
+            ).all()
+
+            paid = [
+                payment
+                for payment in payments
+                if payment.status == "paid"
+            ]
+
+            if len(payments) != len(paid):
+
+                raise BookingServiceError(
+                    409,
+                    "booking_payment_requires_review",
+                    "訂單存在其他需要核對的付款紀錄",
+                )
+
+            if len(paid) != 1:
+
+                raise BookingServiceError(
+                    409,
+                    "booking_payment_not_verified",
+                    "訂單尚未完成有效付款確認",
+                )
+
+            payment = paid[0]
+
+            if payment.amount != booking.total_amount:
+
+                raise BookingServiceError(
+                    409,
+                    "invalid_booking_payment",
+                    "訂單付款紀錄不完整或金額不一致",
+                )
+
+            if payment.provider not in AUTO_REFUND_PROVIDERS:
+
+                raise BookingServiceError(
+                    409,
+                    "refund_unavailable",
+                    "此付款方式尚不支援自動退款，請人工處理",
+                )
+
+            payment.status = "refunded"
+
+            booking.status = "canceled"
+
+            for rental in rentals:
+
+                rental.status = "canceled"
+
+                db.add(
+                    RentalEvent(
+                        rental_id=rental.rental_id,
+                        event_type="canceled",
+                        occurred_at=now,
+                        notes="取消申請核准，已退款",
+                    )
+                )
+
+        db.flush()
+
+        result = build_booking_detail(
+            db,
+            booking,
+            now,
+        )
+
+        db.commit()
+
+        return result
+
+    except IntegrityError as exc:
+
+        db.rollback()
+
+        raise BookingServiceError(
+            409,
+            "booking_conflict",
+            "審核取消申請時發生資料衝突",
+        ) from exc
+
+    except Exception:
+
+        db.rollback()
+
+        raise

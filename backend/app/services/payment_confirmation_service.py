@@ -148,19 +148,9 @@ def validate_reserved_units(
             )
 
 
-# 確認付款並更新整筆租借訂單
-#
-# 注意：
-# 本函式只能由已完成金流驗證的可信任後端呼叫。
-# 不得直接開放給一般顧客操作。
+# 驗證付款金額與金流交易編號格式
 
-def confirm_booking_payment(
-    db: Session,
-    booking_id: int,
-    payment_id: int,
-    verified_amount: int,
-    provider_trade_no: str,
-):
+def _validated_trade_no(verified_amount, provider_trade_no):
 
     # 驗證付款資料格式
 
@@ -190,6 +180,24 @@ def confirm_booking_payment(
         )
 
     provider_trade_no = provider_trade_no.strip()
+    return provider_trade_no
+
+
+# 確認付款並更新整筆租借訂單
+#
+# 注意：
+# 本函式只能由已完成金流驗證的可信任後端呼叫。
+# 不得直接開放給一般顧客操作。
+
+def confirm_booking_payment(
+    db: Session,
+    booking_id: int,
+    payment_id: int,
+    verified_amount: int,
+    provider_trade_no: str,
+):
+
+    provider_trade_no = _validated_trade_no(verified_amount, provider_trade_no)
 
     try:
 
@@ -197,273 +205,15 @@ def confirm_booking_payment(
 
         begin_write_transaction(db)
 
-        now = availability_service.utc_now()
-
-        # 2. 查詢訂單
-
-        booking = db.get(
-            Booking,
+        result = confirm_payment_locked(
+            db,
             booking_id,
+            payment_id,
+            verified_amount,
+            provider_trade_no,
         )
 
-        if booking is None:
-
-            raise BookingServiceError(
-                404,
-                "booking_not_found",
-                "找不到指定的租借訂單",
-            )
-
-        # 3. 查詢付款紀錄
-
-        payment = db.scalar(
-            select(Payment).where(
-                Payment.payment_id == payment_id,
-                Payment.booking_id == booking_id,
-            )
-        )
-
-        if payment is None:
-
-            raise BookingServiceError(
-                404,
-                "payment_not_found",
-                "找不到對應的付款紀錄",
-            )
-
-        # 4. 驗證付款金額
-
-        if (
-            payment.amount != booking.total_amount
-            or verified_amount != booking.total_amount
-        ):
-
-            raise BookingServiceError(
-                409,
-                "payment_amount_mismatch",
-                "付款金額與訂單金額不一致",
-            )
-
-        # 5. 驗證既有金流交易編號
-
-        if (
-            payment.provider_trade_no is not None
-            and payment.provider_trade_no
-            != provider_trade_no
-        ):
-
-            raise BookingServiceError(
-                409,
-                "payment_trade_no_mismatch",
-                "金流交易編號與既有紀錄不一致",
-            )
-
-        # 6. 防止相同金流交易編號重複使用
-
-        duplicate_payment = db.scalar(
-            select(Payment.payment_id)
-            .where(
-                Payment.provider == payment.provider,
-                Payment.provider_trade_no
-                == provider_trade_no,
-                Payment.payment_id != payment_id,
-            )
-            .limit(1)
-        )
-
-        if duplicate_payment is not None:
-
-            raise BookingServiceError(
-                409,
-                "duplicate_provider_trade_no",
-                "此金流交易編號已被其他付款紀錄使用",
-            )
-
-        # 7. 查詢所有租借項目
-
-        rentals = db.scalars(
-            select(Rental)
-            .where(
-                Rental.booking_id == booking_id
-            )
-            .order_by(
-                Rental.rental_id
-            )
-        ).all()
-
-        if not rentals:
-
-            raise BookingServiceError(
-                409,
-                "booking_has_no_rentals",
-                "此訂單沒有租借項目",
-            )
-
-        # 8. 重複付款通知的安全處理
-
-        if (
-            payment.status == "paid"
-            and payment.provider_trade_no
-            == provider_trade_no
-            and payment.paid_at is not None
-        ):
-
-            already_confirmed = (
-                booking.status == "confirmed"
-                and all(
-                    rental.status in (
-                        "confirmed",
-                        "checked_out",
-                    )
-                    for rental in rentals
-                )
-            )
-
-            already_completed = (
-                booking.status == "completed"
-                and all(
-                    rental.status == "returned"
-                    for rental in rentals
-                )
-            )
-
-            if already_confirmed or already_completed:
-
-                result = build_booking_detail(
-                    db,
-                    booking,
-                    now,
-                )
-
-                db.commit()
-
-                return result
-
-        # 9. 檢查訂單是否允許確認付款
-
-        if booking.status not in (
-            "pending_payment",
-            "payment_verifying",
-        ):
-
-            raise BookingServiceError(
-                409,
-                "booking_not_confirmable",
-                "目前訂單狀態不允許確認付款",
-            )
-
-        # 10. 檢查付款紀錄狀態
-
-        if payment.status != "pending":
-
-            raise BookingServiceError(
-                409,
-                "payment_not_confirmable",
-                "目前付款狀態不允許確認",
-            )
-
-        # 11. 檢查付款期限
-
-        if (
-            booking.status == "pending_payment"
-            and booking.payment_deadline_at is not None
-            and booking.payment_deadline_at <= now
-        ):
-
-            raise BookingServiceError(
-                409,
-                "payment_deadline_passed",
-                "付款期限已過，必須先進行金流核對",
-            )
-
-        # 12. 防止同一筆訂單重複付款
-
-        other_payment = db.scalar(
-            select(Payment.payment_id)
-            .where(
-                Payment.booking_id == booking_id,
-                Payment.payment_id != payment_id,
-                Payment.status.in_(
-                    (
-                        "paid",
-                        "refunding",
-                        "refunded",
-                        "refund_failed",
-                    )
-                ),
-            )
-            .limit(1)
-        )
-
-        if other_payment is not None:
-
-            raise BookingServiceError(
-                409,
-                "booking_payment_requires_review",
-                "此訂單存在其他需要核對的付款紀錄",
-            )
-
-        # 13. 所有租借項目必須尚未確認
-
-        if any(
-            rental.status != "pending"
-            for rental in rentals
-        ):
-
-            raise BookingServiceError(
-                409,
-                "invalid_rental_status",
-                "租借項目狀態異常，無法確認付款",
-            )
-
-        # 14. 重新檢查器材分配
-
-        validate_reserved_units(
-            db,
-            rentals,
-            now,
-        )
-
-        # 15. 更新付款紀錄
-
-        payment.status = "paid"
-
-        payment.provider_trade_no = provider_trade_no
-
-        payment.paid_at = now
-
-        # 16. 更新整筆訂單
-
-        booking.status = "confirmed"
-
-        # 17. 更新所有租借項目
-
-        for rental in rentals:
-
-            rental.status = "confirmed"
-
-            db.add(
-                RentalEvent(
-                    rental_id=rental.rental_id,
-                    event_type="confirmed",
-                    occurred_at=now,
-                    notes="付款確認完成",
-                )
-            )
-
-        # 18. 將資料寫入目前交易
-
-        db.flush()
-
-        # 19. 建立回傳資料
-
-        result = build_booking_detail(
-            db,
-            booking,
-            now,
-        )
-
-        # 20. 全部成功後才提交
+        # 全部成功後才提交
 
         db.commit()
 
@@ -484,3 +234,284 @@ def confirm_booking_payment(
         db.rollback()
 
         raise
+
+
+# 在呼叫端已持有寫入鎖的交易內確認付款。
+# 本函式不自行 commit；失敗時由呼叫端 rollback。
+
+def confirm_payment_locked(
+    db: Session,
+    booking_id: int,
+    payment_id: int,
+    verified_amount: int,
+    provider_trade_no: str,
+):
+
+    provider_trade_no = _validated_trade_no(verified_amount, provider_trade_no)
+
+    now = availability_service.utc_now()
+
+    # 2. 查詢訂單
+
+    booking = db.get(
+        Booking,
+        booking_id,
+    )
+
+    if booking is None:
+
+        raise BookingServiceError(
+            404,
+            "booking_not_found",
+            "找不到指定的租借訂單",
+        )
+
+    # 3. 查詢付款紀錄
+
+    payment = db.scalar(
+        select(Payment).where(
+            Payment.payment_id == payment_id,
+            Payment.booking_id == booking_id,
+        )
+    )
+
+    if payment is None:
+
+        raise BookingServiceError(
+            404,
+            "payment_not_found",
+            "找不到對應的付款紀錄",
+        )
+
+    # 4. 驗證付款金額
+
+    if (
+        payment.amount != booking.total_amount
+        or verified_amount != booking.total_amount
+    ):
+
+        raise BookingServiceError(
+            409,
+            "payment_amount_mismatch",
+            "付款金額與訂單金額不一致",
+        )
+
+    # 5. 驗證既有金流交易編號
+
+    if (
+        payment.provider_trade_no is not None
+        and payment.provider_trade_no
+        != provider_trade_no
+    ):
+
+        raise BookingServiceError(
+            409,
+            "payment_trade_no_mismatch",
+            "金流交易編號與既有紀錄不一致",
+        )
+
+    # 6. 防止相同金流交易編號重複使用
+
+    duplicate_payment = db.scalar(
+        select(Payment.payment_id)
+        .where(
+            Payment.provider == payment.provider,
+            Payment.provider_trade_no
+            == provider_trade_no,
+            Payment.payment_id != payment_id,
+        )
+        .limit(1)
+    )
+
+    if duplicate_payment is not None:
+
+        raise BookingServiceError(
+            409,
+            "duplicate_provider_trade_no",
+            "此金流交易編號已被其他付款紀錄使用",
+        )
+
+    # 7. 查詢所有租借項目
+
+    rentals = db.scalars(
+        select(Rental)
+        .where(
+            Rental.booking_id == booking_id
+        )
+        .order_by(
+            Rental.rental_id
+        )
+    ).all()
+
+    if not rentals:
+
+        raise BookingServiceError(
+            409,
+            "booking_has_no_rentals",
+            "此訂單沒有租借項目",
+        )
+
+    # 8. 重複付款通知的安全處理
+
+    if (
+        payment.status == "paid"
+        and payment.provider_trade_no
+        == provider_trade_no
+        and payment.paid_at is not None
+    ):
+
+        already_confirmed = (
+            booking.status == "confirmed"
+            and all(
+                rental.status in (
+                    "confirmed",
+                    "checked_out",
+                )
+                for rental in rentals
+            )
+        )
+
+        already_completed = (
+            booking.status == "completed"
+            and all(
+                rental.status == "returned"
+                for rental in rentals
+            )
+        )
+
+        if already_confirmed or already_completed:
+
+            result = build_booking_detail(
+                db,
+                booking,
+                now,
+            )
+
+
+            return result
+
+    # 9. 檢查訂單是否允許確認付款
+
+    if booking.status not in (
+        "pending_payment",
+        "payment_verifying",
+    ):
+
+        raise BookingServiceError(
+            409,
+            "booking_not_confirmable",
+            "目前訂單狀態不允許確認付款",
+        )
+
+    # 10. 檢查付款紀錄狀態
+
+    if payment.status != "pending":
+
+        raise BookingServiceError(
+            409,
+            "payment_not_confirmable",
+            "目前付款狀態不允許確認",
+        )
+
+    # 11. 檢查付款期限
+
+    if (
+        booking.status == "pending_payment"
+        and booking.payment_deadline_at is not None
+        and booking.payment_deadline_at <= now
+    ):
+
+        raise BookingServiceError(
+            409,
+            "payment_deadline_passed",
+            "付款期限已過，必須先進行金流核對",
+        )
+
+    # 12. 防止同一筆訂單重複付款
+
+    other_payment = db.scalar(
+        select(Payment.payment_id)
+        .where(
+            Payment.booking_id == booking_id,
+            Payment.payment_id != payment_id,
+            Payment.status.in_(
+                (
+                    "paid",
+                    "refunding",
+                    "refunded",
+                    "refund_failed",
+                )
+            ),
+        )
+        .limit(1)
+    )
+
+    if other_payment is not None:
+
+        raise BookingServiceError(
+            409,
+            "booking_payment_requires_review",
+            "此訂單存在其他需要核對的付款紀錄",
+        )
+
+    # 13. 所有租借項目必須尚未確認
+
+    if any(
+        rental.status != "pending"
+        for rental in rentals
+    ):
+
+        raise BookingServiceError(
+            409,
+            "invalid_rental_status",
+            "租借項目狀態異常，無法確認付款",
+        )
+
+    # 14. 重新檢查器材分配
+
+    validate_reserved_units(
+        db,
+        rentals,
+        now,
+    )
+
+    # 15. 更新付款紀錄
+
+    payment.status = "paid"
+
+    payment.provider_trade_no = provider_trade_no
+
+    payment.paid_at = now
+
+    # 16. 更新整筆訂單
+
+    booking.status = "confirmed"
+
+    # 17. 更新所有租借項目
+
+    for rental in rentals:
+
+        rental.status = "confirmed"
+
+        db.add(
+            RentalEvent(
+                rental_id=rental.rental_id,
+                event_type="confirmed",
+                occurred_at=now,
+                notes="付款確認完成",
+            )
+        )
+
+    # 18. 將資料寫入目前交易
+
+    db.flush()
+
+    # 19. 建立回傳資料
+
+    result = build_booking_detail(
+        db,
+        booking,
+        now,
+    )
+
+    return result

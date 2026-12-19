@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BOOKING_STATUSES, listAdminBookings, getAdminBooking, listBookingEvents,
   rentalOperation, hasRentalPermission, adminWriteBlocked, performRentalOperation,
-  adminBookingErrorMessage,
+  adminBookingErrorMessage, cancellationReviewable, reviewCancellation,
 } from '../api/adminBookingsApi.js';
 import { PAGE_SIZE, bookingStatusLabel, rentalStatusLabel } from '../api/myBookingsApi.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
@@ -120,6 +120,64 @@ function BookingEvents({ bookingId }) {
   </section>;
 }
 
+function CancellationReview({ booking, identity, onDone }) {
+  const [decision, setDecision] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const busyRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  const allowed = hasRentalPermission(identity, 'cancel_rentals');
+  const blocked = adminWriteBlocked(booking.booking_id);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!decision || !allowed || blocked || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await reviewCancellation(booking.booking_id, decision, identity);
+      if (!mounted.current) return;
+      onDone(decision === 'approve'
+        ? '已核准取消申請：款項已退回，訂單取消並釋放器材。'
+        : '已駁回取消申請：預約維持有效，可照常借出。');
+    } catch (failure) {
+      if (!mounted.current) return;
+      if (failure?.uncertain) onDone(adminBookingErrorMessage(failure), true);
+      else setError(adminBookingErrorMessage(failure));
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  return <section className="booking-card booking-review" aria-label="取消申請審核">
+    <h2>取消申請審核</h2>
+    <p>顧客已申請取消這筆已付款的預約。核准後會退款並釋放器材；駁回則維持原預約，顧客不能再次申請。</p>
+    {!allowed && <p className="booking-muted">{identity ? '目前沒有處理租借取消的權限。' : '尚未取得可信的帳號權限資訊，審核暫不開放。'}</p>}
+    {blocked && <p role="alert" className="booking-error">此訂單有處理中或結果未確認的操作，請重新查詢，不要重送。</p>}
+    {error && <p role="alert" className="booking-error">{error}</p>}
+    <form onSubmit={submit}>
+      <fieldset className="booking-review-options" disabled={!allowed || busy || blocked}>
+        <legend className="booking-muted">審核結果</legend>
+        <label className="booking-confirm">
+          <input type="radio" name="decision" value="approve" checked={decision === 'approve'} onChange={() => setDecision('approve')} />
+          核准取消並退款 {money(booking.total_amount)}
+        </label>
+        <label className="booking-confirm">
+          <input type="radio" name="decision" value="reject" checked={decision === 'reject'} onChange={() => setDecision('reject')} />
+          駁回，維持原預約
+        </label>
+      </fieldset>
+      <button className={decision === 'approve' ? 'booking-danger' : 'booking-secondary'} type="submit"
+        disabled={!allowed || !decision || busy || blocked}>
+        {busy ? '處理中…' : decision === 'reject' ? '確認駁回' : '確認核准並退款'}
+      </button>
+    </form>
+  </section>;
+}
+
 function BookingDetail({ bookingId, identity, listHash, todayTask }) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState({ loading: true });
@@ -213,6 +271,17 @@ function BookingDetail({ bookingId, identity, listHash, todayTask }) {
         </article>)}
         {!booking.rentals.length && <p>沒有租借項目。</p>}
       </section>
+      {cancellationReviewable(booking) && <CancellationReview
+        key={`${booking.booking_id}-${attempt}`}
+        booking={booking}
+        identity={identity}
+        onDone={(text, failed = false) => {
+          setFeedback({ error: failed, text });
+          if (failed) setState({});
+          else reload(true);
+        }}
+      />}
+      {booking.status === 'cancel_rejected' && <p className="booking-card">顧客的取消申請已被駁回，預約維持有效，可照常借出。</p>}
       <section className="booking-card">
         <h2>借出／歸還作業</h2>
         {!operation ? <p>目前訂單狀態不符合整筆交接條件。</p> : <>

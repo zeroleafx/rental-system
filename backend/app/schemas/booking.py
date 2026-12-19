@@ -1,5 +1,6 @@
 
 from datetime import datetime, timezone
+from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -185,3 +186,18 @@ class RentalEventRead(BaseModel):
     event_type: str
     occurred_at: datetime
     notes: str | None = None
+
+class MockPaymentRequest(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 模擬金流的付款結果；只在 RENTAL_PAYMENT_MODE=mock 時可用
+    outcome: Literal["success", "failure"]
+
+
+class CancellationReview(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    # approve：核准取消並退款；reject：駁回，維持原預約
+    decision: Literal["approve", "reject"]

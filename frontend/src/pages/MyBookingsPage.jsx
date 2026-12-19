@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   PAGE_SIZE, bookingStatusLabel, rentalStatusLabel, cancellationAction,
   cancellationBlocked, cancelMyBooking, getMyBooking, listMyBookings, myBookingErrorMessage,
+  paymentAction, paymentBlocked, payMyBookingMock,
 } from '../api/myBookingsApi.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
 import './my-bookings.css';
@@ -38,7 +39,7 @@ function BookingListSummary({ booking }) {
   const pickingUp = active && booking.next_pickup_at;
   const awaitingPayment = booking.status === 'pending_payment';
   const status = returning ? '租借中' : pickingUp ? '待取件' : bookingStatusLabel(booking.status);
-  const next = awaitingPayment ? '在付款期限前確認訂單與付款資訊。'
+  const next = awaitingPayment ? '在付款期限前完成付款，逾期將自動取消。'
     : returning && pickingUp ? '準備歸還已借器材，並依預約時間領取其餘器材。'
       : returning ? '在預計歸還時間前歸還器材。'
         : pickingUp ? '依預約時間到店取件。'
@@ -94,7 +95,9 @@ function BookingList() {
           <h2>{booking.booking_number}</h2>
           <BookingListSummary booking={booking} />
           <div className="booking-actions booking-card-actions">
-            <a className="primary" href={`#bookings/${booking.booking_id}`}>查看預約詳情</a>
+            <a className="primary" href={`#bookings/${booking.booking_id}`}>
+              {booking.status === 'pending_payment' ? '前往付款' : '查看預約詳情'}
+            </a>
             {booking.status === 'expired' && booking.rebook_equipment_id && (
               <a className="login" href={`#equipment/${booking.rebook_equipment_id}`}>重新預約</a>
             )}
@@ -110,6 +113,55 @@ function BookingList() {
       </nav>
     )}
   </>;
+}
+
+function MockPayment({ booking, onPaid, onUncertain }) {
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  const busyRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  const blocked = paymentBlocked(booking.booking_id);
+
+  async function pay(outcome) {
+    if (busyRef.current || blocked) return;
+    busyRef.current = true;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await payMyBookingMock(booking.booking_id, outcome);
+      if (!mounted.current) return;
+      onPaid(result, outcome === 'success'
+        ? '付款成功，預約已確認。請依預約時間到店取件。'
+        : '模擬付款失敗，預約仍為待付款，可在付款期限內再試一次。');
+    } catch (error) {
+      if (!mounted.current) return;
+      if (error?.uncertain) onUncertain(myBookingErrorMessage(error, 'pay'));
+      else setFeedback(myBookingErrorMessage(error, 'pay'));
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  return <section className="booking-card booking-payment" aria-label="付款">
+    <h2>付款</h2>
+    <p className="booking-payment-badge">模擬金流（測試用，不會實際扣款）</p>
+    <dl className="booking-facts">
+      <div><dt>應付金額</dt><dd className="booking-payment-amount">{money(booking.total_amount)}</dd></div>
+      <div><dt>付款期限</dt><dd>{time(booking.payment_deadline_at)}</dd></div>
+    </dl>
+    {blocked && <p role="alert" className="booking-error">本頁面有付款處理中或結果未確認。請重新查詢訂單，勿重複付款。</p>}
+    {feedback && <p role="alert" className="booking-error">{feedback}</p>}
+    <div className="booking-actions booking-card-actions">
+      <button type="button" className="primary" disabled={busy || blocked} onClick={() => pay('success')}>
+        {busy ? '付款處理中…' : '模擬付款成功'}
+      </button>
+      <button type="button" className="booking-secondary" disabled={busy || blocked} onClick={() => pay('failure')}>
+        模擬付款失敗
+      </button>
+    </div>
+  </section>;
 }
 
 function BookingDetail({ bookingId }) {
@@ -186,8 +238,15 @@ function BookingDetail({ bookingId }) {
         <p className="booking-muted">付款期限不代表付款成功；付款與租借狀態以後端回應為準。</p>
         {booking.status === 'confirmed' && <p>已確認訂單不代表器材已借出，請查看各租借項目狀態。</p>}
         {booking.status === 'cancel_requested' && <p>已提出取消申請，尚未釋放器材或完成退款。</p>}
+        {booking.status === 'cancel_rejected' && <p>取消申請未通過，預約維持有效，請依預約時間到店取件。</p>}
         {booking.status === 'expired' && <p>付款期限已過；顯示狀態以後端為準，不代表查詢已更新資料庫。</p>}
       </article>
+      {paymentAction(booking) && <MockPayment
+        key={booking.booking_id}
+        booking={booking}
+        onPaid={(result, text) => { setState({ booking: result }); setFeedback({ text }); }}
+        onUncertain={text => { setFeedback({ error: true, text }); setState({}); }}
+      />}
       <section className="booking-card">
         <h2>租借項目（{booking.rentals.length} 件）</h2>
         {booking.rentals.length === 0 && <p>沒有租借項目。</p>}

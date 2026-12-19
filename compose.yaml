@@ -9,6 +9,7 @@ services:
       RENTAL_AUTH_MODE: "${RENTAL_AUTH_MODE:-local}"
       RENTAL_BROWSER_ORIGIN: "${RENTAL_BROWSER_ORIGIN:-http://127.0.0.1:5173}"
       AUTH_SECURE_COOKIE: "${AUTH_SECURE_COOKIE:-false}"
+      RENTAL_PAYMENT_MODE: "${RENTAL_PAYMENT_MODE:-mock}"
     volumes:
       - ./backend/app:/app/app
       - ./backend/alembic.ini:/app/alembic.ini

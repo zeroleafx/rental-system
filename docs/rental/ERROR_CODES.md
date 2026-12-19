@@ -61,6 +61,8 @@ Auth dependency 的 HTTPException 由對應 router 展平，details 為 null；�
 | `booking_not_cancelable` | 目前的訂單狀態不允許取消 | `rental_service.py` |
 | `booking_not_checkoutable` | 只有已確認的訂單才能借出器材 | `rental_service.py` |
 | `booking_not_confirmable` | 目前訂單狀態不允許確認付款 | `payment_confirmation_service.py` |
+| `booking_not_payable` | 目前訂單狀態不允許付款 | `mock_payment_service.py` |
+| `booking_not_reviewable` | 只有取消申請中的訂單可以審核 | `rental_service.py` |
 | `booking_not_returnable` | 目前訂單狀態不允許執行一般歸還流程 | `rental_service.py` |
 | `booking_payment_not_verified` | 訂單尚未完成有效付款確認 | `rental_service.py` |
 | `booking_payment_requires_review` | 此訂單存在其他需要核對的付款紀錄；訂單存在其他需要核對的付款紀錄 | `payment_confirmation_service.py`, `rental_service.py` |
@@ -97,6 +99,7 @@ Auth dependency 的 HTTPException 由對應 router 展平，details 為 null；�
 | `payment_trade_no_mismatch` | 金流交易編號與既有紀錄不一致 | `payment_confirmation_service.py` |
 | `rental_not_returned` | 只有已歸還的租借紀錄才能建立歸還檢查 | `inspection_service.py` |
 | `rental_not_started` | 尚未到達租借開始時間 | `rental_service.py` |
+| `refund_unavailable` | 此付款方式尚不支援自動退款，請人工處理 | `rental_service.py` |
 | `rental_period_ended` | 租借時段已經結束 | `payment_confirmation_service.py`, `rental_service.py` |
 | `reserved_unit_conflict` | 器材與其他有效租借紀錄發生衝突；訂單器材與其他租借紀錄發生衝突 | `payment_confirmation_service.py`, `rental_service.py` |
 | `reserved_unit_not_found` | 找不到訂單分配的實體器材；訂單分配的實體器材不存在 | `payment_confirmation_service.py`, `rental_service.py` |
@@ -128,6 +131,7 @@ Auth dependency 的 HTTPException 由對應 router 展平，details 為 null；�
 | error_code | 程式訊息（亦說明觸發原因） | 來源 |
 |---|---|---|
 | `authentication_unavailable` | 身分驗證服務目前無法使用 | `dependencies.py` |
+| `payment_unavailable` | 目前未啟用付款服務（`RENTAL_PAYMENT_MODE` 不是 `mock`） | `mock_payment_service.py` |
 
 ## 3. 各流程前端處理
 

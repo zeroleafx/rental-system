@@ -446,7 +446,6 @@ def test_booking_not_found(
         "pending_payment",
         "payment_verifying",
         "cancel_requested",
-        "cancel_rejected",
         "refunding",
         "canceled",
         "expired",
