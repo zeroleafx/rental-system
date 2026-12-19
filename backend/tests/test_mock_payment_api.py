@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 """Mock payment gateway: customers can pay their own pending booking."""
 from datetime import timedelta
 

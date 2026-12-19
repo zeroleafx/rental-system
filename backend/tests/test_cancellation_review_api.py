@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 """Admins review customer cancellation requests: approve refunds, reject keeps the booking."""
 from datetime import datetime
 

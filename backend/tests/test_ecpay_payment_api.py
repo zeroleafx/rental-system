@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 """ECPay (綠界) checkout: start, signed callbacks, query reconciliation."""
 from datetime import timedelta
 from urllib.parse import urlencode
