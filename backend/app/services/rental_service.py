@@ -1,3 +1,4 @@
+import logging
 
 from datetime import timedelta, timezone
 from uuid import uuid4
@@ -51,6 +52,9 @@ from app.services.user_service import (
     sync_authenticated_user,
 )
 
+
+
+logger = logging.getLogger(__name__)
 
 
 class BookingServiceError(Exception):
@@ -2017,147 +2021,46 @@ def review_cancellation(
 
         now = availability_service.utc_now()
 
-        booking = db.get(
-            Booking,
-            booking_id,
-        )
-
-        if booking is None:
-
-            raise BookingServiceError(
-                404,
-                "booking_not_found",
-                "找不到指定的租借訂單",
-            )
-
-        # 3. 只有取消申請中的訂單可以審核
-
-        if booking.status != "cancel_requested":
-
-            raise BookingServiceError(
-                409,
-                "booking_not_reviewable",
-                "只有取消申請中的訂單可以審核",
-            )
-
-        rentals = db.scalars(
-            select(Rental)
-            .where(
-                Rental.booking_id == booking_id
-            )
-            .order_by(
-                Rental.rental_id
-            )
-        ).all()
-
-        if not rentals:
-
-            raise BookingServiceError(
-                409,
-                "booking_has_no_rentals",
-                "此訂單沒有租借項目",
-            )
-
-        # 取消申請只允許在借出前提出，所有項目必須仍為 confirmed
-
-        if any(
-            rental.status != "confirmed"
-            for rental in rentals
-        ):
-
-            raise BookingServiceError(
-                409,
-                "invalid_rental_status",
-                "租借項目狀態異常，無法審核取消申請",
-            )
+        booking, rentals = _reviewable_booking(db, booking_id, decision)
 
         if decision == "reject":
 
-            # 4a. 駁回：維持原預約，之後可照常借出
+            # 3a. 駁回：維持原預約，之後可照常借出
 
             booking.status = "cancel_rejected"
 
-        else:
+            return _commit_detail(db, booking, now)
 
-            # 4b. 核准：確認唯一有效付款後退款，取消所有租借並釋放器材
+        payment = _refundable_payment(db, booking)
 
-            payments = db.scalars(
-                select(Payment).where(
-                    Payment.booking_id == booking_id,
-                    Payment.status.not_in(
-                        ("failed", "expired")
-                    ),
-                )
-            ).all()
+        if payment.provider in AUTO_REFUND_PROVIDERS:
 
-            paid = [
-                payment
-                for payment in payments
-                if payment.status == "paid"
-            ]
+            # 3b. 模擬付款：直接完成退款
 
-            if len(payments) != len(paid):
+            _finish_refund(db, booking, rentals, payment, now)
 
-                raise BookingServiceError(
-                    409,
-                    "booking_payment_requires_review",
-                    "訂單存在其他需要核對的付款紀錄",
-                )
+            return _commit_detail(db, booking, now)
 
-            if len(paid) != 1:
+        if payment.provider != "ecpay":
 
-                raise BookingServiceError(
-                    409,
-                    "booking_payment_not_verified",
-                    "訂單尚未完成有效付款確認",
-                )
+            raise BookingServiceError(
+                409,
+                "refund_unavailable",
+                "此付款方式尚不支援自動退款，請人工處理",
+            )
 
-            payment = paid[0]
+        # 3c. 綠界：先標記退款處理中並提交，釋放寫入鎖後才呼叫綠界，
+        # 避免網路等待期間阻擋其他寫入；也防止同時重複退款。
 
-            if payment.amount != booking.total_amount:
-
-                raise BookingServiceError(
-                    409,
-                    "invalid_booking_payment",
-                    "訂單付款紀錄不完整或金額不一致",
-                )
-
-            if payment.provider not in AUTO_REFUND_PROVIDERS:
-
-                raise BookingServiceError(
-                    409,
-                    "refund_unavailable",
-                    "此付款方式尚不支援自動退款，請人工處理",
-                )
-
-            payment.status = "refunded"
-
-            booking.status = "canceled"
-
-            for rental in rentals:
-
-                rental.status = "canceled"
-
-                db.add(
-                    RentalEvent(
-                        rental_id=rental.rental_id,
-                        event_type="canceled",
-                        occurred_at=now,
-                        notes="取消申請核准，已退款",
-                    )
-                )
-
-        db.flush()
-
-        result = build_booking_detail(
-            db,
-            booking,
-            now,
-        )
-
+        payment.status = "refunding"
+        booking.status = "refunding"
+        refund = {
+            "payment_id": payment.payment_id,
+            "merchant_trade_no": payment.merchant_trade_no,
+            "trade_no": payment.provider_trade_no,
+            "amount": payment.amount,
+        }
         db.commit()
-
-        return result
 
     except IntegrityError as exc:
 
@@ -2168,6 +2071,238 @@ def review_cancellation(
             "booking_conflict",
             "審核取消申請時發生資料衝突",
         ) from exc
+
+    except Exception:
+
+        db.rollback()
+
+        raise
+
+    return _refund_with_ecpay(db, booking_id, refund)
+
+
+def _commit_detail(db, booking, now):
+
+    db.flush()
+
+    result = build_booking_detail(
+        db,
+        booking,
+        now,
+    )
+
+    db.commit()
+
+    return result
+
+
+def _reviewable_booking(db, booking_id, decision):
+
+    booking = db.get(
+        Booking,
+        booking_id,
+    )
+
+    if booking is None:
+
+        raise BookingServiceError(
+            404,
+            "booking_not_found",
+            "找不到指定的租借訂單",
+        )
+
+    # 只有取消申請中的訂單可以審核；
+    # 綠界退款結果不明的訂單（refunding）可以再次核准以重試退款。
+
+    retrying = booking.status == "refunding" and decision == "approve"
+
+    if booking.status != "cancel_requested" and not retrying:
+
+        raise BookingServiceError(
+            409,
+            "booking_not_reviewable",
+            "只有取消申請中的訂單可以審核",
+        )
+
+    rentals = db.scalars(
+        select(Rental)
+        .where(
+            Rental.booking_id == booking_id
+        )
+        .order_by(
+            Rental.rental_id
+        )
+    ).all()
+
+    if not rentals:
+
+        raise BookingServiceError(
+            409,
+            "booking_has_no_rentals",
+            "此訂單沒有租借項目",
+        )
+
+    # 取消申請只允許在借出前提出，所有項目必須仍為 confirmed
+
+    if any(
+        rental.status != "confirmed"
+        for rental in rentals
+    ):
+
+        raise BookingServiceError(
+            409,
+            "invalid_rental_status",
+            "租借項目狀態異常，無法審核取消申請",
+        )
+
+    return booking, rentals
+
+
+def _refundable_payment(db, booking):
+
+    # 確認唯一有效付款：一般為 paid；重試綠界退款時為 refunding
+
+    expected = "refunding" if booking.status == "refunding" else "paid"
+
+    payments = db.scalars(
+        select(Payment).where(
+            Payment.booking_id == booking.booking_id,
+            Payment.status.not_in(
+                ("failed", "expired")
+            ),
+        )
+    ).all()
+
+    if any(payment.status != expected for payment in payments):
+
+        raise BookingServiceError(
+            409,
+            "booking_payment_requires_review",
+            "訂單存在其他需要核對的付款紀錄",
+        )
+
+    if len(payments) != 1:
+
+        raise BookingServiceError(
+            409,
+            "booking_payment_not_verified",
+            "訂單尚未完成有效付款確認",
+        )
+
+    payment = payments[0]
+
+    if payment.amount != booking.total_amount:
+
+        raise BookingServiceError(
+            409,
+            "invalid_booking_payment",
+            "訂單付款紀錄不完整或金額不一致",
+        )
+
+    if payment.provider == "ecpay" and not payment.provider_trade_no:
+
+        raise BookingServiceError(
+            409,
+            "invalid_booking_payment",
+            "綠界付款缺少交易編號，無法退款",
+        )
+
+    return payment
+
+
+def _finish_refund(db, booking, rentals, payment, now):
+
+    payment.status = "refunded"
+
+    booking.status = "canceled"
+
+    for rental in rentals:
+
+        rental.status = "canceled"
+
+        db.add(
+            RentalEvent(
+                rental_id=rental.rental_id,
+                event_type="canceled",
+                occurred_at=now,
+                notes="取消申請核准，已退款",
+            )
+        )
+
+
+def _refund_with_ecpay(db, booking_id, refund):
+
+    from app.services import ecpay
+
+    try:
+        message = ecpay.refund(
+            ecpay.load_config(),
+            merchant_trade_no=refund["merchant_trade_no"],
+            trade_no=refund["trade_no"],
+            amount=refund["amount"],
+        )
+        outcome, detail = "refunded", message
+    except ecpay.ECPayRefundError as exc:
+        outcome, detail = "refused", str(exc)
+    except (ecpay.ECPayRefundUncertain, ecpay.ECPayConfigError) as exc:
+        outcome, detail = "uncertain", str(exc)
+
+    try:
+
+        begin_write_transaction(db)
+
+        now = availability_service.utc_now()
+
+        booking = db.get(Booking, booking_id)
+        payment = db.get(Payment, refund["payment_id"])
+
+        if booking.status != "refunding" or payment.status != "refunding":
+
+            # 其他操作已處理這筆退款
+            logger.error("ECPay refund for booking %s finished as %s but state is %s/%s",
+                         booking_id, outcome, booking.status, payment.status)
+            return _commit_detail(db, booking, now)
+
+        if outcome == "refunded":
+
+            rentals = db.scalars(
+                select(Rental).where(Rental.booking_id == booking_id)
+                .order_by(Rental.rental_id)
+            ).all()
+
+            _finish_refund(db, booking, rentals, payment, now)
+
+            return _commit_detail(db, booking, now)
+
+        if outcome == "refused":
+
+            # 綠界確定未退款：回到取消申請中，可再次審核
+            payment.status = "paid"
+            booking.status = "cancel_requested"
+            db.commit()
+
+            logger.warning("ECPay refused refund for booking %s: %s", booking_id, detail)
+
+            raise BookingServiceError(
+                409,
+                "refund_failed",
+                "綠界拒絕退款，訂單維持取消申請中：" + detail[:200],
+            )
+
+        # 結果不明：維持退款處理中，可再次核准以重試
+        db.rollback()
+
+        logger.error("ECPay refund for booking %s uncertain: %s", booking_id, detail)
+
+        raise BookingServiceError(
+            503,
+            "refund_uncertain",
+            "無法確認綠界退款結果，訂單維持退款處理中，請稍後再核准一次",
+        )
+
+    except BookingServiceError:
+
+        raise
 
     except Exception:
 

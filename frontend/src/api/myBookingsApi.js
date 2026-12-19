@@ -113,6 +113,7 @@ const definitePaymentRejections = new Set([
   'booking_not_payable', 'payment_deadline_passed', 'booking_payment_requires_review',
   'reserved_unit_unavailable', 'reserved_unit_conflict', 'reserved_unit_not_found',
   'invalid_rental_status', 'booking_has_no_rentals', 'payment_amount_mismatch',
+  'payment_amount_invalid',
 ]);
 const payingNow = new Set();
 const payingUncertain = new Set();
@@ -148,6 +149,85 @@ export async function payMyBookingMock(value, outcome) {
   }
 }
 
+// ECPay (綠界): the backend signs the checkout form; the browser posts it to
+// ECPay. Only ECPay's own checkout hosts are accepted as the form target.
+const ECPAY_CHECKOUT_URLS = new Set([
+  'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',
+  'https://payment.ecpay.com.tw/Cashier/AioCheckOut/V5',
+]);
+
+export async function getPaymentSettings({ signal } = {}) {
+  const data = await requestJson('/api/v1/payments/mode', { signal });
+  if (!['mock', 'ecpay', 'disabled'].includes(data?.mode)) throw new ApiError('invalid_response');
+  return { mode: data.mode, stage: data.mode === 'ecpay' && data.stage === true };
+}
+
+export const getPaymentMode = async options => (await getPaymentSettings(options)).mode;
+
+// ECPay's published stage test card. Shown only when the backend says stage.
+export function ecpayTestCard(now = new Date()) {
+  return {
+    number: '4311952222222222',
+    display: '4311-9522-2222-2222',
+    cvv: '222',
+    expiry: `12/${String((now.getFullYear() + 3) % 100).padStart(2, '0')}`,
+  };
+}
+
+export async function startEcpayCheckout(value) {
+  const id = parseBookingId(value);
+  if (paymentBlocked(id)) throw new ApiError('payment_blocked', { uncertain: true });
+  payingNow.add(id);
+  try {
+    const data = await requestJson(`/api/v1/bookings/${id}/payments/ecpay`, { method: 'POST' });
+    const fields = data?.fields;
+    if (!ECPAY_CHECKOUT_URLS.has(data?.action_url) || !fields || typeof fields !== 'object'
+      || !Object.values(fields).every(v => typeof v === 'string')
+      || fields.CustomField1 !== String(id) || !/^[0-9A-F]{64}$/.test(fields.CheckMacValue ?? '')) {
+      throw new ApiError('invalid_response', { uncertain: true });
+    }
+    return data;
+  } catch (error) {
+    if (error instanceof ApiError && (
+      (error.status === 404 && error.code === 'booking_not_found')
+      || (error.status === 409 && definitePaymentRejections.has(error.code))
+      || (error.status === 503 && error.code === 'payment_unavailable')
+      || (error.status === 403 && ['permission_denied', 'account_inactive'].includes(error.code))
+    )) {
+      throw new ApiError(error.code, { status: error.status });
+    }
+    if (error.uncertain) payingUncertain.add(id);
+    throw error;
+  } finally {
+    payingNow.delete(id);
+  }
+}
+
+// Navigates away: the browser posts the signed form to ECPay.
+export function submitEcpayForm({ action_url: action, fields }, doc = document) {
+  const form = doc.createElement('form');
+  form.method = 'POST';
+  form.action = action;
+  form.acceptCharset = 'UTF-8';
+  form.hidden = true;
+  for (const [name, value] of Object.entries(fields)) {
+    const input = doc.createElement('input');
+    input.type = 'hidden';
+    input.name = name;
+    input.value = value;
+    form.appendChild(input);
+  }
+  doc.body.appendChild(form);
+  form.submit();
+}
+
+export async function refreshEcpayPayment(value, { signal } = {}) {
+  const id = parseBookingId(value);
+  const row = await requestJson(`/api/v1/bookings/${id}/payments/ecpay/refresh`, { method: 'POST', signal });
+  if (!validDetail(row, id)) throw new ApiError('invalid_response');
+  return row;
+}
+
 export function myBookingErrorMessage(error, operation = 'read') {
   if (error?.uncertain) {
     return operation === 'pay'
@@ -172,6 +252,8 @@ export function myBookingErrorMessage(error, operation = 'read') {
     reserved_unit_conflict: '預約的器材與其他租借衝突，付款未完成，請聯絡管理員。',
     reserved_unit_not_found: '預約的器材資料異常，付款未完成，請聯絡管理員。',
     payment_amount_mismatch: '付款金額與訂單不符，付款未完成，請聯絡管理員。',
+    payment_amount_invalid: '這筆訂單的金額無法使用線上付款，請聯絡管理員。',
+    payment_query_unavailable: '暫時無法向綠界查詢付款結果，請稍後再試。',
   };
   if (operation === 'cancel' && error?.code === 'authentication_unavailable') {
     return '目前帳號驗證服務尚未接通或暫時無法使用，未執行取消。';

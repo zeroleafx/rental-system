@@ -82,3 +82,23 @@ test('definite conflicts do not lock; unknown outcomes do', async t => {
   assert.equal(adminWriteBlocked(61), true);
   await assert.rejects(reviewCancellation(61, 'reject', owner), { code: 'operation_blocked' });
 });
+
+test('refunding bookings can be approved again to retry the refund', () => {
+  assert.equal(cancellationReviewable(booking(1, 'refunding')), true);
+});
+
+test('refund refusal and unknown refund outcome are definite and keep the server message', async t => {
+  t.mock.method(globalThis, 'fetch', async () => json(
+    { error_code: 'refund_failed', message: '綠界拒絕退款，訂單維持取消申請中：R: 訂單狀態錯誤' }, 409));
+  await assert.rejects(reviewCancellation(80, 'approve', owner), error => {
+    assert.equal(error.uncertain, false);
+    assert.match(adminBookingErrorMessage(error), /R: 訂單狀態錯誤/);
+    return true;
+  });
+  assert.equal(adminWriteBlocked(80), false);
+
+  t.mock.method(globalThis, 'fetch', async () => json({ error_code: 'refund_uncertain', message: 'x' }, 503));
+  await assert.rejects(reviewCancellation(81, 'approve', owner), error => error.code === 'refund_uncertain' && !error.uncertain);
+  assert.equal(adminWriteBlocked(81), false);
+  assert.match(adminBookingErrorMessage({ code: 'refund_uncertain' }), /再按一次核准/);
+});

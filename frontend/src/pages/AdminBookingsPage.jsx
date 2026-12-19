@@ -129,6 +129,7 @@ function CancellationReview({ booking, identity, onDone }) {
   useEffect(() => () => { mounted.current = false; }, []);
   const allowed = hasRentalPermission(identity, 'cancel_rentals');
   const blocked = adminWriteBlocked(booking.booking_id);
+  const retrying = booking.status === 'refunding';
 
   async function submit(event) {
     event.preventDefault();
@@ -144,7 +145,9 @@ function CancellationReview({ booking, identity, onDone }) {
         : '已駁回取消申請：預約維持有效，可照常借出。');
     } catch (failure) {
       if (!mounted.current) return;
-      if (failure?.uncertain) onDone(adminBookingErrorMessage(failure), true);
+      if (failure?.uncertain) onDone(adminBookingErrorMessage(failure), 'uncertain');
+      // The booking status changed (refunding or back to cancel_requested): reload it.
+      else if (['refund_failed', 'refund_uncertain'].includes(failure?.code)) onDone(adminBookingErrorMessage(failure), 'reload');
       else setError(adminBookingErrorMessage(failure));
     } finally {
       busyRef.current = false;
@@ -153,8 +156,10 @@ function CancellationReview({ booking, identity, onDone }) {
   }
 
   return <section className="booking-card booking-review" aria-label="取消申請審核">
-    <h2>取消申請審核</h2>
-    <p>顧客已申請取消這筆已付款的預約。核准後會退款並釋放器材；駁回則維持原預約，顧客不能再次申請。</p>
+    <h2>{retrying ? '退款處理中' : '取消申請審核'}</h2>
+    <p>{retrying
+      ? '上次向綠界退款時無法確認結果。再按一次核准會重新向綠界退款；已退過的款項不會重複退。'
+      : '顧客已申請取消這筆已付款的預約。核准後會退款（綠界付款會直接退刷）並釋放器材；駁回則維持原預約，顧客不能再次申請。'}</p>
     {!allowed && <p className="booking-muted">{identity ? '目前沒有處理租借取消的權限。' : '尚未取得可信的帳號權限資訊，審核暫不開放。'}</p>}
     {blocked && <p role="alert" className="booking-error">此訂單有處理中或結果未確認的操作，請重新查詢，不要重送。</p>}
     {error && <p role="alert" className="booking-error">{error}</p>}
@@ -165,10 +170,10 @@ function CancellationReview({ booking, identity, onDone }) {
           <input type="radio" name="decision" value="approve" checked={decision === 'approve'} onChange={() => setDecision('approve')} />
           核准取消並退款 {money(booking.total_amount)}
         </label>
-        <label className="booking-confirm">
+        {!retrying && <label className="booking-confirm">
           <input type="radio" name="decision" value="reject" checked={decision === 'reject'} onChange={() => setDecision('reject')} />
           駁回，維持原預約
-        </label>
+        </label>}
       </fieldset>
       <button className={decision === 'approve' ? 'booking-danger' : 'booking-secondary'} type="submit"
         disabled={!allowed || !decision || busy || blocked}>
@@ -275,9 +280,9 @@ function BookingDetail({ bookingId, identity, listHash, todayTask }) {
         key={`${booking.booking_id}-${attempt}`}
         booking={booking}
         identity={identity}
-        onDone={(text, failed = false) => {
-          setFeedback({ error: failed, text });
-          if (failed) setState({});
+        onDone={(text, kind = 'ok') => {
+          setFeedback({ error: kind !== 'ok', text });
+          if (kind === 'uncertain') setState({});
           else reload(true);
         }}
       />}

@@ -120,13 +120,14 @@ export async function performRentalOperation(value, operation, identity) {
   }
 }
 
-export const cancellationReviewable = booking => booking?.status === 'cancel_requested'
+// refunding: an ECPay refund whose outcome was unknown; approving again retries it.
+export const cancellationReviewable = booking => ['cancel_requested', 'refunding'].includes(booking?.status)
   && booking.rentals?.length > 0 && booking.rentals.every(row => row.status === 'confirmed');
 
 const definiteReviewConflicts = new Set([
   'booking_not_reviewable', 'booking_has_no_rentals', 'invalid_rental_status',
   'booking_payment_requires_review', 'booking_payment_not_verified', 'invalid_booking_payment',
-  'refund_unavailable',
+  'refund_unavailable', 'refund_failed',
 ]);
 
 export async function reviewCancellation(value, decision, identity) {
@@ -145,8 +146,10 @@ export async function reviewCancellation(value, decision, identity) {
     return row;
   } catch (error) {
     if (error instanceof ApiError && ((error.status === 404 && error.code === 'booking_not_found')
-      || (error.status === 409 && definiteReviewConflicts.has(error.code)))) {
-      throw new ApiError(error.code, { status: error.status });
+      || (error.status === 409 && definiteReviewConflicts.has(error.code))
+      // The booking is left as refunding and approving again retries safely.
+      || (error.status === 503 && error.code === 'refund_uncertain'))) {
+      throw new ApiError(error.code, { status: error.status, detail: error.detail });
     }
     if (error?.uncertain) uncertain.add(id);
     throw error;
@@ -156,6 +159,7 @@ export async function reviewCancellation(value, decision, identity) {
 }
 
 export function adminBookingErrorMessage(error) {
+  if (error?.code === 'refund_failed' && error.detail) return error.detail;
   if (error?.uncertain) return '無法確認交接結果，請重新查詢明細與事件並交由管理員核對，勿重複送出。';
   const messages = {
     authentication_required: '請先登入有管理權限的帳號。',
@@ -187,6 +191,8 @@ export function adminBookingErrorMessage(error) {
     invalid_equipment_unit_status: '器材狀態不允許進入維護。',
     booking_not_reviewable: '這筆訂單目前不是取消申請中，請重新查詢。',
     refund_unavailable: '此付款方式尚不支援自動退款，請人工處理退款。',
+    refund_failed: '綠界拒絕退款，訂單維持取消申請中。',
+    refund_uncertain: '無法確認綠界退款結果，訂單維持退款處理中，請稍後再按一次核准重試。',
   };
   return Object.hasOwn(messages, error?.code) ? messages[error.code] : apiErrorMessage(error);
 }

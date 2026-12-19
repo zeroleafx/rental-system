@@ -9,7 +9,6 @@ same ``confirm_payment_locked`` checks as a real provider notification
 The gateway is off unless ``RENTAL_PAYMENT_MODE=mock`` is set explicitly,
 because it lets a customer confirm a booking without paying.
 """
-import os
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -21,6 +20,7 @@ from app.models import Booking, Payment
 from app.services import availability_service
 from app.services.payment_confirmation_service import confirm_payment_locked
 from app.services.payment_guard_service import has_payment_requiring_review
+from app.services.payment_mode import payment_mode
 from app.services.rental_service import BookingServiceError, build_booking_detail
 from app.services.transaction_service import begin_write_transaction
 from app.services.user_service import find_authenticated_user
@@ -29,7 +29,7 @@ MOCK_PROVIDER = "mock"
 
 
 def mock_payments_enabled() -> bool:
-    return os.getenv("RENTAL_PAYMENT_MODE", "") == "mock"
+    return payment_mode() == "mock"
 
 
 def pay_booking_mock(

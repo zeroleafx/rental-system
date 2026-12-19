@@ -201,3 +201,10 @@ class CancellationReview(BaseModel):
 
     # approve：核准取消並退款；reject：駁回，維持原預約
     decision: Literal["approve", "reject"]
+
+
+class ECPayCheckout(BaseModel):
+
+    # 瀏覽器以 POST 表單送到 action_url；fields 已含 CheckMacValue
+    action_url: str
+    fields: dict[str, str]

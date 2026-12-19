@@ -69,6 +69,11 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 | GET | `/api/v1/bookings/{booking_id}` | 登入（本人） | 200 | BookingRead |
 | POST | `/api/v1/bookings/{booking_id}/cancel` | 登入（本人） | 200 | BookingRead |
 | POST | `/api/v1/bookings/{booking_id}/payments/mock` | Customer（本人，僅 mock 模式） | 200 | BookingRead |
+| POST | `/api/v1/bookings/{booking_id}/payments/ecpay` | Customer（本人，僅 ecpay 模式） | 200 | ECPayCheckout |
+| POST | `/api/v1/bookings/{booking_id}/payments/ecpay/refresh` | Customer（本人，僅 ecpay 模式） | 200 | BookingRead |
+| GET | `/api/v1/payments/mode` | 公開 | 200 | `{"mode": "mock" \| "ecpay" \| "disabled"}` |
+| POST | `/api/v1/payments/ecpay/notify` | 綠界伺服器（CheckMacValue） | 200 | `1\|OK` |
+| POST | `/api/v1/payments/ecpay/result` | 顧客瀏覽器自綠界返回（CheckMacValue） | 303 | 轉址到預約頁 |
 | GET | `/api/v1/admin/bookings` | view_rentals | 200 | AdminBookingSummary[] |
 | GET | `/api/v1/admin/bookings/{booking_id}` | view_rentals | 200 | AdminBookingRead |
 | POST | `/api/v1/admin/bookings/{booking_id}/checkout` | checkout_rentals | 200 | BookingRead |
@@ -336,6 +341,20 @@ Body：`{"outcome": "success" | "failure"}`，不接受其他欄位。
 | Booking 不是 pending_payment | 409 `booking_not_payable` |
 | 付款期限已到 | 409 `payment_deadline_passed` |
 | 已有 pending、paid 或退款相關付款 | 409 `booking_payment_requires_review` |
+
+### 綠界 ECPay 信用卡付款
+
+設定 `RENTAL_PAYMENT_MODE=ecpay` 及 `ECPAY_MERCHANT_ID`、`ECPAY_HASH_KEY`、`ECPAY_HASH_IV`、`ECPAY_ENV`（stage / production）。只使用信用卡（`ChoosePayment=Credit`），因為 ATM、超商付款要數天後才入帳，超過 15 分鐘付款期限。
+
+1. `POST /api/v1/bookings/{booking_id}/payments/ecpay`（本人 Customer，無 body）：建立 pending 的 `provider=ecpay` Payment，Booking 改為 `payment_verifying`，回傳 `{"action_url", "fields"}`。前端把 fields 以 POST 表單送到 action_url。`payment_verifying` 不受付款期限逾期影響，避免顧客在期限邊緣付款成功卻被釋放器材。錯誤：`booking_not_payable`、`payment_deadline_passed`、`booking_payment_requires_review`、`payment_amount_invalid`（409），`payment_unavailable`（503）。
+2. 綠界回報付款結果，兩個入口都必須通過 CheckMacValue 與 MerchantID 驗證，重送也不會重複處理：
+   - `POST /api/v1/payments/ecpay/notify`（ReturnURL）：綠界伺服器直接通知，處理後回應 `1|OK`。綠界必須連得到這個網址，因此需要設定公開的 `RENTAL_PUBLIC_BASE_URL`；本機沒有公開網址時收不到。
+   - `POST /api/v1/payments/ecpay/result`（OrderResultURL）：顧客瀏覽器付款後帶結果回來，本機也能使用。處理後 303 轉址到 `#bookings/{booking_id}`。
+3. `POST /api/v1/bookings/{booking_id}/payments/ecpay/refresh`（本人 Customer）：以 QueryTradeInfo 向綠界查詢並套用結果。`TradeStatus=1` 確認付款；查無訂單（顧客沒送出付款頁），或建立超過 10 分鐘仍未付款，視為放棄，Payment 改 failed、Booking 回到 pending_payment（若已過期限即顯示 expired）。查詢失敗為 503 `payment_query_unavailable`。
+
+核准綠界付款的取消申請（`POST /api/v1/admin/bookings/{booking_id}/cancellation`，`approve`）會直接向綠界退刷：先把 Booking 與 Payment 標為 `refunding` 並提交，再呼叫綠界，避免連線等待時鎖住資料庫，也防止重複退款。退款成功後改為 canceled / refunded 並釋放器材；綠界明確拒絕時回到 cancel_requested / paid，回 409 `refund_failed`（message 帶綠界原因）；結果不明時維持 refunding，回 503 `refund_uncertain`，可再次核准重試（此時不能駁回）。
+
+付款成功時沿用 `confirm_payment_locked` 的所有檢查。若綠界已扣款但訂單無法確認（例如器材已進維護），Payment 仍記為 paid、Booking 維持 payment_verifying，需人工處理退款；已放棄的付款若之後才付款成功，只記錄錯誤日誌，同樣需人工退款。綠界後台的「模擬付款」（`SimulatePaid=1`）只在 stage 接受。
 
 ### POST /api/v1/bookings/{booking_id}/cancel
 

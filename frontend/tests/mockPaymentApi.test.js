@@ -93,3 +93,89 @@ test('simultaneous payments send only one POST', async t => {
   assert.equal((await first).status, 'confirmed');
   assert.equal(spy.mock.callCount(), 1);
 });
+
+import { getPaymentMode, startEcpayCheckout, submitEcpayForm, refreshEcpayPayment } from '../src/api/myBookingsApi.js';
+
+const checkout = id => ({
+  action_url: 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',
+  fields: { MerchantID: '3002607', MerchantTradeNo: 'RTABC', TotalAmount: '1200',
+    CustomField1: String(id), CheckMacValue: 'A'.repeat(64) },
+});
+
+test('payment mode is read from the backend and validated', async t => {
+  t.mock.method(globalThis, 'fetch', async () => json({ mode: 'ecpay' }));
+  assert.equal(await getPaymentMode(), 'ecpay');
+  t.mock.method(globalThis, 'fetch', async () => json({ mode: 'paypal' }));
+  await assert.rejects(getPaymentMode(), { code: 'invalid_response' });
+});
+
+test('ECPay checkout only accepts ECPay hosts and a signed form for this booking', async t => {
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/v1/bookings/70/payments/ecpay');
+    assert.equal(options.method, 'POST');
+    return json(checkout(70));
+  });
+  assert.equal((await startEcpayCheckout(70)).fields.MerchantTradeNo, 'RTABC');
+
+  for (const [id, data] of [
+    [71, { ...checkout(71), action_url: 'https://evil.example/Cashier/AioCheckOut/V5' }],
+    [72, { ...checkout(72), fields: { ...checkout(72).fields, CustomField1: '1' } }],
+    [73, { ...checkout(73), fields: { ...checkout(73).fields, CheckMacValue: 'x' } }],
+  ]) {
+    t.mock.method(globalThis, 'fetch', async () => json(data));
+    await assert.rejects(startEcpayCheckout(id), { code: 'invalid_response', uncertain: true });
+    assert.equal(paymentBlocked(id), true);
+  }
+});
+
+test('definite ECPay start rejections do not lock payment', async t => {
+  t.mock.method(globalThis, 'fetch', async () => rejection('payment_unavailable', 503));
+  await assert.rejects(startEcpayCheckout(74), error => error.code === 'payment_unavailable' && !error.uncertain);
+  assert.equal(paymentBlocked(74), false);
+});
+
+test('the ECPay form posts every signed field to the checkout URL', () => {
+  const created = [];
+  let submitted = null;
+  const doc = {
+    createElement: tag => {
+      const el = { tag, children: [], appendChild(child) { this.children.push(child); },
+        submit() { submitted = this; } };
+      created.push(el);
+      return el;
+    },
+    body: { appendChild() {} },
+  };
+  const data = checkout(75);
+  submitEcpayForm(data, doc);
+  assert.equal(submitted.method, 'POST');
+  assert.equal(submitted.action, data.action_url);
+  assert.deepEqual(Object.fromEntries(submitted.children.map(c => [c.name, c.value])), data.fields);
+  assert.ok(submitted.children.every(c => c.type === 'hidden'));
+});
+
+test('refresh asks the backend and validates the booking', async t => {
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/v1/bookings/76/payments/ecpay/refresh');
+    assert.equal(options.method, 'POST');
+    return json(detail(76, 'confirmed', 'confirmed'));
+  });
+  assert.equal((await refreshEcpayPayment(76)).status, 'confirmed');
+});
+
+import { getPaymentSettings, ecpayTestCard } from '../src/api/myBookingsApi.js';
+
+test('stage flag is only true for ECPay stage', async t => {
+  t.mock.method(globalThis, 'fetch', async () => json({ mode: 'ecpay', stage: true }));
+  assert.deepEqual(await getPaymentSettings(), { mode: 'ecpay', stage: true });
+  t.mock.method(globalThis, 'fetch', async () => json({ mode: 'mock', stage: true }));
+  assert.deepEqual(await getPaymentSettings(), { mode: 'mock', stage: false });
+  t.mock.method(globalThis, 'fetch', async () => json({ mode: 'ecpay', stage: 'yes' }));
+  assert.deepEqual(await getPaymentSettings(), { mode: 'ecpay', stage: false });
+});
+
+test('test card expiry is always in the future', () => {
+  const card = ecpayTestCard(new Date('2026-12-19T00:00:00Z'));
+  assert.equal(card.expiry, '12/29');
+  assert.equal(card.number, card.display.replaceAll('-', ''));
+});

@@ -3,6 +3,7 @@ import {
   PAGE_SIZE, bookingStatusLabel, rentalStatusLabel, cancellationAction,
   cancellationBlocked, cancelMyBooking, getMyBooking, listMyBookings, myBookingErrorMessage,
   paymentAction, paymentBlocked, payMyBookingMock,
+  getPaymentSettings, ecpayTestCard, startEcpayCheckout, submitEcpayForm, refreshEcpayPayment,
 } from '../api/myBookingsApi.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
 import './my-bookings.css';
@@ -164,9 +165,133 @@ function MockPayment({ booking, onPaid, onUncertain }) {
   </section>;
 }
 
+function CopyValue({ label, value, display = value }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return <div className="booking-test-card-row">
+    <dt>{label}</dt>
+    <dd><code>{display}</code>
+      <button type="button" className="booking-secondary booking-copy" onClick={copy} aria-label={`複製${label}`}>
+        {copied ? '已複製' : '複製'}
+      </button>
+    </dd>
+  </div>;
+}
+
+function EcpayTestCard() {
+  const card = ecpayTestCard();
+  return <div className="booking-test-card" aria-label="綠界測試信用卡">
+    <p className="booking-payment-badge">測試環境：請使用綠界測試卡，不會實際扣款</p>
+    <dl>
+      <CopyValue label="卡號" value={card.number} display={card.display} />
+      <CopyValue label="有效期限" value={card.expiry} />
+      <CopyValue label="安全碼" value={card.cvv} />
+    </dl>
+  </div>;
+}
+
+function EcpayPayment({ booking, stage, onUncertain }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const busyRef = useRef(false);
+  const blocked = paymentBlocked(booking.booking_id);
+
+  async function pay() {
+    if (busyRef.current || blocked) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      // Leaves the page; ECPay brings the browser back to this booking.
+      submitEcpayForm(await startEcpayCheckout(booking.booking_id));
+    } catch (failure) {
+      busyRef.current = false;
+      setBusy(false);
+      if (failure?.uncertain) onUncertain(myBookingErrorMessage(failure, 'pay'));
+      else setError(myBookingErrorMessage(failure, 'pay'));
+    }
+  }
+
+  return <section className="booking-card booking-payment" aria-label="付款">
+    <h2>付款</h2>
+    <p className="booking-payment-badge">綠界 ECPay 信用卡付款</p>
+    <dl className="booking-facts">
+      <div><dt>應付金額</dt><dd className="booking-payment-amount">{money(booking.total_amount)}</dd></div>
+      <div><dt>付款期限</dt><dd>{time(booking.payment_deadline_at)}</dd></div>
+    </dl>
+    <p className="booking-muted">將前往綠界的付款頁面，付款完成後按「返回商店」回到這筆預約。開始付款後，預約會保留到付款結果確認為止。</p>
+    {stage && <EcpayTestCard />}
+    {blocked && <p role="alert" className="booking-error">本頁面有付款處理中或結果未確認。請重新查詢訂單，勿重複付款。</p>}
+    {error && <p role="alert" className="booking-error">{error}</p>}
+    <div className="booking-actions booking-card-actions">
+      <button type="button" className="primary" disabled={busy || blocked} onClick={pay}>
+        {busy ? '正在前往綠界…' : '前往綠界付款'}
+      </button>
+    </div>
+  </section>;
+}
+
+function PaymentVerifying({ booking, onRefreshed }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const mounted = useRef(true);
+  const busyRef = useRef(false);
+  useEffect(() => () => { mounted.current = false; }, []);
+  // Coming back from ECPay lands here: ask ECPay for the result right away.
+  useEffect(() => { refresh(); }, [booking.booking_id]);
+
+  async function refresh() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const row = await refreshEcpayPayment(booking.booking_id);
+      if (!mounted.current) return;
+      if (row.status === 'payment_verifying') setError('綠界尚未回報付款完成。若剛付款，請稍候再查詢；若已放棄付款，約 10 分鐘後可重新付款。');
+      else onRefreshed(row);
+    } catch (failure) {
+      if (mounted.current) setError(myBookingErrorMessage(failure));
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  return <section className="booking-card booking-payment" aria-label="付款確認中">
+    <h2>付款確認中</h2>
+    <p>已前往綠界付款，正在向綠界確認付款結果。在綠界付款完成後，按頁面上的「返回商店」即可回到這裡。</p>
+    {error && <p role="status" className="booking-muted">{error}</p>}
+    <div className="booking-actions booking-card-actions">
+      <button type="button" className="booking-secondary" disabled={busy} onClick={refresh}>
+        {busy ? '查詢中…' : '向綠界查詢付款結果'}
+      </button>
+    </div>
+  </section>;
+}
+
 function BookingDetail({ bookingId }) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState({ loading: true });
+  const [payment, setPayment] = useState({ mode: null, stage: false });
+  const mode = payment.mode;
+  useEffect(() => {
+    const controller = new AbortController();
+    getPaymentSettings({ signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted) setPayment(value);
+    }).catch(() => {
+      if (!controller.signal.aborted) setPayment({ mode: 'disabled', stage: false });
+    });
+    return () => controller.abort();
+  }, []);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -241,11 +366,28 @@ function BookingDetail({ bookingId }) {
         {booking.status === 'cancel_rejected' && <p>取消申請未通過，預約維持有效，請依預約時間到店取件。</p>}
         {booking.status === 'expired' && <p>付款期限已過；顯示狀態以後端為準，不代表查詢已更新資料庫。</p>}
       </article>
-      {paymentAction(booking) && <MockPayment
+      {paymentAction(booking) && mode === 'mock' && <MockPayment
         key={booking.booking_id}
         booking={booking}
         onPaid={(result, text) => { setState({ booking: result }); setFeedback({ text }); }}
         onUncertain={text => { setFeedback({ error: true, text }); setState({}); }}
+      />}
+      {paymentAction(booking) && mode === 'ecpay' && <EcpayPayment
+        key={booking.booking_id}
+        booking={booking}
+        stage={payment.stage}
+        onUncertain={text => { setFeedback({ error: true, text }); setState({}); }}
+      />}
+      {paymentAction(booking) && mode === 'disabled' && <p className="booking-card">目前未開放線上付款，請聯絡店家。</p>}
+      {booking.status === 'payment_verifying' && mode === 'ecpay' && <PaymentVerifying
+        key={`verifying-${booking.booking_id}`}
+        booking={booking}
+        onRefreshed={row => {
+          setState({ booking: row });
+          setFeedback({ text: row.status === 'confirmed' ? '付款成功，預約已確認。請依預約時間到店取件。'
+            : row.status === 'expired' ? '付款未完成，且已超過付款期限，預約已取消。'
+              : '付款未完成，可以重新付款。' });
+        }}
       />}
       <section className="booking-card">
         <h2>租借項目（{booking.rentals.length} 件）</h2>
