@@ -103,6 +103,24 @@ def put_equipment_policy(db, equipment_id, data, identity):
         raise
 
 
+def delete_equipment_policy(db, equipment_id):
+    """Stop service reminders for one model; existing alerts and records are kept."""
+    try:
+        begin_write_transaction(db)
+        equipment = db.get(Equipment, equipment_id)
+        if equipment is None:
+            raise RiskError(404, "equipment_not_found", "找不到器材型號")
+        row = db.get(EquipmentMaintenancePolicy, equipment_id)
+        if row is not None:
+            db.delete(row)
+        result = equipment_policy_read(equipment, None)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+
+
 def latest_record(db, unit_id):
     return db.scalar(select(MaintenanceRecord).where(MaintenanceRecord.unit_id == unit_id)
                      .order_by(MaintenanceRecord.serviced_at.desc(), MaintenanceRecord.maintenance_id.desc()).limit(1))

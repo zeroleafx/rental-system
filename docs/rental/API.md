@@ -86,6 +86,7 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 | POST | `/api/v1/alerts/scan` | view_risks, manage_risks | 200 | ScanCounts（JSON 物件） |
 | GET | `/api/v1/maintenance-policies` | view_risks | 200 | PolicyRead[] |
 | PUT | `/api/v1/maintenance-policies/{category}` | view_risks, manage_risks | 200 | PolicyRead |
+| DELETE | `/api/v1/equipment-maintenance-policies/{equipment_id}` | view_risks, manage_risks | 200 | EquipmentPolicyRead |
 | GET | `/api/v1/equipment-units/{unit_id}/maintenance-records` | view_risks | 200 | RecordPage |
 | POST | `/api/v1/equipment-units/{unit_id}/maintenance-records` | view_risks, manage_risks, view_products_inventory, update_equipment | 200 | RecordRead |
 | GET | `/api/v1/equipment-units/{unit_id}/risk-assessment` | view_risks | 200 | RiskAssessment |

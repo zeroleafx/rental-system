@@ -1,10 +1,13 @@
 """Risk events share the caller's transaction; scanners own their transaction."""
+import re
+
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Alert, Booking, Inspection, Rental
 from app.services import availability_service as availability
 from app.services.maintenance_risk_service import due_units
+from app.services.risk_service import unresolved_alerts
 from app.services.payment_guard_service import safely_expirable_booking_condition
 from app.services.transaction_service import begin_write_transaction
 
@@ -79,11 +82,40 @@ def record_damage(db: Session, inspection: Inspection):
                    match_message=True)
 
 
+_OVERLAP_PAIR = re.compile(r'有效租借時段重疊：(\d+) / (\d+)')
+
+
+def resolve_finished_rentals(db: Session):
+    """Close overdue and overlap alerts once a rental involved has ended.
+
+    Returned and canceled rentals never become active again and their period
+    is never edited, so the condition cannot come back after closing. The
+    caller holds the write lock and commits.
+    """
+    db.flush()
+    involved = {}
+    for alert in db.scalars(select(Alert).where(
+            Alert.alert_type.in_(('overdue', 'overlap')), unresolved_alerts())):
+        pair = _OVERLAP_PAIR.fullmatch(alert.message) if alert.alert_type == 'overlap' else None
+        involved[alert] = {int(i) for i in pair.groups()} if pair else {alert.rental_id}
+    rental_ids = sorted({i for ids in involved.values() for i in ids if i is not None})
+    ended = set()
+    for start in range(0, len(rental_ids), 500):  # stay below SQLite's variable limit
+        ended.update(db.scalars(select(Rental.rental_id).where(
+            Rental.rental_id.in_(rental_ids[start:start + 500]),
+            Rental.status.in_(('returned', 'canceled')))))
+    for alert, ids in involved.items():
+        if ids & ended:
+            alert.status = 'resolved'
+    db.flush()
+
+
 def scan_risks(db: Session):
     """Scan persisted occupancy only, never create alerts for rejected requests."""
     try:
         begin_write_transaction(db)
         now = availability.utc_now()
+        resolve_finished_rentals(db)
         overdue = _scan_overdue(db, now)
         overlap = 0
         active = or_(Rental.status == 'checked_out', and_(

@@ -18,16 +18,19 @@
 | PATCH | /alerts/{alert_id} | view_risks, manage_risks |
 | GET | /maintenance-policies | view_risks |
 | PUT | /maintenance-policies/{category} | view_risks, manage_risks |
+| DELETE | /equipment-maintenance-policies/{equipment_id} | view_risks, manage_risks |
 | GET | /equipment-units/{unit_id}/maintenance-records | view_risks |
 | POST | /equipment-units/{unit_id}/maintenance-records | view_risks, manage_risks, view_products_inventory, update_equipment |
 | GET | /equipment-units/{unit_id}/risk-assessment | view_risks |
 | POST | /alerts/scan | view_risks, manage_risks |
 
-GET alerts：limit 1–100（預設 50）、cursor 為正整數、status 為 open / investigating / resolved、alert_type 為 overlap / overdue / damage / service_due、可選 severity 為 low / medium / high；各篩選條件以 AND 組合並在分頁前套用。未指定 severity 時仍包含既有其他值，避免舊資料被隱藏；不合法篩選回傳 422。依 alert_id 遞減排列，回傳 items 與 next_cursor（沒有下一頁時 null）。AlertRead 包含 alert_id、unit_id（可空）、rental_id（可空）、alert_type、severity、status、message、created_at。
+GET alerts：可用 unit_id（正整數）只查單一器材；limit 1–100（預設 50）、cursor 為正整數、status 為 open / investigating / resolved、alert_type 為 overlap / overdue / damage / service_due、可選 severity 為 low / medium / high；各篩選條件以 AND 組合並在分頁前套用。未指定 severity 時仍包含既有其他值，避免舊資料被隱藏；不合法篩選回傳 422。依 alert_id 遞減排列，回傳 items 與 next_cursor（沒有下一頁時 null）。AlertRead 包含 alert_id、unit_id（可空）、rental_id（可空）、alert_type、severity、status、message、created_at。
 
 PATCH alert：body 僅接受 status。open 可轉 investigating 或 resolved；investigating 可轉 resolved；resolved 不得重新開啟。同狀態重送成功；不存在 404 alert_not_found，不合法轉換 409 invalid_status_transition。狀態更新在序列化交易中驗證，不改動器材、付款或租借狀態。
 
 POST alerts/scan：不需 body；成功回傳 overdue_created、overlap_created、service_due_created（本次新增數）。逾期採 checked_out 且 now > end_at；在逾期歸還前亦於原歸還交易建立警示。同一租借只通報一次。檢查 damage_level >= 2 在原檢查交易建立警示（2 為 medium、3 為 high），以 inspection ID 區分。重疊掃描只針對已存在、仍占用器材的租借，採半開時段交集並以租借 ID 配對去重；公開查詢或失敗預約不產生警示。所有去重均包含已 resolved 的警示；交易失敗回滾。後端啟動時會自動掃描一次，之後依 `RISK_SCAN_INTERVAL_SECONDS`（預設 300 秒，設為 0 停用）在背景定期執行同一個 scan_risks；手動掃描仍可使用，兩者同時執行也會去重。排程掃描失敗（例如 SQLite 寫入鎖忙碌）只記錄錯誤，下一輪重試。
+
+自動結案：逾期警示的租借，或重疊警示中任一筆租借，變為 returned 或 canceled 時自動轉為 resolved。歸還、取消、付款逾期清理與退款會在同一交易內處理，掃描時再補做一次。租借結束後不會恢復，時段與器材也不會修改，因此結案後同一問題不會再發生。不新增欄位記錄是由系統或人員結案。
 
 逾期掃描效能：在同一個 BEGIN IMMEDIATE 寫入交易內，以 NOT EXISTS 排除相同警示類型、器材與租借 ID 的既有警示（不限制警示狀態或訊息），依租借主鍵遞增每批最多 500 筆；每批 flush 但不 commit，最後與重疊、保養警示一起 commit。保留 Python 嚴格時間比較 end_at < now，避免 SQLite 舊時間字串精度差異造成誤報；即使整批皆被排除也前移游標。歸還交易的單筆逾期檢查、付款占用與 API 契約不變；不新增索引或 migration。
 
@@ -62,15 +65,15 @@ GET risk-assessment 回應 unit_id、category、unit_status、as_of、maintenanc
 
 ## 保養提醒
 
-POST alerts/scan 既有 overdue_created、overlap_created 保留，新增 service_due_created。僅非退役且有政策和真實保養基準的器材可產生 service_due；同一器材、同一保養 ID 只建立一次（含 resolved）。完成下一次保養後，超過門檻才可產生下一筆。警示屬歷史記錄，不會自動解決或刪除。掃描與既有交易鎖共用，失敗全部回滾。
+POST alerts/scan 既有 overdue_created、overlap_created 保留，新增 service_due_created。僅非退役且有政策和真實保養基準的器材可產生 service_due；同一器材、同一保養 ID 只建立一次（含 resolved）。完成下一次保養後，超過門檻才可產生下一筆。損耗與保養警示不會自動解決，也不刪除；逾期與重疊警示的自動結案見下方。掃描與既有交易鎖共用，失敗全部回滾。
 
 ## 前端操作（Phase 10.7）
 
 從管理概覽進入「風險管理」，使用既有登入狀態與同源 API：
-- `#admin/risks`：警示類型／狀態／嚴重程度篩選、游標分頁、手動掃描與狀態處理；切換篩選回到第一頁，本頁統計依目前載入的篩選結果計算總筆數、狀態及類型，不代表全系統總數。嚴重程度不是器材風險等級。
-- `#admin/risks/units`：依實體 ID 查詢；具備庫存查看權限時另提供器材清單。
-- `#admin/risks/units/{unit_id}`：單件器材評估、保養歷史及完成紀錄。缺少資料保留未知，不以 0 代替；新增紀錄必須確認已完成實際保養。
-- `#admin/risks/policies`：查看或依分類精確名稱設定保養門檻，不預填假資料或預設門檻。
+- `#admin/risks`：異常總覽。四張卡片是全系統未解決警示的各類型總數，點選即篩選清單；清單預設只列未解決，可依類型／狀態／嚴重程度篩選。損耗與保養警示提供「處理這台器材」。嚴重程度不是器材風險等級。舊路徑 `#admin/risks/unresolved` 開啟同一頁。
+- `#admin/risks/units`：器材狀況。具備庫存查看權限時列出器材，維護中的排在前面；否則依實體 ID 查詢。舊路徑 `#admin/risks/inspection` 開啟同一頁。
+- `#admin/risks/units/{unit_id}`：單件器材處理頁，依「檢查 → 保養 → 複檢 → 恢復出租」突出下一步，其餘操作收在「其他操作」；同頁可處理該器材的未解決警示，並查看評估與歷史。下一步只是由已存紀錄推算的提示，所有寫入仍由後端驗證。缺少資料保留未知，不以 0 代替；新增紀錄必須確認已完成實際保養。
+- `#admin/risks/policies`：查看、設定或刪除各型號的保養門檻；刪除後該型號不再產生保養提醒，既有警示與保養紀錄保留。不預填假資料或預設門檻。
 
 頁面入口需 `view_risks`，管理操作另需 `manage_risks`，新增保養紀錄依 API 權限表要求；Owner 依既有角色規則操作。前端隱藏或停用控制項並非授權機制，後端須獨立檢查每個請求。禁止偽造身分欄位及自動重試寫入；寫入結果不明時，同一操作於當前 SPA 工作階段鎖定並提示先查詢核對。
 

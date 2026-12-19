@@ -55,6 +55,7 @@
 | POST | /api/v1/alerts/scan | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks |
 | GET | /api/v1/maintenance-policies | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks |
 | PUT | /api/v1/maintenance-policies/{category} | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks |
+| DELETE | /api/v1/equipment-maintenance-policies/{equipment_id} | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks |
 | GET | /api/v1/equipment-units/{unit_id}/maintenance-records | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks |
 | POST | /api/v1/equipment-units/{unit_id}/maintenance-records | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks, view_products_inventory, update_equipment |
 | GET | /api/v1/equipment-units/{unit_id}/risk-assessment | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks |

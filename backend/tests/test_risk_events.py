@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.database import Base, make_engine
 from app.models import Alert, Booking, Equipment, EquipmentUnit, Inspection, Rental, Role, User
 from app.services import availability_service
-from app.services.risk_events import record_damage, record_overdue, scan_risks
+from app.services.risk_events import record_damage, record_overdue, resolve_finished_rentals, scan_risks
 from app.services.transaction_service import begin_write_transaction
 
 NOW = datetime(2026, 12, 8, 12)
@@ -70,3 +70,51 @@ def test_damage(db, level, severity):
     db.commit()
     alerts = db.scalars(select(Alert)).all()
     assert [a.severity for a in alerts] == ([severity] if severity else [])
+
+
+def statuses(db):
+    return dict(db.execute(select(Alert.alert_type, Alert.status)).all())
+
+
+@pytest.mark.parametrize('ended', ['returned', 'canceled'])
+@pytest.mark.parametrize('rental_id', [1, 2])
+def test_scan_closes_overlap_when_either_rental_ends(db, rental_id, ended):
+    rental(db, 1, NOW, NOW+timedelta(days=2))
+    rental(db, 2, NOW+timedelta(days=1), NOW+timedelta(days=3))
+    assert scan_risks(db)['overlap_created'] == 1
+    db.scalar(select(Alert)).status = 'investigating'
+    db.commit()
+    scan_risks(db)
+    assert statuses(db) == {'overlap': 'investigating'}  # both are still active
+    db.get(Rental, rental_id).status = ended
+    db.commit()
+    assert scan_risks(db)['overlap_created'] == 0
+    assert statuses(db) == {'overlap': 'resolved'}
+
+
+def test_only_the_ended_pair_is_closed(db):
+    for i in (1, 2, 3):
+        rental(db, i, NOW, NOW+timedelta(days=1))
+    assert scan_risks(db)['overlap_created'] == 3
+    db.get(Rental, 3).status = 'canceled'
+    db.commit()
+    scan_risks(db)
+    rows = db.execute(select(Alert.message).where(Alert.status == 'open')).all()
+    assert [row.message for row in rows] == ['有效租借時段重疊：1 / 2']
+
+
+def test_overdue_closes_after_return_but_damage_and_service_stay(db):
+    rental(db, 1, NOW-timedelta(days=2), NOW-timedelta(days=1), 'checked_out')
+    scan_risks(db)
+    db.add_all([Alert(alert_type=kind, severity='medium', unit_id=1, rental_id=1, message='x', status='open')
+                for kind in ('damage', 'service_due')])
+    db.commit()
+    scan_risks(db)
+    assert set(statuses(db).values()) == {'open'}
+    db.commit()
+    begin_write_transaction(db)
+    db.get(Rental, 1).status = 'returned'
+    resolve_finished_rentals(db)
+    assert statuses(db) == {'overdue': 'resolved', 'damage': 'open', 'service_due': 'open'}
+    db.rollback()  # closing belongs to the caller's transaction
+    assert set(statuses(db).values()) == {'open'}

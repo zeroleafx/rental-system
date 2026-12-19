@@ -173,9 +173,11 @@ function UnitList({ identity }) {
     });
   }
   return <>
-    <a className="booking-link" href="#admin">← 管理概覽</a>
     <div className="booking-heading"><h1>實體器材管理</h1>
-      <button className="booking-secondary" disabled={state.loading || busy} onClick={() => { refreshUnits(); refreshCatalog(); }}>重新整理</button>
+      <div className="booking-heading-actions">
+        <a className="booking-secondary booking-back" href="#admin">← 管理概覽</a>
+        <button className="booking-secondary" disabled={state.loading || busy} onClick={() => { refreshUnits(); refreshCatalog(); }}>重新整理</button>
+      </div>
     </div>
     <p className="booking-muted">每筆為一件實體器材。可供分配不代表任意時段均可出租，實際占用由租借紀錄決定。</p>
     <form className="booking-card admin-filters" onSubmit={event => {
@@ -251,10 +253,11 @@ export function InspectionRetryNotice({ retryable, onRetry }) {
 }
 
 const initialInspection = { inspection_result: '', damage_level: '', rental_id: '', notes: '', usage_days_since_service: '' };
-// `heading` embeds the detail in another page: no back link, page title or unit facts.
-export function UnitDetail({ unitId, identity, inspectionOnly = false, heading = null, onRecorded }) {
+// State and guarded writes for one unit, shared by this page and the risk workspace.
+export function useUnitDetail(unitId, identity, onRecorded) {
   const [params, setParams] = useState({ offset: 0, revision: 0 });
   const [state, setState] = useState({ loading: true });
+  const [recent, setRecent] = useState([]);
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
   const [target, setTarget] = useState('');
@@ -271,7 +274,9 @@ export function UnitDetail({ unitId, identity, inspectionOnly = false, heading =
       getEquipmentUnit(unitId, { signal: controller.signal }),
       listInspections(unitId, { offset: params.offset, signal: controller.signal }),
     ]).then(([unit, history]) => {
-      if (!controller.signal.aborted) setState({ unit, history });
+      if (controller.signal.aborted) return;
+      if (params.offset === 0) setRecent(history);
+      setState({ unit, history });
     }).catch(error => {
       if (!controller.signal.aborted) {
         setState({ error });
@@ -333,18 +338,134 @@ export function UnitDetail({ unitId, identity, inspectionOnly = false, heading =
   function updateField(name, value) {
     setFields(old => ({ ...old, [name]: value }));
   }
+  return { state, unit, recent, params, feedback, busy, target, setTarget, statusConfirm, setStatusConfirm,
+    releaseConfirm, setReleaseConfirm, fields, setFields, updateField, allowed, blocked, usable,
+    retryRequired, retryable, releaseCandidate, load, submit };
+}
+
+export function UnitNotices({ detail: d, identity }) {
   return <>
-    {!heading && <a className="booking-link" href={inspectionOnly ? "#admin/risks/inspection" : "#admin/units"}>
-      {inspectionOnly ? "← 選擇其他器材" : "← 返回實體器材管理"}
-    </a>}
-    <div className="booking-heading">{heading ?? <h1>{inspectionOnly ? "損耗檢查" : "器材詳情與維護檢查"}</h1>}
-      <button className="booking-secondary" disabled={busy || state.loading} onClick={() => load()}>重新查詢</button>
+    <PermissionNotice identity={identity} allowed={d.allowed} />
+    {d.retryRequired && <InspectionRetryNotice retryable={d.retryable} onRetry={e => d.submit(e, 'retry')} />}
+    {d.blocked && !d.retryRequired && <p className="booking-error" role="alert">此器材有處理中或結果不明的寫入，請重新查詢核對，不要重送。</p>}
+  </>;
+}
+
+export function UnitStatusMessages({ detail: d }) {
+  return <>
+    {d.state.loading && <p role="status">正在查詢器材及檢查紀錄…</p>}
+    <ErrorText error={d.state.error} />
+    <Feedback value={d.feedback} />
+  </>;
+}
+
+export function StartMaintenanceForm({ detail: d }) {
+  return <form onSubmit={e => d.submit(e, 'status')}>
+    <label className="booking-confirm"><input type="checkbox" checked={d.statusConfirm} disabled={!d.usable} onChange={e => {
+      d.setTarget(e.target.checked ? 'maintenance' : ''); d.setStatusConfirm(e.target.checked);
+    }} />我要把這台器材改為維護中，維護期間不能出租。</label>
+    <button className="booking-secondary" disabled={!d.usable || !d.statusConfirm} type="submit">開始維護</button>
+  </form>;
+}
+
+function StatusForm({ detail: d }) {
+  const { unit, target, usable } = d;
+  return <section className="booking-card">
+    <h2>變更實體器材狀態</h2>
+    {unit.unit_status === 'retired' ? <p>已退役，不可重新啟用。</p> : <form onSubmit={e => d.submit(e, 'status')}>
+      <label className="unit-field">目標狀態<select value={target} disabled={!usable} onChange={e => {
+        d.setTarget(e.target.value); d.setStatusConfirm(false);
+      }}>
+        <option value="">請選擇</option>
+        {statusChoices(unit.unit_status).map(value => <option key={value} value={value}>{unitStatusLabel(value)}</option>)}
+      </select></label>
+      {target === 'retired' && <p className="booking-error">退役為不可逆操作，器材不能再次啟用。</p>}
+      {unit.unit_status === 'maintenance' && <p className="booking-muted">維護轉為可供分配必須使用下方恢復出租流程，不可直接變更狀態。</p>}
+      <label className="booking-confirm"><input type="checkbox" checked={d.statusConfirm} disabled={!usable || !target} onChange={e => d.setStatusConfirm(e.target.checked)} />
+        我已確認要變更此器材狀態。</label>
+      <button className={target === 'retired' ? 'booking-danger' : 'booking-secondary'} disabled={!usable || !target || !d.statusConfirm} type="submit">確認變更</button>
+    </form>}
+  </section>;
+}
+
+export function InspectionForm({ detail: d, title = '建立維護檢查', primary = false }) {
+  const { fields, usable, updateField } = d;
+  return <section className="booking-card">
+    <h2>{title}</h2>
+    <form onSubmit={e => d.submit(e, 'inspection')}>
+      <div className="unit-grid">
+        <label className="unit-field">檢查結果<select value={fields.inspection_result} disabled={!usable} onChange={e => {
+          const value = e.target.value;
+          d.setFields(old => ({ ...old, inspection_result: value, damage_level: value === 'passed' && Number(old.damage_level) > 1 ? '' : old.damage_level }));
+        }}><option value="">請選擇</option><option value="passed">通過</option><option value="failed">未通過</option></select></label>
+        <label className="unit-field">損壞程度<select value={fields.damage_level} disabled={!usable} onChange={e => updateField('damage_level', e.target.value)}>
+          <option value="">請選擇</option><option value="0">0 — 無損壞</option><option value="1">1 — 輕微</option>
+          <option value="2" disabled={fields.inspection_result === 'passed'}>2 — 中度</option>
+          <option value="3" disabled={fields.inspection_result === 'passed'}>3 — 嚴重</option>
+        </select></label>
+        <label className="unit-field">租借 ID（選填）<input inputMode="numeric" value={fields.rental_id} disabled={!usable} onChange={e => updateField('rental_id', e.target.value)} /></label>
+        <label className="unit-field">上次保養後使用天數（選填）<input inputMode="numeric" value={fields.usage_days_since_service} disabled={!usable} onChange={e => updateField('usage_days_since_service', e.target.value)} /></label>
+      </div>
+      <label className="unit-field">備註（選填）<textarea maxLength={2000} rows={3} value={fields.notes} disabled={!usable} onChange={e => updateField('notes', e.target.value)} /></label>
+      <button className={primary ? 'primary' : 'booking-secondary'} type="submit" disabled={!usable || !fields.inspection_result || fields.damage_level === ''}>儲存檢查結果</button>
+    </form>
+  </section>;
+}
+
+export function ReleaseForm({ detail: d, title = '恢復出租', primary = false }) {
+  const { params, releaseCandidate, usable } = d;
+  return <section className="booking-card">
+    <h2>{title}</h2>
+    {params.offset !== 0 ? <p>請返回最新檢查頁面確認結果。</p>
+      : !releaseCandidate ? <p>尚未取得有效週期且通過的最新檢查紀錄，不能提出恢復出租。</p>
+        : <p>最新檢查通過。</p>}
+    <form onSubmit={e => d.submit(e, 'release')}>
+      <label className="booking-confirm"><input type="checkbox" checked={d.releaseConfirm} disabled={!usable || !releaseCandidate} onChange={e => d.setReleaseConfirm(e.target.checked)} />
+        我已確認器材符合恢復出租條件，並交由後端驗證。</label>
+      <button className={primary ? 'primary' : 'booking-secondary'} type="submit" disabled={!usable || !releaseCandidate || !d.releaseConfirm}>確認恢復出租</button>
+    </form>
+  </section>;
+}
+
+export function InspectionHistory({ detail: d }) {
+  const { state, params, busy } = d;
+  return <section className="booking-card">
+    <h2>檢查歷史</h2>
+    {!state.history.length && <p>此頁沒有檢查紀錄。</p>}
+    {state.history.map((row, index) => <article className="booking-item" key={row.inspection_id}>
+      <h3>檢查 #{row.inspection_id} {params.offset === 0 && index === 0 && <span className="booking-status">最新</span>}</h3>
+      <dl className="booking-facts">
+        <div><dt>檢查結果</dt><dd>{row.inspection_result === 'passed' ? '通過' : '未通過'}</dd></div>
+        <div><dt>損壞程度</dt><dd>{row.damage_level}</dd></div>
+        <div><dt>維護週期</dt><dd>{row.maintenance_cycle ?? '未提供'}</dd></div>
+        <div><dt>檢查時間</dt><dd>{formatTaipeiTime(row.inspected_at)}</dd></div>
+        <div><dt>檢查人 ID</dt><dd>{row.inspector_id}</dd></div>
+        <div><dt>租借 ID</dt><dd>{row.rental_id ?? '未提供'}</dd></div>
+        <div><dt>保養後使用天數</dt><dd>{row.usage_days_since_service ?? '未提供'}</dd></div>
+      </dl>
+      {row.notes && <p className="unit-notes">{row.notes}</p>}
+    </article>)}
+    <nav className="booking-actions" aria-label="檢查歷史分頁">
+      <button className="booking-secondary" disabled={busy || !params.offset} onClick={() => d.load(Math.max(0, params.offset - PAGE_SIZE))}>上一頁</button>
+      <span>第 {Math.floor(params.offset / PAGE_SIZE) + 1} 頁</span>
+      <button className="booking-secondary" disabled={busy || state.history.length < PAGE_SIZE} onClick={() => d.load(params.offset + PAGE_SIZE)}>下一頁</button>
+    </nav>
+  </section>;
+}
+
+function UnitDetail({ unitId, identity }) {
+  const d = useUnitDetail(unitId, identity);
+  const unit = d.unit;
+  return <>
+    <div className="booking-heading"><h1>器材詳情與維護檢查</h1>
+      <div className="booking-heading-actions">
+        <a className="booking-secondary booking-back" href="#admin/units">← 返回實體器材管理</a>
+        <button className="booking-secondary" disabled={d.busy || d.state.loading} onClick={() => d.load()}>重新查詢</button>
+      </div>
     </div>
-    {state.loading && <p role="status">正在查詢器材及檢查紀錄…</p>}
-    <ErrorText error={state.error} />
-    <Feedback value={feedback} />
+    <UnitStatusMessages detail={d} />
     {unit && <>
-      {!heading && <section className="booking-card">
+      <section className="booking-card">
         <h2>{unit.asset_tag}</h2>
         <dl className="booking-facts">
           <div><dt>實體器材 ID</dt><dd>{unit.unit_id}</dd></div>
@@ -354,86 +475,14 @@ export function UnitDetail({ unitId, identity, inspectionOnly = false, heading =
           <div><dt>本次維護開始（UTC+8）</dt><dd>{unit.maintenance_started_at === null && unit.unit_status !== 'maintenance' ? '目前無維護' : formatTaipeiSeconds(unit.maintenance_started_at)}</dd></div>
         </dl>
         <p className="booking-muted">目前 API 未提供器材的維護開始時間或當前維護週期。檢查週期是否合法由後端最終判斷。</p>
-      </section>}
-      <PermissionNotice identity={identity} allowed={allowed} />
-      {retryRequired && <InspectionRetryNotice retryable={retryable} onRetry={e => submit(e, 'retry')} />}
-      {blocked && !retryRequired && <p className="booking-error" role="alert">此器材有處理中或結果不明的寫入，請重新查詢核對，不要重送。</p>}
-      {!inspectionOnly && <section className="booking-card">
-        <h2>變更實體器材狀態</h2>
-        {unit.unit_status === 'retired' ? <p>已退役，不可重新啟用。</p> : <form onSubmit={e => submit(e, 'status')}>
-          <label className="unit-field">目標狀態<select value={target} disabled={!usable} onChange={e => {
-            setTarget(e.target.value); setStatusConfirm(false);
-          }}>
-            <option value="">請選擇</option>
-            {statusChoices(unit.unit_status).map(value => <option key={value} value={value}>{unitStatusLabel(value)}</option>)}
-          </select></label>
-          {target === 'retired' && <p className="booking-error">退役為不可逆操作，器材不能再次啟用。</p>}
-          {unit.unit_status === 'maintenance' && <p className="booking-muted">維護轉為可供分配必須使用下方恢復出租流程，不可直接變更狀態。</p>}
-          <label className="booking-confirm"><input type="checkbox" checked={statusConfirm} disabled={!usable || !target} onChange={e => setStatusConfirm(e.target.checked)} />
-            我已確認要變更此器材狀態。</label>
-          <button className={target === 'retired' ? 'booking-danger' : 'booking-secondary'} disabled={!usable || !target || !statusConfirm} type="submit">確認變更</button>
-        </form>}
-      </section>}
-      {inspectionOnly && unit.unit_status !== 'maintenance' && <p className="booking-muted">
-        僅在維護中的器材可新增檢查。<a className="booking-link" href={`#admin/units/${unit.unit_id}`}>前往實體器材詳情</a>
-      </p>}
-      {unit.unit_status === 'maintenance' && <>
-        <section className="booking-card">
-          <h2>{heading ? "檢查內容" : inspectionOnly ? "新增器材檢查紀錄" : "建立維護檢查"}</h2>
-          <p className="booking-muted">檢查人、檢查時間及本次週期由後端填寫。可選填對應已歸還的租借 ID。</p>
-          <form onSubmit={e => submit(e, 'inspection')}>
-            <div className="unit-grid">
-              <label className="unit-field">檢查結果<select value={fields.inspection_result} disabled={!usable} onChange={e => {
-                const value = e.target.value;
-                setFields(old => ({ ...old, inspection_result: value, damage_level: value === 'passed' && Number(old.damage_level) > 1 ? '' : old.damage_level }));
-              }}><option value="">請選擇</option><option value="passed">通過</option><option value="failed">未通過</option></select></label>
-              <label className="unit-field">損壞程度<select value={fields.damage_level} disabled={!usable} onChange={e => updateField('damage_level', e.target.value)}>
-                <option value="">請選擇</option><option value="0">0 — 無損壞</option><option value="1">1 — 輕微</option>
-                <option value="2" disabled={fields.inspection_result === 'passed'}>2 — 中度</option>
-                <option value="3" disabled={fields.inspection_result === 'passed'}>3 — 嚴重</option>
-              </select></label>
-              <label className="unit-field">租借 ID（選填）<input inputMode="numeric" value={fields.rental_id} disabled={!usable} onChange={e => updateField('rental_id', e.target.value)} /></label>
-              <label className="unit-field">上次保養後使用天數（選填）<input inputMode="numeric" value={fields.usage_days_since_service} disabled={!usable} onChange={e => updateField('usage_days_since_service', e.target.value)} /></label>
-            </div>
-            <label className="unit-field">備註（選填）<textarea maxLength={2000} rows={3} value={fields.notes} disabled={!usable} onChange={e => updateField('notes', e.target.value)} /></label>
-            <button className="booking-secondary" type="submit" disabled={!usable || !fields.inspection_result || fields.damage_level === ''}>儲存檢查結果</button>
-          </form>
-        </section>
-        {!inspectionOnly && <section className="booking-card">
-          <h2>恢復出租</h2>
-          {params.offset !== 0 ? <p>請返回最新檢查頁面確認結果。</p>
-            : !releaseCandidate ? <p>尚未取得有效週期且通過的最新檢查紀錄，不能提出恢復出租。</p>
-              : <p>最新檢查通過。是否屬於本次維護週期、是否有未歸還租借等條件，仍需後端驗證。</p>}
-          <form onSubmit={e => submit(e, 'release')}>
-            <label className="booking-confirm"><input type="checkbox" checked={releaseConfirm} disabled={!usable || !releaseCandidate} onChange={e => setReleaseConfirm(e.target.checked)} />
-              我已確認器材符合恢復出租條件，並交由後端驗證。</label>
-            <button className="booking-secondary" type="submit" disabled={!usable || !releaseCandidate || !releaseConfirm}>確認恢復出租</button>
-          </form>
-        </section>}
-      </>}
-      <section className="booking-card">
-        <h2>檢查歷史</h2>
-        <p className="booking-muted">依時間由新到舊排列，包含舊維護週期；不能選取舊紀錄替代最新檢查。</p>
-        {!state.history.length && <p>此頁沒有檢查紀錄。</p>}
-        {state.history.map((row, index) => <article className="booking-item" key={row.inspection_id}>
-          <h3>檢查 #{row.inspection_id} {params.offset === 0 && index === 0 && <span className="booking-status">最新</span>}</h3>
-          <dl className="booking-facts">
-            <div><dt>檢查結果</dt><dd>{row.inspection_result === 'passed' ? '通過' : '未通過'}</dd></div>
-            <div><dt>損壞程度</dt><dd>{row.damage_level}</dd></div>
-            <div><dt>維護週期</dt><dd>{row.maintenance_cycle ?? '未提供'}</dd></div>
-            <div><dt>檢查時間</dt><dd>{formatTaipeiTime(row.inspected_at)}</dd></div>
-            <div><dt>檢查人 ID</dt><dd>{row.inspector_id}</dd></div>
-            <div><dt>租借 ID</dt><dd>{row.rental_id ?? '未提供'}</dd></div>
-            <div><dt>保養後使用天數</dt><dd>{row.usage_days_since_service ?? '未提供'}</dd></div>
-          </dl>
-          {row.notes && <p className="unit-notes">{row.notes}</p>}
-        </article>)}
-        <nav className="booking-actions" aria-label="檢查歷史分頁">
-          <button className="booking-secondary" disabled={busy || !params.offset} onClick={() => load(Math.max(0, params.offset - PAGE_SIZE))}>上一頁</button>
-          <span>第 {Math.floor(params.offset / PAGE_SIZE) + 1} 頁</span>
-          <button className="booking-secondary" disabled={busy || state.history.length < PAGE_SIZE} onClick={() => load(params.offset + PAGE_SIZE)}>下一頁</button>
-        </nav>
       </section>
+      <UnitNotices detail={d} identity={identity} />
+      <StatusForm detail={d} />
+      {unit.unit_status === 'maintenance' && <>
+        <InspectionForm detail={d} />
+        <ReleaseForm detail={d} />
+      </>}
+      <InspectionHistory detail={d} />
     </>}
   </>;
 }

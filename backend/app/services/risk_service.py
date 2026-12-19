@@ -26,7 +26,7 @@ def unresolved_alerts():
 def list_alerts(db: Session, *, limit: int, cursor: int | None,
                 status: AlertStatus | None, alert_type: AlertType | None,
                 severity: AlertSeverityFilter | None = None,
-                unresolved: bool = False) -> AlertPage:
+                unresolved: bool = False, unit_id: int | None = None) -> AlertPage:
     query = select(Alert)
     if unresolved:
         query = query.where(unresolved_alerts())
@@ -34,6 +34,8 @@ def list_alerts(db: Session, *, limit: int, cursor: int | None,
         query = query.where(Alert.status == status)
     if alert_type is not None:
         query = query.where(Alert.alert_type == alert_type)
+    if unit_id is not None:
+        query = query.where(Alert.unit_id == unit_id)
     if severity is not None:
         query = query.where(Alert.severity == severity)
     total = db.scalar(query.with_only_columns(func.count(Alert.alert_id))) if unresolved else None

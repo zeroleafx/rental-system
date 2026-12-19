@@ -48,9 +48,10 @@ router = APIRouter(prefix='/api/v1/alerts', tags=['risks'], route_class=RisksRou
 def get_alerts(db: Session = Depends(get_db), limit: int = Query(50, ge=1, le=100),
                cursor: int | None = Query(None, ge=1, le=2**63-1),
                status: AlertStatus | None = None, alert_type: AlertType | None = None,
-               severity: AlertSeverityFilter | None = None, unresolved: bool = False):
+               severity: AlertSeverityFilter | None = None, unresolved: bool = False,
+               unit_id: int | None = Query(None, ge=1, le=2**63-1)):
     return list_alerts(db, limit=limit, cursor=cursor, status=status, alert_type=alert_type,
-                       severity=severity, unresolved=unresolved)
+                       severity=severity, unresolved=unresolved, unit_id=unit_id)
 
 
 @router.patch('/{alert_id}', response_model=AlertRead,

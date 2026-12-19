@@ -33,6 +33,12 @@ def put_equipment_policy(
     return service.put_equipment_policy(db, equipment_id, data, identity)
 
 
+@router.delete("/equipment-maintenance-policies/{equipment_id}", response_model=EquipmentPolicyRead,
+               dependencies=[Depends(require_permission("manage_risks"))])
+def delete_equipment_policy(equipment_id: int = Path(ge=1, le=2**63 - 1), db: Session = Depends(get_db)):
+    return service.delete_equipment_policy(db, equipment_id)
+
+
 @router.put("/maintenance-policies/{category}", response_model=PolicyRead)
 def put_policy(data: PolicyWrite,
                category: str = Path(min_length=1, max_length=100),
