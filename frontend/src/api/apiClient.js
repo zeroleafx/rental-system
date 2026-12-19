@@ -1,10 +1,11 @@
 export class ApiError extends Error {
-  constructor(code, { status = 0, uncertain = false } = {}) {
+  constructor(code, { status = 0, uncertain = false, detail } = {}) {
     super(code);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
     this.uncertain = uncertain;
+    this.detail = typeof detail === 'string' ? detail : undefined;
   }
 }
 
@@ -64,7 +65,8 @@ export async function requestJson(path, {
       const code = typeof data?.error_code === 'string' ? data.error_code : 'http_error';
       // Only known pre-write/rollback outcomes may be treated as definite rejection.
       const rejected = knownRejections.get(response.status)?.has(code);
-      throw new ApiError(code, { status: response.status, uncertain: writing && !rejected });
+      throw new ApiError(code, { status: response.status, uncertain: writing && !rejected,
+        detail: typeof data?.message === 'string' ? data.message.slice(0, 300) : undefined });
     }
     return data;
   } catch (error) {

@@ -17,7 +17,8 @@ export function ManagementEntries({ access }) {
     {access.accounts && <a className="primary" href="#admin/accounts">帳號管理</a>}
     {access.permissions && <a className="primary" href="#account/permissions">管理員權限</a>}
     {access.risks && <a className="primary" href="#admin/risks">進入風險管理</a>}
-    {!access.adminBookings && !access.units && !access.permissions && !access.risks && !access.accounts
+    {access.support && <a className="primary" href="#admin/support">客服對話</a>}
+    {!access.adminBookings && !access.units && !access.permissions && !access.risks && !access.accounts && !access.support
       && <span role="status">目前尚未獲授權使用管理功能，請聯絡系統擁有者。</span>}
   </p>;
 }

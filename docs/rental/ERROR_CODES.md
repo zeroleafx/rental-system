@@ -61,6 +61,8 @@ SQLite Session 驗證依登入狀態、帳號啟用與服務狀態回傳 401、4
 | `booking_not_cancelable` | 目前的訂單狀態不允許取消 | `rental_service.py` |
 | `booking_not_checkoutable` | 只有已確認的訂單才能借出器材 | `rental_service.py` |
 | `booking_not_confirmable` | 目前訂單狀態不允許確認付款 | `payment_confirmation_service.py` |
+| `booking_not_payable` | 目前訂單狀態不允許付款 | `mock_payment_service.py` |
+| `booking_not_reviewable` | 只有取消申請中的訂單可以審核 | `rental_service.py` |
 | `booking_not_returnable` | 目前訂單狀態不允許執行一般歸還流程 | `rental_service.py` |
 | `booking_payment_not_verified` | 訂單尚未完成有效付款確認 | `rental_service.py` |
 | `booking_payment_requires_review` | 此訂單存在其他需要核對的付款紀錄；訂單存在其他需要核對的付款紀錄 | `payment_confirmation_service.py`, `rental_service.py` |
@@ -89,6 +91,7 @@ SQLite Session 驗證依登入狀態、帳號啟用與服務狀態回傳 401、4
 | `invalid_maintenance_time` | 維護開始時間不得晚於目前時間 | `maintenance_service.py` |
 | `invalid_rental_status` | 租借項目狀態異常，無法取消；租借項目狀態異常，無法申請取消；租借項目狀態異常，無法確認付款；訂單內有器材不符合借出條件；訂單內有器材尚未借出或狀態異常 | `payment_confirmation_service.py`, `rental_service.py` |
 | `maintenance_cycle_overflow` | 器材維護週期已達系統上限 | `maintenance_service.py` |
+| `payment_amount_invalid` | 訂單金額無法使用線上付款（綠界金額須大於 0） | `ecpay_payment_service.py` |
 | `payment_amount_mismatch` | 付款金額與訂單金額不一致 | `payment_confirmation_service.py` |
 | `payment_confirmation_conflict` | 付款確認時發生資料衝突 | `payment_confirmation_service.py` |
 | `payment_deadline_passed` | 付款期限已過，必須先進行金流核對 | `payment_confirmation_service.py` |
@@ -97,6 +100,7 @@ SQLite Session 驗證依登入狀態、帳號啟用與服務狀態回傳 401、4
 | `payment_trade_no_mismatch` | 金流交易編號與既有紀錄不一致 | `payment_confirmation_service.py` |
 | `rental_not_returned` | 只有已歸還的租借紀錄才能建立歸還檢查 | `inspection_service.py` |
 | `rental_not_started` | 尚未到達租借開始時間 | `rental_service.py` |
+| `refund_unavailable` | 此付款方式尚不支援自動退款，請人工處理 | `rental_service.py` |
 | `rental_period_ended` | 租借時段已經結束 | `payment_confirmation_service.py`, `rental_service.py` |
 | `reserved_unit_conflict` | 器材與其他有效租借紀錄發生衝突；訂單器材與其他租借紀錄發生衝突 | `payment_confirmation_service.py`, `rental_service.py` |
 | `reserved_unit_not_found` | 找不到訂單分配的實體器材；訂單分配的實體器材不存在 | `payment_confirmation_service.py`, `rental_service.py` |
@@ -128,6 +132,16 @@ SQLite Session 驗證依登入狀態、帳號啟用與服務狀態回傳 401、4
 | error_code | 程式訊息（亦說明觸發原因） | 來源 |
 |---|---|---|
 | `authentication_unavailable` | 身分驗證服務目前無法使用 | `dependencies.py` |
+| `refund_failed` | 綠界拒絕退款，訂單回到取消申請中 | `rental_service.py` |
+| `refund_uncertain` | 無法確認綠界退款結果（503），訂單維持退款處理中，可再次核准重試 | `rental_service.py` |
+| `support_not_open` | 顧客目前沒有進行中的真人客服對話 | `support_service.py` |
+| `support_closed` | 客服對話已結束，不能再回覆 | `support_service.py` |
+| `support_not_found` | 找不到客服對話（404） | `support_service.py` |
+| `support_conversation_full` | 對話訊息已達 300 則上限 | `support_service.py` |
+| `support_conflict` | 同時開啟客服對話等寫入衝突 | `support_service.py` |
+| `payment_not_in_progress` | 這筆預約沒有進行中的綠界付款可放棄 | `ecpay_payment_service.py` |
+| `payment_query_unavailable` | 暫時無法向綠界查詢付款結果 | `ecpay_payment_service.py` |
+| `payment_unavailable` | 目前未啟用付款服務（`RENTAL_PAYMENT_MODE` 不是 `mock`） | `mock_payment_service.py` |
 
 ## 3. 各流程前端處理
 

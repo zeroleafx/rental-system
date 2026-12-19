@@ -8,6 +8,8 @@
   margin-bottom: 36px;
   scroll-margin-top: 24px;
 }
+/* 設定首頁門市連結和跳到門市資訊時的間距。
+  捲動到該區塊時，標題上方會保留空間。 */
 
 .rental-information-grid,
 .rental-period-fields {
@@ -31,6 +33,8 @@
   margin: 0 0 14px;
   font-size: 17px;
 }
+/* 門市資訊與租借表單共用兩欄網格和卡片外框。
+  卡片內的留白會隨視窗寬度調整。 */
 
 .store-details {
   display: grid;
@@ -59,6 +63,8 @@
 .rental-notes li + li {
   margin-top: 10px;
 }
+/* 聯絡資訊用左右欄對照項目和內容，租借須知用條列顯示。
+  相鄰的須知留出間距，方便逐條閱讀。 */
 
 .equipment-availability {
   margin-top: 24px;
@@ -80,6 +86,8 @@
 .rental-stock dd {
   font-weight: 600;
 }
+/* 租借區與其他器材詳情保留間距，庫存資訊集中在淺色區塊。
+  欄位放不下時會換行，數字則加粗以便辨識。 */
 
 .rental-period-endpoint {
   min-width: 0;
@@ -115,6 +123,8 @@
   font-size: 16px;
   font-weight: 400;
 }
+/* 起訖欄位各自有日期和時間，表單控制項使用一致的邊框和字體。
+  設定最小高度以便點選，也讓同一列的欄位對齊。 */
 
 .rental-period-form button {
   margin-top: 16px;
@@ -130,6 +140,8 @@
 .rental-period-error {
   color: #902f24;
 }
+/* 確認或查詢的按鈕和時間輸入欄位之間保留距離。
+  表單錯誤用深紅色顯示，方便在欄位下方找到。 */
 
 .rental-estimate {
   margin-bottom: 8px;
@@ -144,6 +156,8 @@
   color: #58695e;
   font-size: 13px;
 }
+/* 這組樣式提供租金試算數字和說明的字級與間距。
+  較大的金額字體用來讓使用者先看到重要的數字。 */
 
 @media (max-width: 650px) {
   .rental-information-grid,
@@ -151,6 +165,8 @@
     grid-template-columns: 1fr;
   }
 }
+/* 手機寬度較窄時，門市資訊和租借欄位改成單欄。
+  欄位依序向下排列，讓日期選擇器和文字有足夠空間。 */
 
 .rental-fieldset {
   border: 0;

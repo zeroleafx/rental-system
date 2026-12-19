@@ -17,6 +17,7 @@ export function routeAccess(session) {
     accounts: session?.mode === 'local' && can('view_users'),
     units: can('view_products_inventory'),
     risks: !!identity && hasRiskPermission(session),
+    support: can('handle_support'),
     permissions: !!identity && identity.role === 'Owner' && session.mode === 'local',
   };
 }
@@ -28,6 +29,7 @@ export function requiredAccess(hash) {
   if (hash === '#admin/accounts') return 'accounts';
   if (hash === '#admin/units' || hash.startsWith('#admin/units/')) return 'units';
   if (hash === '#admin/risks' || hash.startsWith('#admin/risks/')) return 'risks';
+  if (hash === '#admin/support' || hash.startsWith('#admin/support/')) return 'support';
   if (hash === '#admin' || hash.startsWith('#admin/')) return 'overview';
   return null;
 }

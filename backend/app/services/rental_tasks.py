@@ -27,5 +27,5 @@ def today_rental_task_time(task: TodayTask, day_start: datetime):
         scheduled_at < day_end,
     )
     if task == "pickup":
-        query = query.where(Booking.status == "confirmed")
+        query = query.where(Booking.status.in_(("confirmed", "cancel_rejected")))
     return query.correlate(Booking).scalar_subquery()

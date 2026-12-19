@@ -62,7 +62,7 @@ export async function listBookingEvents(value, { limit = PAGE_SIZE, offset = 0, 
 // A successful GET is not proof of write permission. The trusted session
 // adapter supplies this normalized capability snapshot.
 export function hasRentalPermission(identity, permission) {
-  if (!['checkout_rentals', 'return_rentals'].includes(permission)) return false;
+  if (!['checkout_rentals', 'return_rentals', 'cancel_rentals'].includes(permission)) return false;
   if (identity?.is_active !== true) return false;
   if (identity.role === 'Owner') return true;
   return identity.role === 'Admin' && Array.isArray(identity.permissions)
@@ -70,8 +70,11 @@ export function hasRentalPermission(identity, permission) {
 }
 
 // These are presentation hints, not payment/time/availability authorization.
+// A rejected cancellation keeps the booking, so it is handed over like a confirmed one.
+const HANDOVER_STATUSES = ['confirmed', 'cancel_rejected'];
+
 export function rentalOperation(booking) {
-  if (booking?.status !== 'confirmed' || !booking.rentals?.length) return null;
+  if (!HANDOVER_STATUSES.includes(booking?.status) || !booking.rentals?.length) return null;
   if (booking.rentals.every(row => row.status === 'confirmed' && row.unit_status === 'available')) return 'checkout';
   if (booking.rentals.every(row => row.status === 'checked_out')) return 'return';
   return null;
@@ -99,8 +102,8 @@ export async function performRentalOperation(value, operation, identity) {
   pending.add(id);
   try {
     const row = await requestJson(`${path}/${id}/${operation}`, { method: 'POST' });
-    const expected = operation === 'checkout' ? ['confirmed', 'checked_out'] : ['completed', 'returned'];
-    if (!validDetail(row, id) || row.status !== expected[0] || !row.rentals.length
+    const expected = operation === 'checkout' ? [HANDOVER_STATUSES, 'checked_out'] : [['completed'], 'returned'];
+    if (!validDetail(row, id) || !expected[0].includes(row.status) || !row.rentals.length
       || !row.rentals.every(rental => rental.status === expected[1])) {
       throw new ApiError('invalid_response', { uncertain: true });
     }
@@ -117,7 +120,46 @@ export async function performRentalOperation(value, operation, identity) {
   }
 }
 
+// refunding: an ECPay refund whose outcome was unknown; approving again retries it.
+export const cancellationReviewable = booking => ['cancel_requested', 'refunding'].includes(booking?.status)
+  && booking.rentals?.length > 0 && booking.rentals.every(row => row.status === 'confirmed');
+
+const definiteReviewConflicts = new Set([
+  'booking_not_reviewable', 'booking_has_no_rentals', 'invalid_rental_status',
+  'booking_payment_requires_review', 'booking_payment_not_verified', 'invalid_booking_payment',
+  'refund_unavailable', 'refund_failed',
+]);
+
+export async function reviewCancellation(value, decision, identity) {
+  const id = parseBookingId(value);
+  if (!['approve', 'reject'].includes(decision)) throw new ApiError('invalid_operation');
+  if (!hasRentalPermission(identity, 'cancel_rentals')) throw new ApiError('permission_denied', { status: 403 });
+  if (adminWriteBlocked(id)) throw new ApiError('operation_blocked', { uncertain: true });
+  pending.add(id);
+  try {
+    const row = await requestJson(`${path}/${id}/cancellation`, { method: 'POST', body: { decision } });
+    const [status, rentalStatus] = decision === 'approve' ? ['canceled', 'canceled'] : ['cancel_rejected', 'confirmed'];
+    if (!validDetail(row, id) || row.status !== status || !row.rentals.length
+      || !row.rentals.every(rental => rental.status === rentalStatus)) {
+      throw new ApiError('invalid_response', { uncertain: true });
+    }
+    return row;
+  } catch (error) {
+    if (error instanceof ApiError && ((error.status === 404 && error.code === 'booking_not_found')
+      || (error.status === 409 && definiteReviewConflicts.has(error.code))
+      // The booking is left as refunding and approving again retries safely.
+      || (error.status === 503 && error.code === 'refund_uncertain'))) {
+      throw new ApiError(error.code, { status: error.status, detail: error.detail });
+    }
+    if (error?.uncertain) uncertain.add(id);
+    throw error;
+  } finally {
+    pending.delete(id);
+  }
+}
+
 export function adminBookingErrorMessage(error) {
+  if (error?.code === 'refund_failed' && error.detail) return error.detail;
   if (error?.uncertain) return '無法確認交接結果，請重新查詢明細與事件並交由管理員核對，勿重複送出。';
   const messages = {
     authentication_required: '請先登入有管理權限的帳號。',
@@ -147,6 +189,10 @@ export function adminBookingErrorMessage(error) {
     invalid_maintenance_cycle: '維護週期資料不正確。',
     invalid_maintenance_time: '維護時間資料不正確。',
     invalid_equipment_unit_status: '器材狀態不允許進入維護。',
+    booking_not_reviewable: '這筆訂單目前不是取消申請中，請重新查詢。',
+    refund_unavailable: '此付款方式尚不支援自動退款，請人工處理退款。',
+    refund_failed: '綠界拒絕退款，訂單維持取消申請中。',
+    refund_uncertain: '無法確認綠界退款結果，訂單維持退款處理中，請稍後再按一次核准重試。',
   };
   return Object.hasOwn(messages, error?.code) ? messages[error.code] : apiErrorMessage(error);
 }

@@ -17,6 +17,8 @@ from app.routers import (
     equipment_units,
     risks,
     maintenance_risks,
+    payments,
+    support,
 )
 
 
@@ -40,6 +42,8 @@ app = FastAPI(
 
 app.include_router(auth_session.router)
 app.include_router(equipment.router)
+# 把器材模組的路由掛到 FastAPI。
+# 前端查詢器材列表與詳情時，才會由這組路由接收請求。
 
 app.include_router(equipment_units.router)
 
@@ -52,6 +56,9 @@ app.include_router(admin_bookings.router)
 app.include_router(admin_overview.router)
 app.include_router(risks.router)
 app.include_router(maintenance_risks.router)
+app.include_router(payments.router)
+app.include_router(support.router)
+app.include_router(support.admin_router)
 
 
 @app.get("/api/health")

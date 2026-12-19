@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -92,6 +92,8 @@ class Product(TimestampMixin, Base):
 class Equipment(Base):
     __tablename__ = "equipment"
     __table_args__ = (CheckConstraint("daily_rate >= 0", name="ck_equipment_daily_rate"),)
+    # 用 equipment 表存放可展示的器材型號。
+    # 資料庫限制每日租金至少為 0，避免寫入負數租金。
 
     equipment_id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
@@ -99,6 +101,8 @@ class Equipment(Base):
     daily_rate: Mapped[int] = mapped_column(Integer)
     description: Mapped[str] = mapped_column(Text)
     is_listed: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # 這些欄位提供器材編號、名稱、分類、租金、介紹和上架狀態。
+    # 編號用來對應列表與詳情，is_listed 決定顧客的公開目錄是否顯示此器材。
 
 
     photo_content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
@@ -445,3 +449,36 @@ class EquipmentMaintenancePolicy(Base):
     usage_days: Mapped[int] = mapped_column(Integer)
     updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     updated_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class SupportConversation(Base):
+    """A customer's chat with human support, opened when the bot hands off."""
+    __tablename__ = "support_conversations"
+    __table_args__ = (
+        CheckConstraint("status IN ('waiting', 'active', 'closed')", name="ck_support_status"),
+        # One open conversation per customer.
+        Index("uq_support_open_per_user", "user_id", unique=True,
+              sqlite_where=text("status != 'closed'")),
+    )
+
+    conversation_id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="waiting", server_default="waiting")
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class SupportMessage(Base):
+    __tablename__ = "support_messages"
+    __table_args__ = (
+        CheckConstraint("sender IN ('customer', 'bot', 'agent', 'system')", name="ck_support_sender"),
+    )
+
+    message_id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("support_conversations.conversation_id", ondelete="CASCADE"), index=True)
+    sender: Mapped[str] = mapped_column(String(20))
+    body: Mapped[str] = mapped_column(Text)
+    agent_name: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime)

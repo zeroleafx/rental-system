@@ -54,6 +54,7 @@ export const PERMISSION_GROUPS = Object.freeze({
   view_products_inventory: ['manage_equipment', 'update_equipment'],
   view_risks: ['manage_risks'],
   view_logs: [],
+  handle_support: [],
 });
 const allGrants = Object.entries(PERMISSION_GROUPS).flatMap(([parent, children]) => [parent, ...children]);
 const validId = id => Number.isSafeInteger(id) && id > 0;

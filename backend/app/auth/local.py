@@ -136,6 +136,7 @@ PERMISSION_GROUPS = {
     "view_products_inventory": ("manage_equipment", "update_equipment"),
     "view_risks": ("manage_risks",),
     "view_logs": (),
+    "handle_support": (),
 }
 PERMISSION_KEYS = frozenset(PERMISSION_GROUPS) | frozenset(
     child for children in PERMISSION_GROUPS.values() for child in children

@@ -85,6 +85,8 @@ def test_invalid_equipment_ids_return_validation_error(client, equipment_id):
     assert response.status_code == 422
     assert set(response.json()) == {"error_code", "message", "details"}
     assert response.json()["error_code"] == "validation_error"
+# 用零、文字、小數字串與超出上限的器材編號測試查詢。
+# 每一種無效輸入都應回傳 422 和相同的三個錯誤欄位。
 
 
 @pytest.mark.security

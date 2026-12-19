@@ -8,6 +8,14 @@ services:
       WATCHFILES_FORCE_POLLING: "true"
       RENTAL_BROWSER_ORIGIN: "${RENTAL_BROWSER_ORIGIN:-http://127.0.0.1:5173}"
       AUTH_SECURE_COOKIE: "${AUTH_SECURE_COOKIE:-false}"
+      # Payment: ecpay (綠界) or mock. Defaults use ECPay's public stage test merchant.
+      RENTAL_PAYMENT_MODE: "${RENTAL_PAYMENT_MODE:-ecpay}"
+      ECPAY_ENV: "${ECPAY_ENV:-stage}"
+      ECPAY_MERCHANT_ID: "${ECPAY_MERCHANT_ID:-3002607}"
+      ECPAY_HASH_KEY: "${ECPAY_HASH_KEY:-pwFHCqoQZGmho4w6}"
+      ECPAY_HASH_IV: "${ECPAY_HASH_IV:-EkRm7iFT261dpevs}"
+      # Optional public URL (e.g. a tunnel) so ECPay can POST the server notification.
+      RENTAL_PUBLIC_BASE_URL: "${RENTAL_PUBLIC_BASE_URL:-}"
     volumes:
       - ./backend/app:/app/app
       - ./backend/alembic.ini:/app/alembic.ini

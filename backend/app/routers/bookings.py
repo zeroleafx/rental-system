@@ -34,7 +34,12 @@ from app.schemas.booking import (
     BookingRead,
     CustomerBookingSummary,
     BookingError,
+    ECPayCheckout,
+    MockPaymentRequest,
 )
+
+from app.services.mock_payment_service import pay_booking_mock
+from app.services import ecpay_payment_service
 
 from app.services.rental_service import (
     BookingServiceError,
@@ -235,6 +240,92 @@ def cancel_my_booking_endpoint(
 ):
 
     return cancel_my_booking(
+        db,
+        identity,
+        booking_id,
+    )
+
+
+# API 5：模擬付款（僅 RENTAL_PAYMENT_MODE=mock）
+
+@router.post(
+    "/{booking_id}/payments/mock",
+    response_model=BookingRead,
+    status_code=status.HTTP_200_OK,
+    summary="以模擬金流付款",
+)
+def pay_booking_mock_endpoint(
+    booking_id: BookingId,
+    payment: MockPaymentRequest,
+    identity: CustomerIdentity,
+    db: DatabaseSession,
+):
+
+    return pay_booking_mock(
+        db,
+        identity,
+        booking_id,
+        payment.outcome,
+    )
+
+
+# API 6：發起綠界信用卡付款（僅 RENTAL_PAYMENT_MODE=ecpay）
+
+@router.post(
+    "/{booking_id}/payments/ecpay",
+    response_model=ECPayCheckout,
+    status_code=status.HTTP_200_OK,
+    summary="發起綠界付款",
+)
+def start_ecpay_checkout_endpoint(
+    booking_id: BookingId,
+    identity: CustomerIdentity,
+    db: DatabaseSession,
+):
+
+    return ecpay_payment_service.start_checkout(
+        db,
+        identity,
+        booking_id,
+    )
+
+
+# API 7：向綠界查詢付款結果並更新訂單
+
+@router.post(
+    "/{booking_id}/payments/ecpay/refresh",
+    response_model=BookingRead,
+    status_code=status.HTTP_200_OK,
+    summary="查詢綠界付款結果",
+)
+def refresh_ecpay_payment_endpoint(
+    booking_id: BookingId,
+    identity: CustomerIdentity,
+    db: DatabaseSession,
+):
+
+    return ecpay_payment_service.refresh_payment(
+        db,
+        identity,
+        booking_id,
+    )
+
+
+# API 8：放棄進行中的綠界付款（例如不小心關掉付款頁），之後可重新付款或取消
+
+@router.post(
+    "/{booking_id}/payments/ecpay/abandon",
+    response_model=BookingRead,
+    status_code=status.HTTP_200_OK,
+    summary="放棄綠界付款",
+)
+def abandon_ecpay_payment_endpoint(
+    booking_id: BookingId,
+    identity: CustomerIdentity,
+    db: DatabaseSession,
+):
+
+    return ecpay_payment_service.abandon_checkout(
         db,
         identity,
         booking_id,

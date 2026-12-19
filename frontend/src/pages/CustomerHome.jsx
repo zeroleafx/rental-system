@@ -1,6 +1,8 @@
 import React from 'react';
 import heroCamera from './photos/sony-a7-iv.jpg';
 import StoreInformation from './StoreInformation.jsx';
+// 這裡引入首頁使用的 Sony A7 IV 照片和門市資訊元件。
+// 照片用在首頁主視覺，門市資訊則放在服務區下方。
 
 export default function CustomerHome({ onPending, accountLink }) {
   return <>
@@ -14,10 +16,14 @@ export default function CustomerHome({ onPending, accountLink }) {
           <a className="camera-hero-notes" href="#rental-information">查看門市資訊與租借須知</a>
         </div>
       </div>
+      {/* 首頁主要區塊讓訪客快速到器材列表，或定位到門市與租借資訊。
+        兩個連結用網址的井字號部分切換頁面或跳到段落。 */}
       <figure className="equipment-photo">
         <img src={heroCamera} alt="Sony A7 IV" fetchPriority="high" />
       </figure>
     </section>
+    {/* 首頁主視覺使用專案內的 Sony A7 IV 照片。
+      替代文字標出型號，並讓瀏覽器優先載入主要圖片。 */}
 
     <section id="services" className="services rental-services" aria-labelledby="rental-services-heading">
       <h2 id="rental-services-heading">租借服務</h2>
@@ -27,6 +33,8 @@ export default function CustomerHome({ onPending, accountLink }) {
           <p>可依名稱搜尋或依分類篩選，點開器材查看照片與租金。</p>
           <a className="service-link" href="#equipment">前往器材列表 <span aria-hidden="true">↗</span></a>
         </article>
+        {/* 器材目錄卡片說明列表能用名稱或分類查找。
+          卡片連結與首頁的「瀏覽器材」按鈕都會開同一份器材列表。 */}
         <article className="service-card">
           <h3>租借紀錄</h3>
           <p>查看預約進度和歸還紀錄。</p>
@@ -43,6 +51,8 @@ export default function CustomerHome({ onPending, accountLink }) {
     </section>
 
     <StoreInformation />
+    {/* StoreInformation 放在首頁服務區之後。
+      點擊上方門市資訊連結時，頁面就會捲到這個區塊。 */}
     <section className="journey rental-journey" aria-labelledby="rental-journey-heading">
       <h2 id="rental-journey-heading">租借流程</h2>
       <ol>
@@ -51,5 +61,7 @@ export default function CustomerHome({ onPending, accountLink }) {
         <li><span>確認預約<small>預約功能準備中</small></span></li>
       </ol>
     </section>
+    {/* 租借流程區用簡短步驟說明如何從看器材進到選時段。
+      讓第一次使用網站的人知道下一步要到哪裡操作。 */}
   </>;
 }

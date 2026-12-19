@@ -4,10 +4,14 @@ import { formatRate, useEquipment } from './equipmentData.js';
 import './equipment.css';
 
 const EMPTY_ITEMS = [];
+// 資料還沒回來時先用共用的空陣列。
+// 同一個預設陣列也讓下方的 useMemo 不會因每次渲染產生新陣列而重算。
 
 function searchText(value) {
   return value.normalize('NFKC').toLowerCase().replace(/[–—]/g, '-');
 }
+// searchText 先統一全形半形、英文字母大小寫和破折號。
+// 使用者的關鍵字和器材名稱都套用同樣規則，再做比對。
 
 export default function EquipmentListPage({ filters, onFiltersChange }) {
   const { result, retry } = useEquipment();
@@ -17,6 +21,8 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
       .sort((left, right) => left.localeCompare(right, 'zh-TW')),
     [items],
   );
+  // 從目前器材取出分類，去除重複後用台灣中文排序。
+  // 器材資料變動時才重新整理下拉選項。
   const terms = searchText(filters.query).trim().split(/\s+/).filter(Boolean);
   const filteredItems = items.filter(item => {
     const name = searchText(item.name);
@@ -24,6 +30,14 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
       terms.every(term => name.includes(term));
   });
   const hasFilters = Boolean(filters.category || terms.length);
+  const canCreateEquipment = hasEquipmentPermission(identity, 'manage_equipment');
+  const createDisclosure = useRef(null);
+  const createTrigger = useRef(null);
+
+  function refreshCatalog(equipment) {
+    if (equipment.is_listed && hasFilters) onFiltersChange({ query: '', category: '' });
+    retry();
+  }
 
   return (
     <section className="equipment-directory" aria-labelledby="equipment-heading">
@@ -31,7 +45,18 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
         <h1 id="equipment-heading">租借器材一覽</h1>
         <p>依器材名稱或分類瀏覽，查看每日租金基準與器材詳情，實際按小時計費。</p>
       </div>
+      {/* 列表開頭說明可用的搜尋方式和租金顯示的意義。
+        使用者可以先在這頁找器材，再進詳情頁查看內容。 */}
 
+      {canCreateEquipment && (
+        <details ref={createDisclosure} className="equipment-catalog-create">
+          <summary ref={createTrigger} className="primary">新增器材</summary>
+          <EquipmentCreateForm onCreated={refreshCatalog} onCancel={() => {
+            createDisclosure.current.open = false;
+            createTrigger.current.focus();
+          }} />
+        </details>
+      )}
 
       {items.length > 0 && (
         <div className="catalog-filters" role="search" aria-label="器材篩選">
@@ -54,11 +79,15 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
           )}
         </div>
       )}
+      {/* 只有清單有器材時才顯示名稱和分類篩選。
+        兩個欄位都由外層的 filters 保存，切回列表時可以沿用目前條件。 */}
       {items.length > 0 && (
         <p className="catalog-result-count" role="status">
           {hasFilters ? `找到 ${filteredItems.length} 項器材` : `共 ${items.length} 項上架器材`}
         </p>
       )}
+      {/* 有篩選時顯示符合條件的筆數，平常顯示全部上架筆數。
+        role="status" 讓結果數量變動時也能通知輔助閱讀工具。 */}
 
       {result.status === 'loading' && (
         <p className="equipment-directory-message" role="status">正在載入器材…</p>
@@ -75,6 +104,8 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
       {items.length > 0 && filteredItems.length === 0 && (
         <p className="equipment-directory-message">找不到符合條件的器材。</p>
       )}
+      {/* 載入中、請求失敗、器材尚未上架和找不到符合項目會各自顯示提示。
+        只有載入失敗時提供重試，讓使用者知道下一步可以做什麼。 */}
       {filteredItems.length > 0 && (
         <ul className="equipment-grid" role="list">
           {filteredItems.map(item => (
@@ -98,6 +129,10 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
           ))}
         </ul>
       )}
+      {/* 每張器材卡片顯示照片、分類、名稱和每日租金基準。
+        點整張卡片就會用器材編號開啟詳情頁。 */}
     </section>
   );
 }
+// EquipmentListPage 是「瀏覽器材」的列表頁。
+// 這個元件把搜尋、清單顯示和管理員新增器材的入口放在同一頁。
