@@ -26,7 +26,7 @@ def make_app(identity):
 
 def identity(role=UserRole.ADMIN, active=True):
     return AuthenticatedUser(
-        external_user_id="private-id", username="demo", role=role,
+        user_id=1, username="demo", role=role,
         is_active=active, permissions=frozenset({"view_rentals", "checkout_rentals"}),
     )
 

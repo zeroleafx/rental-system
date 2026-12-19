@@ -28,7 +28,7 @@ def make_user(
     permissions=None,
 ):
     return AuthenticatedUser(
-        external_user_id="test-user-001",
+        user_id=1,
         username="test_user",
         role=role,
         is_active=is_active,

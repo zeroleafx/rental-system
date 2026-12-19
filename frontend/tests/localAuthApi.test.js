@@ -4,22 +4,18 @@ import { getBrowserSession, loginLocal, registerLocal, logoutLocal, getLocalAdmi
   getAdminPermissions, saveAdminPermissions, toggleGrant, validGrants } from '../src/api/authApi.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
 
-test('mode is server-selected, local and legacy sessions remain distinct', async t => {
-  for (const mode of ['local', 'django']) {
-    const spy = t.mock.method(globalThis, 'fetch', async (url) => url.endsWith('/mode')
-      ? json({ mode }) : json({ error_code: 'authentication_required' }, 401));
-    assert.deepEqual(await getBrowserSession(), { status: 'anonymous', mode });
-    assert.equal(spy.mock.callCount(), 2);
-    spy.mock.restore();
-  }
-  const spy = t.mock.method(globalThis, 'fetch', async () => json({ mode: 'bogus' }));
-  assert.deepEqual(await getBrowserSession(), { status: 'unavailable' });
+test('browser session uses the SQLite account session', async t => {
+  const spy = t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, '/api/v1/auth/me');
+    return json({ error_code: 'authentication_required' }, 401);
+  });
+  assert.deepEqual(await getBrowserSession(), { status: 'anonymous', mode: 'local' });
   assert.equal(spy.mock.callCount(), 1);
 });
 
-test('mode unavailable refuses fallback', async t => {
+test('unavailable account API remains unavailable', async t => {
   const spy = t.mock.method(globalThis, 'fetch', async () => json({ error_code: 'authentication_unavailable' }, 503));
-  assert.deepEqual(await getBrowserSession(), { status: 'unavailable' });
+  assert.deepEqual(await getBrowserSession(), { status: 'unavailable', mode: 'local' });
   assert.equal(spy.mock.callCount(), 1);
 });
 

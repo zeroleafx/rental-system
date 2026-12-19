@@ -103,7 +103,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id=f"external-user-{number}",
+        user_id=1,
         username=f"customer-{number}",
         role=UserRole.CUSTOMER,
         is_active=is_active,

@@ -106,7 +106,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id=f"external-user-{number}",
+        user_id=1,
         username=f"customer-{number}",
         role=role,
         permissions=frozenset(
@@ -1005,8 +1005,6 @@ def test_admin_response_hides_credentials(engine):
     for data in (summary, detail):
 
         assert "password_hash" not in data
-
-        assert "external_user_id" not in data
 
         assert "token" not in data
 

@@ -14,7 +14,7 @@
 | pages/CustomerHome.jsx | 首頁及帳號入口 | 保留 |
 | 管理概覽 | 版面預覽及管理操作入口 | 統計 API 待接 |
 
-已新增 MyBookingsPage、AdminBookingsPage、EquipmentUnitsPage 與對應 API client，並由 AccountControls 顯示登入態。模擬 Sheets 端對端測試與完整回歸已通過，真實 Sheets 待驗收。風險警示、器材風險評估、保養紀錄及政策頁已串接；付款建立及通知、退款仍待整合。本指南不要求更換 React、路由套件或現有設計風格。
+
 
 ## 2. API 呼叫共同規則
 
@@ -42,7 +42,7 @@ async function api(path, { method = 'GET', body, signal } = {}) {
 }
 ```
 
-走同源 /api，瀏覽器透過 HttpOnly cookie 傳遞 session；Django 表單使用 CSRF，FastAPI 驗證 cookie 寫入的 Origin。不自行加入 token、角色 header 或假 Owner。GET 可取消過期查詢；寫入不能因 timeout 自動重送，不確定結果時重新查詢。
+所有帳號入口使用 React 的 #account 路由；帳號 API 透過同源 /api 呼叫 FastAPI，Session 使用 HttpOnly Cookie。
 
 所有 ID 與金額可能達 SQLite 64-bit 整數上限，超過 JS Number.MAX_SAFE_INTEGER 時原生 JSON.parse 已可能失真；整合前須共同決定可安全序列化的 ID／金額契約，切勿默默四捨五入。一般表單數字須驗證 Number.isSafeInteger、上下界及非布林。伺服器仍做最終驗證。
 
@@ -166,7 +166,7 @@ rental_id 可空，有值時須對應同件器材已歸還紀錄；notes、usage
 
 ## 8. 登入、路由與錯誤介面
 
-已接 GET /api/v1/auth/me，前端辨別 loading、authenticated、anonymous、inactive、unavailable；AccountControls 提供 /account/login/?next=%2F、/account/profile/ 與 /account/rental-logout/。未得到可信身分時後端拒絕管理資料請求；管理預覽及入口仍可能顯示。依可信角色改善導航與操作按鈕可另做，後端仍逐次驗證。可讀與可寫權限分開判斷，例如 update_equipment 不自動包含 view_products_inventory。登出、切換帳號、403 或撤銷時清除前一身分私有資料與快取。
+已接 GET /api/v1/auth/me，前端辨別 loading、authenticated、anonymous、inactive、unavailable；AccountControls 連到 React #account，FastAPI 使用 SQLite Session 處理登入與登出。管理資料請求仍由後端逐次授權。可讀與可寫權限分開判斷，例如 update_equipment 不自動包含 view_products_inventory。登出、切換帳號、403 或撤銷時清除前一身分私有資料與快取。
 
 | 回應 | UI 行為 |
 | --- | --- |
@@ -182,7 +182,7 @@ rental_id 可空，有值時須對應同件器材已歸還紀錄；notes、usage
 
 ## 9. 待整合頁面
 
-付款、管理取消審核、退款及營運統計尚未開放；帳號登入與登出由 Django 處理，真實 Sheets 驗收仍待完成。不自行建立假 API 或假付款成功流程。風險頁已串接，操作與路由詳見 [RISKS.md](RISKS.md)。
+所有帳號入口使用 React 的 #account 路由；帳號 API 透過同源 /api 呼叫 FastAPI，Session 使用 HttpOnly Cookie。
 
 ## 10. 前端驗收清單
 
@@ -196,7 +196,7 @@ rental_id 可空，有值時須對應同件器材已歸還紀錄；notes、usage
 - [ ] 維護與退役不誤顯示為可租；檢查 passed 尚需 release。
 - [ ] 手機版表單與表格可使用，錯誤提示可讀，按鈕鍵盤操作及 loading 狀態正常。
 - [x] Node 測試、npm run build 與隔離 Compose HTTP proxy E2E 測試通過。
-- [ ] 真實 Sheets、瀏覽器操作驗收及金流待完成。
+
 
 本文件不修改前端程式，也不要求此次文件提交重新部署服務。
 

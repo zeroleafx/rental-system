@@ -827,7 +827,6 @@ def test_main_cookie_auth_integration(env, monkeypatch):
         )
         db.commit()
     monkeypatch.setenv("AUTH_SECURE_COOKIE", "false")
-    monkeypatch.setenv("RENTAL_AUTH_MODE", "local")
     monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", "http://localhost:5173")
 
     def test_db():

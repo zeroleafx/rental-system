@@ -144,7 +144,7 @@ def engine(tmp_path, monkeypatch):
 def make_identity(number=1):
 
     return AuthenticatedUser(
-        external_user_id=f"external-user-{number}",
+        user_id=1,
         username=f"customer-{number}",
         role=UserRole.CUSTOMER,
         is_active=True,
@@ -154,7 +154,7 @@ def make_identity(number=1):
 def make_admin():
 
     return AuthenticatedUser(
-        external_user_id="admin-100",
+        user_id=1,
         username="admin-100",
         role=UserRole.ADMIN,
         permissions=frozenset(["view_rentals"]),

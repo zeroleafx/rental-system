@@ -73,7 +73,7 @@ docker compose run --rm --no-deps -v "$PWD/backend/tests:/tests:ro" backend pyth
 
 ## 租借分支 Phase 10.7 資料庫現況
 
-本分支以 app/models.py 和 Alembic migration 為權威。既有租借相關表包含 equipment、equipment_units、bookings、rentals、rental_events、payments、inspections、alerts，以及外部身分映射的 users / roles；欄位與約束以模型和 migration 為準。帳號原始資料由 Django / Google Sheets 管理，租借 SQLite 保存本地可信身分映射，不存試算表憑證。
+本分支以 app/models.py 和 Alembic migration 為權威。SQLite 同時保存帳號、角色、權限、登入 Session 與租借業務資料；欄位與約束以模型和 migration 為準。
 
 新 head：**0006_maintenance_records**，直接承接 0005_maintenance_cycle，不重寫已套用的 migration。
 

@@ -61,7 +61,7 @@ def patch_alert(data: AlertUpdate, request: Request, alert_id: int = Path(ge=1, 
     def authorize():
         # Local authorization must still hold after the write lock is acquired.
         # External providers retain their existing request-time contract.
-        if identity.local_user_id is None:
+        if identity.user_id is None:
             return
         row = local.session_account(db, request)
         if row is None:
@@ -70,7 +70,7 @@ def patch_alert(data: AlertUpdate, request: Request, alert_id: int = Path(ge=1, 
         if not account.is_active:
             raise RiskError(403, 'account_inactive', '此帳號已停用')
         role = local.ROLE_NAMES.get(role_name)
-        if (account.id != identity.local_user_id or account.username != identity.username
+        if (account.id != identity.user_id or account.username != identity.username
                 or role != identity.role):
             raise RiskError(403, 'permission_denied', '操作者身分已變更')
         if role == UserRole.OWNER:

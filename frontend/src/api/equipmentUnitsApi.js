@@ -5,6 +5,8 @@ const base = '/api/v1/equipment-units';
 export const UNIT_STATUSES = Object.freeze(['available', 'maintenance', 'retired']);
 const statuses = { available: '可供分配', maintenance: '維護中', retired: '已退役' };
 export const unitStatusLabel = value => Object.hasOwn(statuses, value) ? statuses[value] : '未知狀態';
+const unitStatusTones = { available: 'positive', maintenance: 'warning', retired: 'negative' };
+export const unitStatusTone = value => unitStatusTones[value] ?? 'neutral';
 const safe = (n, min = 0) => Number.isSafeInteger(n) && n >= min;
 const text = (value, max) => typeof value === 'string' && [...value].length <= max;
 const tag = value => text(value, 100) && value.trim().length > 0;
@@ -135,7 +137,7 @@ function mark(id, value) {
   if (value) globalThis.sessionStorage?.setItem(marker(id), '1');
   else globalThis.sessionStorage?.removeItem(marker(id));
 }
-const actor = identity => typeof identity?.username === 'string' && identity.username && ['local', 'django'].includes(identity.mode)
+const actor = identity => typeof identity?.username === 'string' && identity.username && identity.mode === 'local'
   ? JSON.stringify([identity.mode, identity.username]) : null;
 export function canRetryInspection(id, identity) {
   const attempt = inspectionAttempts.get(id);

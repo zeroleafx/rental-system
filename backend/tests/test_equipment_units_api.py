@@ -54,7 +54,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id="test-user-001",
+        user_id=1,
         username="test_user",
         role=role,
         is_active=True,
@@ -759,7 +759,6 @@ def test_create_inspection_api_success(client):
             unit_id,
         )
 
-        assert inspector.external_user_id == (
             "test-user-001"
         )
 
@@ -3071,7 +3070,7 @@ def test_stale_browser_actor_cannot_create_inspection_under_new_account(client):
     response = client.post(inspection_url(unit_id), json=inspection_payload(), headers={
         "Idempotency-Key": str(uuid4()),
         "X-Inspection-Cycle": "1",
-        "X-Inspection-Actor": "%5B%22django%22%2C%22different-user%22%5D",
+        "X-Inspection-Actor": "%5B%22local%22%2C%22different-user%22%5D",
     })
     assert response.status_code == 409
     assert response.json()["error_code"] == "inspection_actor_mismatch"

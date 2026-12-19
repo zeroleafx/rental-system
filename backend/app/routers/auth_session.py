@@ -1,5 +1,7 @@
-"""Single browser account API; local authentication is opt-in in Phase 12.3."""
+"""Browser account API backed by SQLite sessions."""
+import hashlib
 import secrets
+import string
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
@@ -7,30 +9,35 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth import local
 from app.auth.dependencies import auth_error, get_current_user
-from app.auth.provider import AuthProvider, DjangoAuthProvider, LocalAuthProvider, get_auth_provider
+from app.auth.provider import get_auth_provider
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
-from app.models import AdminPermission, AuthSession, Role, User
+from app.models import AdminPermission, AuthSession, PasswordResetToken, Role, User
 from app.services.transaction_service import begin_write_transaction
 from app.services.user_service import find_authenticated_user
 
 
 class SessionRead(BaseModel):
     username: str
+    email: str | None = None
     role: UserRole
     permissions: list[str]
 
 
 class Credentials(BaseModel):
-    username: str = Field(min_length=1, max_length=100)
+    email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=128)
+
+
+class Registration(Credentials):
+    username: str = Field(min_length=1, max_length=100)
 
 
 class PasswordChange(BaseModel):
@@ -39,9 +46,20 @@ class PasswordChange(BaseModel):
     new_password: str = Field(min_length=1, max_length=128)
 
 
+class PasswordResetRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class PasswordReset(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[A-Z0-9]{6}$")
+    new_password: str = Field(min_length=8, max_length=16)
+
+
 class AccountRead(BaseModel):
     user_id: int
     username: str
+    email: str | None = None
     role: str
 
 
@@ -59,7 +77,7 @@ class SessionRoute(APIRoute):
             except RequestValidationError:
                 # Default FastAPI validation errors may include the submitted password.
                 response = JSONResponse(status_code=422, content={
-                    "error_code": "validation_error", "message": "帳號或密碼格式不正確", "details": None,
+                    "error_code": "validation_error", "message": "Email、使用者名稱或密碼格式不正確", "details": None,
                 })
             except (local.LocalAuthUnavailable, SQLAlchemyError):
                 response = JSONResponse(status_code=503, content={
@@ -86,8 +104,7 @@ def require_local_write(request: Request) -> str:
 
 
 def account_read(user: User, role: UserRole) -> AccountRead:
-    # Keep upstream register/login response shape; /me uses the rental contract.
-    return AccountRead(user_id=user.id, username=user.username, role=role.value.lower())
+    return AccountRead(user_id=user.id, username=user.username, email=user.email, role=role.value.lower())
 
 
 class UsernameCheck(BaseModel):
@@ -97,45 +114,52 @@ class UsernameCheck(BaseModel):
 def validated_username(value: str) -> str:
     username = value.strip()
     if not 3 <= len(username) <= 100:
-        raise auth_error(422, "validation_error", "帳號須為 3～100 個字元")
+        raise auth_error(422, "validation_error", "使用者名稱須為 3～100 個字元")
     return username
 
 
 @router.post("/check-username", dependencies=[Depends(require_local_write)])
 def check_username(data: UsernameCheck, db: Session = Depends(get_db)):
     username = validated_username(data.username)
-    return {"available": db.scalar(select(User.id).where(User.username == username)) is None}
+    return {"available": True, "username": username}
 
 
 @router.post("/register", response_model=AccountRead, status_code=201,
              dependencies=[Depends(require_local_write)])
-def register(data: Credentials, db: Session = Depends(get_db)):
+def register(data: Registration, db: Session = Depends(get_db)):
     username = validated_username(data.username)
+    email = data.email.strip().casefold()
+    if "@" not in email or len(email) > 254:
+        raise auth_error(422, "validation_error", "請輸入有效的 Email")
     if not 8 <= len(data.password) <= 16:
         raise auth_error(422, "invalid_password_length", "密碼須為 8～16 個字元")
     encoded = local.hash_password(data.password)
     db.execute(insert(Role).values(name="customer").on_conflict_do_nothing(index_elements=["name"]))
     role_id = db.scalar(select(Role.id).where(Role.name == "customer"))
-    user_id = db.scalar(
-        insert(User).values(username=username, password_hash=encoded, role_id=role_id)
-        .on_conflict_do_nothing(index_elements=["username"]).returning(User.id)
-    )
-    if user_id is None:
+    if db.scalar(select(User.id).where(func.lower(User.email) == email)) is not None:
         db.rollback()
-        raise auth_error(409, "username_conflict", "帳號已存在")
+        raise auth_error(409, "email_conflict", "此 Email 已註冊")
+    user = User(username=username, email=email, password_hash=encoded, role_id=role_id)
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        if "uq_users_email_ci" in str(exc.orig):
+            raise auth_error(409, "email_conflict", "此 Email 已註冊") from exc
+        raise
+    user_id = user.id
     db.commit()
-    return AccountRead(user_id=user_id, username=username, role="customer")
+    return AccountRead(user_id=user_id, username=username, email=email, role="customer")
 
 
 @router.post("/login", response_model=AccountRead)
 def login(data: Credentials, request: Request, response: Response,
           origin: str = Depends(require_local_write), db: Session = Depends(get_db)):
     row = db.execute(select(User, Role.name).join(Role, Role.id == User.role_id)
-                     .where(User.username == data.username.strip())).one_or_none()
+                     .where(func.lower(User.email) == data.email.strip().casefold())).one_or_none()
     user, role_name = row if row else (None, None)
-    # External-linked accounts require a separately authorized migration; no
-    # password-less login or username-based takeover of an external identity.
-    eligible = user is not None and user.external_user_id is None
+    eligible = user is not None
     valid = local.verify_password(data.password, user.password_hash if eligible else None)
     role = local.ROLE_NAMES.get(role_name)
     if not valid or not eligible or not user.is_active or role is None:
@@ -149,7 +173,7 @@ def login(data: Credentials, request: Request, response: Response,
         raise auth_error(401, "invalid_credentials", "帳號或密碼錯誤")
     user, role_name = row
     role = local.ROLE_NAMES.get(role_name)
-    if (user.username != data.username.strip() or user.password_hash != verified_hash or user.external_user_id is not None
+    if (user.email != data.email.strip().casefold() or user.password_hash != verified_hash
             or not user.is_active or role is None):
         raise auth_error(401, "invalid_credentials", "帳號或密碼錯誤")
     now = int(time.time())
@@ -166,37 +190,26 @@ def login(data: Credentials, request: Request, response: Response,
     return account
 
 
-@router.get("/mode")
-def auth_mode(provider: AuthProvider = Depends(get_auth_provider)):
-    if isinstance(provider, LocalAuthProvider):
-        return {"mode": "local"}
-    if isinstance(provider, DjangoAuthProvider):
-        return {"mode": "django"}
-    raise auth_error(503, "authentication_unavailable", "身分驗證服務目前無法使用")
-
-
 @router.get("/me", response_model=SessionRead)
 def session_summary(user: AuthenticatedUser = Depends(get_current_user)):
-    return SessionRead(username=user.username, role=user.role, permissions=sorted(user.permissions))
+    return SessionRead(username=user.username, email=user.email, role=user.role, permissions=sorted(user.permissions))
 
 
 @router.put("/username", response_model=AccountRead, dependencies=[Depends(require_local_write)])
 def change_username(data: UsernameCheck, request: Request,
                     identity: AuthenticatedUser = Depends(get_current_user),
                     db: Session = Depends(get_db)):
-    if identity.local_user_id is None:
+    if identity.user_id is None:
         raise auth_error(403, "permission_denied", "僅限本機帳號修改使用者名稱")
     username = validated_username(data.username)
     begin_write_transaction(db)
     try:
         account = local.session_account(db, request)
-        if account is None or not account[0].is_active or account[0].id != identity.local_user_id:
+        if account is None or not account[0].is_active or account[0].id != identity.user_id:
             raise auth_error(401, "authentication_required", "請重新登入")
         user, role_name = account
         if user.username != identity.username or local.ROLE_NAMES.get(role_name) != identity.role:
             raise auth_error(409, "account_target_changed", "帳號已變更，請重新查詢")
-        if db.scalar(select(User.id).where(User.username == username, User.id != user.id)) is not None:
-            raise auth_error(409, "username_conflict", "帳號已存在")
         user.username = username
         result = account_read(user, identity.role)
         db.commit()
@@ -211,13 +224,13 @@ def change_username(data: UsernameCheck, request: Request,
 def change_password(data: PasswordChange, request: Request,
                     identity: AuthenticatedUser = Depends(get_current_user),
                     db: Session = Depends(get_db)):
-    if identity.local_user_id is None:
+    if identity.user_id is None:
         raise auth_error(403, "permission_denied", "僅限本機帳號修改密碼")
     if not 8 <= len(data.new_password) <= 16:
         raise auth_error(422, "invalid_password_length", "密碼須為 8～16 個字元")
     account = local.session_account(db, request)
     user = account[0] if account else None
-    if user is None or not user.is_active or user.id != identity.local_user_id:
+    if user is None or not user.is_active or user.id != identity.user_id:
         raise auth_error(401, "authentication_required", "請重新登入")
     verified_hash = user.password_hash
     if not local.verify_password(data.current_password, verified_hash):
@@ -227,7 +240,7 @@ def change_password(data: PasswordChange, request: Request,
     begin_write_transaction(db)
     account = local.session_account(db, request)
     user = account[0] if account else None
-    if (user is None or user.id != identity.local_user_id or not user.is_active
+    if (user is None or user.id != identity.user_id or not user.is_active
             or user.password_hash != verified_hash):
         raise auth_error(401, "authentication_required", "請重新登入")
     user.password_hash = encoded
@@ -237,6 +250,45 @@ def change_password(data: PasswordChange, request: Request,
     ))
     db.commit()
     return Response(status_code=204)
+
+
+@router.post("/password-reset/request", dependencies=[Depends(require_local_write)])
+def request_password_reset(data: PasswordResetRequest, db: Session = Depends(get_db)):
+    email = data.email.strip().casefold()
+    user = db.scalar(select(User).where(func.lower(User.email) == email, User.is_active.is_(True),
+                                        User.password_hash.is_not(None)))
+    if user is not None:
+        now = int(time.time())
+        db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id,
+                                                    PasswordResetToken.used_at.is_(None)))
+        code = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+        token_hash = hashlib.sha256(f"{email}\0{code}".encode("utf-8")).hexdigest()
+        db.add(PasswordResetToken(token_hash=token_hash,
+                                  user_id=user.id, expires_at=now + 15 * 60))
+        db.commit()
+        print(f"Password reset verification code for {email}: {code}", flush=True)
+    return {"message": "\u82e5\u6b64 Email \u5c0d\u61c9\u6709\u6548\u5e33\u865f\uff0c\u9a57\u8b49\u78bc\u6703\u986f\u793a\u5728 backend terminal\u3002"}
+
+
+@router.post("/password-reset/confirm", dependencies=[Depends(require_local_write)])
+def confirm_password_reset(data: PasswordReset, db: Session = Depends(get_db)):
+    now = int(time.time())
+    email = data.email.strip().casefold()
+    token_hash = hashlib.sha256(f"{email}\0{data.code}".encode("utf-8")).hexdigest()
+    begin_write_transaction(db)
+    token = db.get(PasswordResetToken, token_hash)
+    if token is None or token.used_at is not None or now >= token.expires_at:
+        raise auth_error(400, "invalid_reset_code", "驗證碼無效或已過期，請重新申請。")
+    user = db.get(User, token.user_id)
+    if user is None or not user.is_active or user.password_hash is None:
+        raise auth_error(400, "invalid_reset_code", "驗證碼無效或已過期，請重新申請。")
+    if local.verify_password(data.new_password, user.password_hash):
+        raise auth_error(422, "password_reuse", "新密碼不得與舊密碼重複")
+    user.password_hash = local.hash_password(data.new_password)
+    token.used_at = now
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    db.commit()
+    return {"message": "密碼重設成功，請使用新密碼登入。"}
 
 
 class PermissionUpdate(BaseModel):
@@ -251,15 +303,14 @@ class PermissionRead(BaseModel):
 
 def require_local_owner(request: Request, user: AuthenticatedUser = Depends(get_current_user)):
     local.configured_origin()
-    if user.local_user_id is None or user.role != UserRole.OWNER:
+    if user.user_id is None or user.role != UserRole.OWNER:
         raise auth_error(403, "permission_denied", "僅限本機 Owner 管理權限")
     return user
 
 
 def require_admin_target(db: Session, user_id: int):
     row = db.execute(select(User, Role.name).join(Role, Role.id == User.role_id)
-                     .where(User.id == user_id, User.external_user_id.is_(None),
-                            User.password_hash.is_not(None))).one_or_none()
+                     .where(User.id == user_id, User.password_hash.is_not(None))).one_or_none()
     if row is None or local.ROLE_NAMES.get(row[1]) != UserRole.ADMIN:
         raise auth_error(404, "admin_not_found", "找不到指定的本機管理員")
 
@@ -275,8 +326,7 @@ class AdminAccountRead(BaseModel):
 def list_admin_accounts(db: Session = Depends(get_db)):
     names = [name for name, role in local.ROLE_NAMES.items() if role == UserRole.ADMIN]
     users = db.scalars(select(User).join(Role, Role.id == User.role_id)
-                       .where(Role.name.in_(names), User.external_user_id.is_(None),
-                              User.password_hash.is_not(None)).order_by(User.id))
+                       .where(Role.name.in_(names), User.password_hash.is_not(None)).order_by(User.id))
     return [AdminAccountRead(user_id=user.id, username=user.username, is_active=user.is_active)
             for user in users]
 

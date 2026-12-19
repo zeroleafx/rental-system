@@ -37,7 +37,7 @@ def setup(tmp_path):
             yield db
     app.dependency_overrides[get_db] = session
     def client(role=UserRole.OWNER, permissions=(), active=True):
-        identity = None if role is None else AuthenticatedUser(external_user_id='test', username='test', role=role, is_active=active, permissions=frozenset(permissions))
+        identity = None if role is None else AuthenticatedUser(user_id=1, username='test', role=role, is_active=active, permissions=frozenset(permissions))
         app.dependency_overrides[get_auth_provider] = lambda: Provider(identity)
         return TestClient(app)
     yield client, engine

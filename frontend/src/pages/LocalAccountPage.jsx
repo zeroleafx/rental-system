@@ -4,8 +4,8 @@ import { accountError, changeLocalPassword, changeLocalUsername, getLocalAdmins,
 import './local-account.css';
 
 const labels = {
-  view_users: '帳號管理', toggle_user_active: '啟用／停用帳號',
-  view_rentals: '查看租借', edit_rentals: '編輯租借', checkout_rentals: '器材出借',
+  view_users: '帳號管理', toggle_user_active: '啟用／停用帳號', force_logout: '強制登出',
+  view_rentals: '查看租借', checkout_rentals: '器材出借',
   cancel_rentals: '取消租借', return_rentals: '器材歸還',
   view_products_inventory: '查看商品與庫存', manage_equipment: '管理器材', update_equipment: '更新器材',
   view_risks: '查看風險', manage_risks: '管理風險', view_logs: '查看紀錄',
@@ -15,6 +15,7 @@ const roleLabels = { Customer: '顧客', Admin: '管理員', Owner: '系統擁�
 export default function LocalAccountPage({ session, refreshSession, permissionsPage = false, initialRegister = false }) {
   const [register, setRegister] = useState(initialRegister);
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [message, setMessage] = useState('');
@@ -26,31 +27,11 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
   const usernameCheck = useRef(null);
   useEffect(() => () => usernameCheck.current?.abort(), []);
 
-  async function validateUsername() {
-    if (!register || lock.current || uncertain) return;
-    usernameCheck.current?.abort();
-    const issue = usernameError(username);
-    setFields(current => ({ ...current, username: issue }));
-    if (issue) return;
-
-    const controller = new AbortController();
-    usernameCheck.current = controller;
-    try {
-      const available = await checkUsername(username, { signal: controller.signal });
-      if (!controller.signal.aborted && !available) {
-        setFields(current => ({ ...current, username: '此帳號已存在。' }));
-      }
-    } catch {
-      // Registration still checks uniqueness if the preliminary request fails.
-    }
-  }
-
   async function act(event, action) {
     event.preventDefault();
     if (lock.current || uncertain || session.mode !== 'local') return;
-    usernameCheck.current?.abort();
     if (action === 'register') {
-      const errors = registrationErrors(username, password);
+      const errors = registrationErrors(username, email, password);
       errors.confirmation = !confirmation ? '請再次輸入密碼。'
         : confirmation !== password ? '兩次輸入的密碼不一致。' : '';
       setFields(errors);
@@ -62,18 +43,19 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
     setMessage('');
     try {
       if (action === 'register') {
-        await registerLocal(username, password);
+        await registerLocal(username, email, password);
         setRegister(false);
         setMessage('註冊成功，請使用新帳號登入。');
       } else {
-        await loginLocal(username, password);
+        const account = await loginLocal(email, password);
         setUsername('');
         setMessage('登入請求已完成，以下為重新查詢的帳號狀態。');
         refreshSession();
+        window.location.hash = account.role === 'admin' || account.role === 'owner' ? '#admin' : '#';
       }
     } catch (err) {
-      if (action === 'register' && err.code === 'username_conflict') {
-        setFields({ username: '此帳號已存在。' });
+      if (action === 'register' && err.code === 'email_conflict') {
+        setFields({ email: '此 Email 已註冊。' });
       } else if (action === 'register' && err.code === 'invalid_password_length') {
         setFields({ password: '密碼須為 8～16 個字元。' });
       } else setError(accountError(err));
@@ -89,6 +71,7 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
     }
   }
   return <section className="local-account">
+    {permissionsPage && <a className="booking-link" href="#admin">← 回到管理概覽</a>}
     <h1>{permissionsPage ? '管理員權限' : '我的帳戶'}</h1>
     {message && <p className="account-feedback" role="status">{message}</p>}
     {error && <p className="account-feedback error" role="alert">{error}</p>}
@@ -99,12 +82,19 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
     {session.mode === 'local' && session.status === 'inactive' && <p>此帳號已停用。</p>}
     {session.mode === 'local' && session.status === 'anonymous' && <form className="account-panel" noValidate={register} onSubmit={event => act(event, register ? 'register' : 'login')}>
       <h2>{register ? '註冊顧客帳號' : '登入帳戶'}</h2>
-      <label>帳號<input name="username" autoComplete="username" required onBlur={register ? validateUsername : undefined}
+      {register && <label>使用者名稱<input name="username" autoComplete="nickname" required maxLength={100}
         value={username} aria-invalid={Boolean(fields.username)}
         aria-describedby={fields.username ? 'account-username-error' : undefined}
-        onChange={e => { usernameCheck.current?.abort(); setUsername(e.target.value); setFields(current => ({ ...current, username: '' })); }}
+        onChange={e => { setUsername(e.target.value); setFields(current => ({ ...current, username: '' })); }}
         disabled={busy || uncertain} />
         {fields.username && <small id="account-username-error" className="account-field-error" role="alert">{fields.username}</small>}
+      </label>}
+      <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254}
+        value={email} aria-invalid={Boolean(fields.email)}
+        aria-describedby={fields.email ? 'account-email-error' : undefined}
+        onChange={e => { setEmail(e.target.value); setFields(current => ({ ...current, email: '' })); }}
+        disabled={busy || uncertain} />
+        {fields.email && <small id="account-email-error" className="account-field-error" role="alert">{fields.email}</small>}
       </label>
       <label>密碼<input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'}
         required maxLength={register ? undefined : 128}
@@ -122,11 +112,13 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
           onChange={e => { setConfirmation(e.target.value); setFields(current => ({ ...current, confirmation: '' })); }} />
         {fields.confirmation && <small id="account-confirmation-error" className="account-field-error" role="alert">{fields.confirmation}</small>}
       </label>}
+      <div className="account-actions">
       <button className="primary" disabled={busy || uncertain}>{busy ? '處理中…' : register ? '註冊' : '登入'}</button>
       <button type="button" className="login" disabled={busy || uncertain} onClick={() => {
-        usernameCheck.current?.abort();
         setRegister(value => !value); setFields({}); setPassword(''); setConfirmation(''); setError(''); setMessage('');
-      }}>{register ? '返回登入' : '建立顧客帳號'}</button>
+      }}>{register ? '\u8fd4\u56de\u767b\u5165' : '\u8a3b\u518a'}</button>
+      </div>
+      {!register && <a href="#forgot-password">忘記密碼？</a>}
     </form>}
     {session.mode === 'local' && session.status === 'authenticated' && (permissionsPage
       ? session.role === 'Owner'
@@ -151,12 +143,12 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
           </span>
           <span aria-hidden="true">→</span>
         </a>}
+        {session.email && <p className="account-email">Email：{session.email}</p>}
         <UsernameSettings currentName={session.username} onSaved={name => {
           setMessage(`使用者名稱已改為「${name}」。`);
           refreshSession();
         }} />
         <PasswordSettings />
-        {session.role === 'Owner' && <a className="primary" href="#account/permissions">管理員權限</a>}
         {session.role === 'Admin' && <section className="account-profile-permissions" aria-labelledby="account-grants">
           <h3 id="account-grants">目前權限</h3>
           {session.permissions.length ? <ul className="account-grants" role="list">
@@ -164,7 +156,6 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
           </ul> : <p>尚未授權管理功能。</p>}
         </section>}
       </section>)}
-    {permissionsPage && <a href="#account">← 返回我的帳戶</a>}
   </section>;
 }
 
@@ -314,7 +305,6 @@ function AdminPermissions() {
   const [admins, setAdmins] = useState(null);
   const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState('');
-  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
@@ -325,10 +315,9 @@ function AdminPermissions() {
       .then(data => { if (!controller.signal.aborted) setAdmins(data); })
       .catch(err => { if (!controller.signal.aborted) setError(accountError(err)); });
     return () => controller.abort();
-  }, [attempt]);
+  }, []);
   return <section className="account-panel">
     <p>只列出本機管理員。權限依主要項目及子項目設定；部分管理功能仍待整合。新增或升級管理員不在本頁提供。</p>
-    <button className="login" disabled={saving} onClick={() => setAttempt(n => n + 1)}>重新查詢管理員</button>
     {error && <p role="alert" className="account-feedback error">{error}</p>}
     {!admins && !error && <p role="status">正在查詢管理員…</p>}
     {admins?.length === 0 && <p>目前沒有符合條件的本機管理員。</p>}

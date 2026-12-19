@@ -75,7 +75,6 @@ def engine(tmp_path, monkeypatch):
 
         user = User(
             id=1,
-            external_user_id="owner-001",
             username="owner001",
             password_hash=None,
             role_id=role.id,
@@ -142,7 +141,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id="owner-001",
+        user_id=1,
         username="owner001",
         role=role,
         is_active=is_active,

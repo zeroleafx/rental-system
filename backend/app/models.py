@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -24,16 +24,12 @@ class User(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
-    external_user_id: Mapped[str | None] = mapped_column(
-        String(100),
-        unique=True,
-        nullable=True,
-    )
 
     username: Mapped[str] = mapped_column(
         String(100),
-        unique=True,
     )
+
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)
 
     password_hash: Mapped[str | None] = mapped_column(
         String(255),
@@ -52,12 +48,24 @@ class User(TimestampMixin, Base):
     )
 
 
+Index("uq_users_email_ci", func.lower(User.email), unique=True,
+      sqlite_where=User.email.is_not(None))
+
+
 class AuthSession(Base):
     __tablename__ = "auth_sessions"
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     expires_at: Mapped[int] = mapped_column(Integer, index=True)
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[int] = mapped_column(Integer, index=True)
+    used_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class AdminPermission(Base):

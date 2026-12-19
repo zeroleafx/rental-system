@@ -8,7 +8,7 @@ import { routeAccess, requiredAccess } from '../src/api/routeAccess.js';
 const session = (role, permissions = [], mode = 'local') => ({ status: 'authenticated', mode, role, permissions, username: 'demo' });
 const options = ['overview', 'adminBookings', 'units', 'risks', 'permissions', 'accounts'];
 test('all management routes require their corresponding grants', () => {
-  for (const mode of ['local', 'django']) {
+  for (const mode of ['local']) {
     for (const status of ['anonymous', 'loading', 'inactive', 'unavailable']) {
       const access = routeAccess({ mode, status, role: 'Owner', permissions: [] });
       for (const key of [...options, 'bookings']) assert.equal(access[key], false);
@@ -59,7 +59,7 @@ test('rendered navigation, management links, and denial messages match verified 
     assert.match(entries,/href="#admin\/bookings"/);
     assert.doesNotMatch(entries, /#admin\/units|#admin\/risks|#account\/permissions/);
     assert.ok(render(ManagementEntries,{access:routeAccess(session('Admin'))}).includes('href="#admin/accounts"'));
-    assert.match(render(ManagementEntries,{access:routeAccess(session('Admin', [], 'django'))}),/尚未獲授權/);
+    assert.match(render(ManagementEntries,{access:routeAccess(session('Admin'))}),/尚未獲授權/);
     for (const href of ['#admin/bookings','#admin/units','#admin/risks','#admin/accounts','#account/permissions'])
       assert.ok(render(ManagementEntries,{access:routeAccess(session('Owner'))}).includes(href));
     for (const [todayTask, route, label] of [

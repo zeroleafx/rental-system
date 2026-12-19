@@ -68,7 +68,6 @@ def engine(tmp_path, monkeypatch):
         db.flush()
 
         customer = User(
-            external_user_id="customer-001",
             username="customer001",
             password_hash=None,
             role_id=role.id,
@@ -166,7 +165,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id=f"inspector-{number}",
+        user_id=1,
         username=f"inspector{number}",
         role=role,
         is_active=is_active,
@@ -380,11 +379,6 @@ def test_inspector_identity(engine):
         user = db.get(
             User,
             inspection.inspector_id,
-        )
-
-        assert (
-            user.external_user_id
-            == identity.external_user_id
         )
 
         assert user.username == identity.username
@@ -1126,7 +1120,7 @@ def test_failed_validation_does_not_create_user(
 def test_user_identity_conflict(engine):
 
     identity = AuthenticatedUser(
-        external_user_id="different-external-id",
+        user_id=1,
         username="customer001",
         role=UserRole.OWNER,
         is_active=True,

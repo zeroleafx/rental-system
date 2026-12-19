@@ -27,8 +27,6 @@ def setup(tmp_path, monkeypatch):
     def test_db():
         with Session(engine) as session:
             yield session
-
-    monkeypatch.setenv("RENTAL_AUTH_MODE", "local")
     monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", ORIGIN)
     monkeypatch.setitem(app.dependency_overrides, get_db, test_db)
     with TestClient(app) as client:
@@ -93,37 +91,6 @@ def test_validation_errors_never_echo_credentials(setup):
     assert result.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.security
-def test_legacy_hash_uses_exact_existing_identity_and_never_links_external_row(setup):
-    client, engine = setup
-    salt = "synthetictestsalt"
-    enc = base64.b64encode(hashlib.pbkdf2_hmac("sha256", CREDENTIALS["password"].encode(),
-                                             salt.encode(), 100_000)).decode()
-    encoded = f"pbkdf2_sha256$100000${salt}${enc}"
-    with Session(engine) as db:
-        role = Role(name="Customer")
-        db.add(role)
-        db.flush()
-        db.add_all([User(id=42, username="customer_a", password_hash=encoded, role_id=role.id),
-                    User(id=43, username="external_account", external_user_id="external-43",
-                         password_hash=encoded, role_id=role.id),
-                    User(id=44, username="no_password", role_id=role.id)])
-        db.flush()
-        db.add(Booking(booking_id=80, booking_number="B80", user_id=42, total_amount=123))
-        db.commit()
-    result = post(client, "/login", CREDENTIALS)
-    assert result.status_code == 200
-    assert result.json()["user_id"] == 42
-    for name in ("external_account", "no_password", "missing"):
-        result = post(client, "/login", {**CREDENTIALS, "username": name})
-        assert result.status_code == 401
-        assert result.json()["error_code"] == "invalid_credentials"
-    assert post(client, "/register", {**CREDENTIALS, "username": "external_account"}).status_code == 409
-    with Session(engine) as db:
-        assert db.get(User, 43).external_user_id == "external-43"
-        assert db.get(User, 42).password_hash == encoded
-        assert db.get(Booking, 80).user_id == 42
-
 
 @pytest.mark.security
 def test_expiry_disable_and_role_changes_are_rechecked(setup):
@@ -159,11 +126,8 @@ def test_expiry_disable_and_role_changes_are_rechecked(setup):
 
 
 @pytest.mark.security
-def test_mode_switch_no_fallback_and_cookie_secure(setup, monkeypatch):
+def test_invalid_origin_and_cookie_secure(setup, monkeypatch):
     client, _ = setup
-    monkeypatch.setenv("RENTAL_AUTH_MODE", "django")
-    assert post(client, "/login", CREDENTIALS).status_code == 503
-    monkeypatch.setenv("RENTAL_AUTH_MODE", "local")
     monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", "http://external.example")
     assert post(client, "/register", CREDENTIALS).status_code == 503
     assert client.get(AUTH + "/me").status_code == 503
@@ -226,7 +190,6 @@ def test_local_booking_identity_and_origin(setup, monkeypatch):
     assert client.post(f"{base}/{booking_id}/cancel", headers=HEADERS).status_code == 200
     with Session(engine) as db:
         assert db.get(Booking, booking_id).user_id == 42
-        assert db.get(User, 42).external_user_id is None
         assert db.scalar(select(Role.name).where(Role.id == db.get(User, 42).role_id)) == "customer"
         assert len(list(db.scalars(select(User)))) == 2
 
@@ -280,32 +243,14 @@ def test_local_admin_grants_owner_updates_and_immediate_revocation(setup):
 def test_local_session_does_not_accept_external_or_forged_identity(setup):
     client, engine = setup
     headers = {"X-User-Id": "42", "X-Role": "Owner", "Authorization": "Bearer fake"}
-    client.cookies.set("rental_account_session", "a" * 32)
+    client.cookies.set(local.COOKIE_NAME, "z" * 43)
     assert client.get("/api/v1/bookings/me", headers=headers).status_code == 401
     with Session(engine) as db:
         token = seed_local_session(db, 42, "Owner", "x")
-        db.get(User, 42).external_user_id = "external-42"
         db.commit()
     client.cookies.set(local.COOKIE_NAME, token)
     assert client.get("/api/v1/admin/bookings", headers=headers).status_code == 401
 
-
-@pytest.mark.security
-def test_auth_mode_is_public_minimal_and_fail_closed(setup, monkeypatch):
-    client, _ = setup
-    result = client.get(AUTH + "/mode")
-    assert result.json() == {"mode": "local"}
-    assert result.headers["cache-control"] == "no-store"
-    monkeypatch.setenv("RENTAL_AUTH_MODE", "unknown")
-    assert client.get(AUTH + "/mode").status_code == 503
-    monkeypatch.setenv("RENTAL_AUTH_MODE", "local")
-    monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", "http://not-loopback.example")
-    assert client.get(AUTH + "/mode").status_code == 503
-    monkeypatch.setenv("RENTAL_AUTH_MODE", "django")
-    monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", ORIGIN)
-    monkeypatch.setenv("RENTAL_ACCOUNT_AUTH_URL", "http://account:8000/internal/auth/session/")
-    monkeypatch.setenv("RENTAL_ACCOUNT_SERVICE_TOKEN", "t" * 64)
-    assert client.get(AUTH + "/mode").json() == {"mode": "django"}
 
 
 @pytest.mark.security
@@ -319,7 +264,6 @@ def test_admin_selector_is_owner_only_and_exposes_no_private_fields(setup):
         seed_local_session(db, 14, "admin", "d")
         seed_local_session(db, 15, "admin", "e")
         db.get(User, 13).is_active = False
-        db.get(User, 14).external_user_id = "external-14"
         db.get(User, 15).password_hash = None
         db.commit()
     path = AUTH + "/admin-permissions"

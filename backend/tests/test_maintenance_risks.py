@@ -46,7 +46,6 @@ def setup(tmp_path, monkeypatch):
         db.add_all([Role(id=1, name="Owner"), Equipment(equipment_id=1, name="Camera",
                        category="camera", daily_rate=100, description="")])
         db.flush()
-        db.add_all([User(id=1, username="tester", external_user_id="test", role_id=1),
                     EquipmentUnit(unit_id=1, equipment_id=1, asset_tag="TEST-1",
                                   unit_status="maintenance", maintenance_cycle=1,
                                   maintenance_started_at=NOW-timedelta(days=20))])
@@ -63,7 +62,7 @@ def setup(tmp_path, monkeypatch):
 
     def client(role=UserRole.OWNER, permissions=(), active=True):
         identity = None if role is None else AuthenticatedUser(
-            external_user_id="test", username="tester", role=role,
+            user_id=1, username="tester", role=role,
             permissions=frozenset(permissions), is_active=active)
         app.dependency_overrides[get_auth_provider] = lambda: Provider(identity)
         return TestClient(app)

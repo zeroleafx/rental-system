@@ -98,7 +98,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id=f"external-user-{number}",
+        user_id=1,
         username=f"customer-{number}",
         role=role,
         is_active=is_active,
@@ -899,7 +899,6 @@ def test_external_user_mapping(engine):
             booking.user_id,
         )
 
-        assert user.external_user_id == (
             "external-user-1"
         )
 
@@ -967,7 +966,7 @@ def test_username_conflict(engine):
     submit_booking(engine)
 
     conflicting_identity = AuthenticatedUser(
-        external_user_id="different-external-id",
+        user_id=1,
         username="customer-1",
         role=UserRole.CUSTOMER,
         is_active=True,

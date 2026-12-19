@@ -4,7 +4,7 @@ import {
   rentalOperation, hasRentalPermission, adminWriteBlocked, performRentalOperation,
   adminBookingErrorMessage,
 } from '../api/adminBookingsApi.js';
-import { PAGE_SIZE, bookingStatusLabel, rentalStatusLabel } from '../api/myBookingsApi.js';
+import { PAGE_SIZE, bookingStatusLabel, rentalStatusLabel, bookingStatusTone, rentalStatusTone } from '../api/myBookingsApi.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
 import './my-bookings.css';
 import './admin-bookings.css';
@@ -48,7 +48,7 @@ function BookingList({ todayTask, listHash }) {
   const timeHeading = todayTask === 'pickup' ? '預計取件時間'
     : todayTask === 'return' ? '預計歸還時間' : '建立時間';
   return <>
-    <a className="booking-link" href="#admin">← 管理概覽</a>
+    <a className="booking-link" href="#admin">← 回到管理概覽</a>
     <div className="booking-heading">
       <h1>{todayTask === 'pickup' ? '今日待取件' : todayTask === 'return' ? '今日待歸還' : '租借管理'}</h1>
       <button className="booking-secondary" disabled={state.loading} onClick={() => load({ ...params })}>重新整理</button>
@@ -76,7 +76,7 @@ function BookingList({ todayTask, listHash }) {
       <table className="admin-booking-table">
         <thead><tr><th scope="col">訂單編號</th><th scope="col">顧客</th><th scope="col">狀態</th><th scope="col">件數</th><th scope="col">總額</th><th scope="col">{timeHeading}</th><th scope="col">操作</th></tr></thead>
         <tbody>{state.rows.map(row => <tr key={row.booking_id}>
-          <td>{row.booking_number}</td><td>{row.username}</td><td><span className="booking-status">{bookingStatusLabel(row.status)}</span></td>
+          <td>{row.booking_number}</td><td>{row.username}</td><td><span className={`booking-status status-${bookingStatusTone(row.status)}`}>{bookingStatusLabel(row.status)}</span></td>
           <td>{row.rental_count}</td><td>{money(row.total_amount)}</td><td>{time(todayTask ? row.task_scheduled_at : row.created_at)}</td>
           <td><a className="booking-link" href={`${listHash}/${row.booking_id}`}>詳情</a></td>
         </tr>)}</tbody>
@@ -189,7 +189,7 @@ function BookingDetail({ bookingId, identity, listHash, todayTask }) {
         <h2>{booking.booking_number}</h2>
         <dl className="booking-facts">
           <div><dt>顧客</dt><dd>{booking.username}</dd></div>
-          <div><dt>預約狀態</dt><dd><span className="booking-status">{bookingStatusLabel(booking.status)}</span></dd></div>
+          <div><dt>預約狀態</dt><dd><span className={`booking-status status-${bookingStatusTone(booking.status)}`}>{bookingStatusLabel(booking.status)}</span></dd></div>
           <div><dt>訂單總金額</dt><dd>{money(booking.total_amount)}</dd></div>
           <div><dt>建立時間</dt><dd>{time(booking.created_at)}</dd></div>
           <div><dt>付款期限</dt><dd>{time(booking.payment_deadline_at)}</dd></div>
@@ -202,7 +202,7 @@ function BookingDetail({ bookingId, identity, listHash, todayTask }) {
           <h3>{row.equipment_name} · {row.asset_tag}</h3>
           <a className="booking-link" href={`#admin/units/${row.unit_id}`}>查看器材與維護檢查（需器材查看權限）</a>
           <dl className="booking-facts">
-            <div><dt>租借狀態</dt><dd><span className="booking-status">{rentalStatusLabel(row.status)}</span></dd></div>
+            <div><dt>租借狀態</dt><dd><span className={`booking-status status-${rentalStatusTone(row.status)}`}>{rentalStatusLabel(row.status)}</span></dd></div>
             <div><dt>目前器材狀態</dt><dd>{unitLabel(row.unit_status)}</dd></div>
             <div><dt>租借開始</dt><dd>{time(row.start_at)}</dd></div>
             <div><dt>租借結束</dt><dd>{time(row.end_at)}</dd></div>

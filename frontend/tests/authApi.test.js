@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getSessionStatus, managementIdentity, LOGIN_URL, PROFILE_URL, LOGOUT_URL } from '../src/api/authApi.js';
+import { getSessionStatus, managementIdentity } from '../src/api/authApi.js';
 
 import { hasRentalPermission } from '../src/api/adminBookingsApi.js';
 import { hasEquipmentPermission } from '../src/api/equipmentUnitsApi.js';
@@ -46,12 +46,6 @@ test('invalid identity is never accepted', async t => {
 test('network failure remains unavailable', async t => {
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('network'); });
   assert.deepEqual(await getSessionStatus(), { status: 'unavailable' });
-});
-
-test('account links stay on the same origin and logout is confirmation only', () => {
-  assert.equal(LOGIN_URL, '/account/login/?next=%2F');
-  assert.equal(PROFILE_URL, '/account/profile/');
-  assert.equal(LOGOUT_URL, '/account/rental-logout/');
 });
 
 test('server-confirmed session enables the existing rental and equipment management permission contracts', async t => {

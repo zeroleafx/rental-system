@@ -405,7 +405,7 @@ def test_return_operator_identity_conflict(
     booking_id, _ = checked_out_booking
 
     identity = AuthenticatedUser(
-        external_user_id="different-external-id",
+        user_id=1,
         username="user-1",
         role=UserRole.ADMIN,
         is_active=True,
@@ -979,7 +979,6 @@ def test_return_operator_recorded(
 
         operator = db.scalar(
             select(User).where(
-                User.external_user_id
                 == "external-user-400"
             )
         )

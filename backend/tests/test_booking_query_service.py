@@ -101,7 +101,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id=f"external-user-{number}",
+        user_id=1,
         username=f"customer-{number}",
         role=role,
         is_active=is_active,
@@ -737,7 +737,7 @@ def test_username_change_preserves_ownership(engine):
     booking = make_booking(engine)
 
     identity = AuthenticatedUser(
-        external_user_id="external-user-1",
+        user_id=1,
         username="new-username",
         role=UserRole.CUSTOMER,
         is_active=True,
@@ -761,7 +761,7 @@ def test_same_username_different_identity_denied(engine):
     booking = make_booking(engine)
 
     identity = AuthenticatedUser(
-        external_user_id="different-external-user",
+        user_id=1,
         username="customer-1",
         role=UserRole.CUSTOMER,
         is_active=True,

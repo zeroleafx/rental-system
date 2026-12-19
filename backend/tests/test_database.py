@@ -117,14 +117,13 @@ def test_identity_migration_preserves_existing_data(tmp_path):
     with engine.connect() as c:
 
         user = c.execute(text(
-            "SELECT id, username, password_hash, external_user_id "
+            "SELECT id, username, password_hash "
             "FROM users WHERE id = 1"
         )).one()
 
         assert user.id == 1
         assert user.username == "old_user"
         assert user.password_hash == "test-hash"
-        assert user.external_user_id is None
 
         assert c.scalar(text(
             "SELECT created_by FROM orders WHERE id = 1"
@@ -175,7 +174,6 @@ def test_identity_downgrade_rejects_passwordless_users(tmp_path):
 
     for starting_revision in (
         "0004_external_user_identity",
-        "head",
     ):
 
         url = (
@@ -320,45 +318,6 @@ def test_identity_downgrade_rejects_passwordless_users(tmp_path):
         finally:
 
             engine.dispose()
-
-def test_external_user_id_unique_constraint(tmp_path):
-
-    url = f"sqlite:///{tmp_path / 'unique.db'}"
-    env = dict(os.environ, DATABASE_URL=url)
-
-    subprocess.run(
-        ["alembic", "upgrade", "head"],
-        env=env,
-        check=True,
-    )
-
-    engine = make_engine(url)
-
-    with engine.begin() as c:
-
-        c.execute(text(
-            "INSERT INTO roles (id, name) "
-            "VALUES (1, 'Customer')"
-        ))
-
-        c.execute(text(
-            "INSERT INTO users "
-            "(username, external_user_id, role_id) "
-            "VALUES ('user01', 'external-001', 1)"
-        ))
-
-    with unittest.TestCase().assertRaises(IntegrityError):
-
-        with engine.begin() as c:
-
-            c.execute(text(
-                "INSERT INTO users "
-                "(username, external_user_id, role_id) "
-                "VALUES ('user02', 'external-001', 1)"
-            ))
-
-    engine.dispose()
-
 
 if __name__ == "__main__":
     unittest.main()

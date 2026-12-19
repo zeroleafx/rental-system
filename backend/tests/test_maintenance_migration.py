@@ -318,7 +318,7 @@ def upgraded_database(legacy_database):
 def make_owner():
 
     return AuthenticatedUser(
-        external_user_id="legacy-owner-001",
+        user_id=1,
         username="legacy_owner",
         role=UserRole.OWNER,
         is_active=True,
@@ -474,7 +474,6 @@ def test_legacy_user_identity_preserved(
             WHERE id = 1
         """)).one()
 
-    assert row.external_user_id == "legacy-owner-001"
     assert row.username == "legacy_owner"
     assert row.password_hash is None
     assert row.role_id == 1

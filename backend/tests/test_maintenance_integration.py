@@ -58,14 +58,14 @@ END = datetime(2030, 1, 12, 2, 0)
 
 
 CUSTOMER = AuthenticatedUser(
-    external_user_id="customer-integration-001",
+    user_id=1,
     username="customer001",
     role=UserRole.CUSTOMER,
     is_active=True,
 )
 
 OWNER = AuthenticatedUser(
-    external_user_id="owner-integration-001",
+    user_id=1,
     username="owner001",
     role=UserRole.OWNER,
     is_active=True,

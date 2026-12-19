@@ -21,7 +21,7 @@ Auth dependency 的 HTTPException 由對應 router 展平，details 為 null；�
 | 422 | 格式／參數不合規 | 顯示提示並修正輸入 |
 | 503 | AuthProvider 不可用 | 提示服務未就緒或暫時不可用，不當成未登入 |
 
-未配置帳號時保留 UnavailableAuthProvider（503）；已配置的 DjangoAuthProvider 依有效 session、帳號啟用與服務狀態回 401／403／503。GET /api/v1/auth/me 的已處理認證錯誤有 Cache-Control: no-store。Django 私有 service_forbidden（403）由 FastAPI 視為 authentication_unavailable（503），不是瀏覽器管理權限錯誤。
+SQLite Session 驗證依登入狀態、帳號啟用與服務狀態回傳 401、403 或 503。GET /api/v1/auth/me 的已處理認證錯誤有 Cache-Control: no-store。
 
 ## 2. 錯誤代碼索引
 

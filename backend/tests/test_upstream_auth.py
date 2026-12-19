@@ -20,7 +20,6 @@ def test_registration_login_and_session_revocation(tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'auth.db'}"
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("AUTH_SECURE_COOKIE", "false")
-    monkeypatch.setenv("RENTAL_AUTH_MODE", "local")
     monkeypatch.setenv("RENTAL_BROWSER_ORIGIN", "http://localhost:5173")
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True)
     engine = make_engine(url)

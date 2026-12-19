@@ -17,6 +17,10 @@
 }
 .booking-list-progress dd { font-weight: 600; }
 .booking-status { display: inline-block; padding: 3px 10px; border-radius: 5px; background: #edf0e7; color: #254e3d; font-size: 13px; }
+.booking-status.status-positive { background: #e4f3e8; color: #21643a; }
+.booking-status.status-warning { background: #fff2d5; color: #79551b; }
+.booking-status.status-negative { background: #fde8e7; color: #9b302c; }
+.booking-status.status-neutral { background: #ebedf0; color: #4b5563; }
 .booking-link { color: #254e3d; text-decoration: underline; text-underline-offset: 3px; }
 .booking-secondary, .booking-danger { border: 1px solid #cad2c7; border-radius: 5px; padding: 9px 16px; background: #fff; font-size: 14px; }
 .booking-danger { color: #842c28; border-color: #842c28; }

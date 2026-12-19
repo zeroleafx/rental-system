@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { requestJson } from '../api/apiClient.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
-import { parseUnitId, listEquipmentUnits, unitStatusLabel, formatTaipeiSeconds } from '../api/equipmentUnitsApi.js';
+import { parseUnitId, listEquipmentUnits, unitStatusLabel, unitStatusTone, formatTaipeiSeconds } from '../api/equipmentUnitsApi.js';
 import {
-  ALERT_TYPES, ALERT_STATUSES, LEVELS, alertChoices, hasRiskPermission, listAlerts,
+  ALERT_TYPES, ALERT_STATUSES, alertStatusTone, LEVELS, alertChoices, hasRiskPermission, listAlerts,
   listPolicies, listMaintenanceRecords, getRiskAssessment,
   updateAlert, scanAlerts, savePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage, maintenanceReferenceInput,
 } from '../api/risksApi.js';
@@ -187,7 +187,7 @@ function AlertsPanel({ session, unresolved = false }) {
       {!page.items.length && <p className="booking-card">沒有符合條件的警示。</p>}
       {page.items.map(row => <article className="booking-card" key={row.alert_id}>
         <div className="risk-row"><h2>#{row.alert_id} · {ALERT_TYPES[row.alert_type]}</h2>
-          <Severity value={row.severity}/><span className="booking-status">{ALERT_STATUSES[row.status]}</span></div>
+          <Severity value={row.severity}/><span className={`booking-status status-${alertStatusTone(row.status)}`}>{ALERT_STATUSES[row.status]}</span></div>
         <p className="risk-notes">{row.message}</p>
         <dl className="booking-facts">
           <div><dt>實體器材 ID</dt><dd>{row.unit_id === null ? '未指定' : <a className="booking-link" href={'#admin/risks/units/' + row.unit_id}>{row.unit_id} · 查看風險</a>}</dd></div>
@@ -215,7 +215,7 @@ function AlertsPanel({ session, unresolved = false }) {
 function AssessmentCard({ assessment: a }) {
   return <section className="booking-card">
     <div className="risk-row"><h2>{a.equipment_name} · {a.asset_tag}</h2><Severity value={a.level} assessment/></div>
-    <div className="risk-row"><span className="booking-status">{unitStatusLabel(a.unit_status)}</span>
+    <div className="risk-row"><span className={`booking-status status-${unitStatusTone(a.unit_status)}`}>{unitStatusLabel(a.unit_status)}</span>
       {a.service_due && <span className="risk-badge risk-medium">已超過保養門檻</span>}</div>
     <p className="booking-muted">評估時間（UTC+8）：{formatTaipeiSeconds(a.as_of)}。由後端規則評估，非故障機率。</p>
     <dl className="booking-facts">
@@ -500,7 +500,7 @@ function PoliciesPanel({ session }) {
 
 export default function RisksPage({ session, section, unitId, onRetry }) {
   if (!hasRiskPermission(session)) return <section className="my-bookings admin-bookings">
-    <a className="booking-link" href="#admin">← 管理概覽</a><h1>風險管理</h1>
+    <a className="booking-link" href="#admin">← 回到管理概覽</a><h1>風險管理</h1>
     <p role="status">{session?.status === 'loading' ? '正在確認登入權限…'
       : session?.status === 'anonymous' ? '請先登入管理帳號。'
         : session?.status === 'unavailable' ? '帳號驗證服務暫時無法使用。'

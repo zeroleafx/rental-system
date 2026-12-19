@@ -1,6 +1,4 @@
-import React, { useMemo, useRef } from 'react';
-import { hasEquipmentPermission } from '../api/equipmentUnitsApi.js';
-import EquipmentCreateForm from './EquipmentCreateForm.jsx';
+import React, { useMemo } from 'react';
 import { EquipmentPhoto } from './EquipmentPhoto.jsx';
 import { formatRate, useEquipment } from './equipmentData.js';
 import './equipment.css';
@@ -11,7 +9,7 @@ function searchText(value) {
   return value.normalize('NFKC').toLowerCase().replace(/[–—]/g, '-');
 }
 
-export default function EquipmentListPage({ filters, onFiltersChange, identity }) {
+export default function EquipmentListPage({ filters, onFiltersChange }) {
   const { result, retry } = useEquipment();
   const items = result.items ?? EMPTY_ITEMS;
   const categories = useMemo(
@@ -26,14 +24,6 @@ export default function EquipmentListPage({ filters, onFiltersChange, identity }
       terms.every(term => name.includes(term));
   });
   const hasFilters = Boolean(filters.category || terms.length);
-  const canCreateEquipment = hasEquipmentPermission(identity, 'manage_equipment');
-  const createDisclosure = useRef(null);
-  const createTrigger = useRef(null);
-
-  function refreshCatalog(equipment) {
-    if (equipment.is_listed && hasFilters) onFiltersChange({ query: '', category: '' });
-    retry();
-  }
 
   return (
     <section className="equipment-directory" aria-labelledby="equipment-heading">
@@ -42,15 +32,6 @@ export default function EquipmentListPage({ filters, onFiltersChange, identity }
         <p>依器材名稱或分類瀏覽，查看每日租金基準與器材詳情，實際按小時計費。</p>
       </div>
 
-      {canCreateEquipment && (
-        <details ref={createDisclosure} className="equipment-catalog-create">
-          <summary ref={createTrigger} className="primary">新增器材</summary>
-          <EquipmentCreateForm onCreated={refreshCatalog} onCancel={() => {
-            createDisclosure.current.open = false;
-            createTrigger.current.focus();
-          }} />
-        </details>
-      )}
 
       {items.length > 0 && (
         <div className="catalog-filters" role="search" aria-label="器材篩選">

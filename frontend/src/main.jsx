@@ -15,7 +15,8 @@ import { Navigation, RestrictedPage } from './pages/RouteAccess.jsx';
 import './rental-theme.css';
 import AccountControls from './pages/AccountControls.jsx';
 import LocalAccountPage from './pages/LocalAccountPage.jsx';
-import { getBrowserSession, managementIdentity, LOGIN_URL, PROFILE_URL } from './api/authApi.js';
+import PasswordRecoveryPage from './pages/PasswordRecoveryPage.jsx';
+import { getBrowserSession, managementIdentity } from './api/authApi.js';
 
 function App() {
   const [hash, setHash] = useState(() => window.location.hash);
@@ -32,9 +33,7 @@ function App() {
   }
   const sessionKey = JSON.stringify(session);
   const identity = managementIdentity(session);
-  const accountLink = session.mode === 'local' ? '#account'
-    : session.status === 'authenticated' ? PROFILE_URL
-    : session.status === 'anonymous' ? LOGIN_URL : null;
+  const accountLink = '#account';
   const [filters, setFilters] = useState({ query: '', category: '' });
   const isEquipmentDetail = hash.startsWith('#equipment/');
   const equipmentId = isEquipmentDetail ? hash.slice('#equipment/'.length) : '';
@@ -58,7 +57,8 @@ function App() {
   const riskSection = isUnresolvedAlerts ? 'unresolved' : hash === '#admin/risks/policies' ? 'policies'
     : hash === '#admin/risks/units' || isRiskUnitDetail ? 'units' : 'alerts';
   const riskUnitId = isRiskUnitDetail ? hash.slice('#admin/risks/units/'.length) : null;
-  const isAccount = ['#account', '#account/permissions', '#login', '#register'].includes(hash);
+  const isAccount = ['#account', '#account/permissions', '#login', '#register', '#forgot-password'].includes(hash)
+    || hash.startsWith('#reset-password');
   const view = isAccount ? 'account' : hash === '#equipment' || isEquipmentDetail
     ? 'equipment'
     : hash === '#bookings' || isBookingDetail ? 'bookings'
@@ -134,10 +134,12 @@ function App() {
       </div>}
       {view === 'equipment' && (equipmentId
         ? <EquipmentDetailPage key={equipmentId} equipmentId={equipmentId} />
-        : <EquipmentListPage filters={filters} onFiltersChange={setFilters} identity={identity} />)}
+        : <EquipmentListPage filters={filters} onFiltersChange={setFilters} />)}
       {restricted && <RestrictedPage session={session} accountLink={accountLink} onRetry={refreshSession} />}
       {view === 'bookings' && !restricted && <MyBookingsPage key={sessionKey + (bookingId ?? 'list')} bookingId={bookingId} />}
-      {isAccount && !restricted && <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />}
+      {isAccount && !restricted && (hash === '#forgot-password' || hash.startsWith('#reset-password')
+        ? <PasswordRecoveryPage key={hash} />
+        : <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />)}
       {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} />}
       {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + hash} bookingId={adminBookingId} identity={identity} todayTask={todayTask} listHash={adminBookingListHash} />}
       {isAdminAccounts && !restricted && <AdminAccountsPage key={sessionKey} identity={identity} />}

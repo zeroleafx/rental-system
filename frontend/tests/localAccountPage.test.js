@@ -17,10 +17,7 @@ test('account initial rendering distinguishes local, legacy, unavailable and own
     assert.match(page(anonymous), /type="password"/);
     assert.match(page(anonymous), /建立顧客帳號/);
     assert.match(controls(anonymous), /href="#account"/);
-    assert.match(controls({ mode: "local", status: "inactive" }), /<button[^>]*aria-expanded="false"[^>]*>登出<\/button>/);
-    assert.match(controls({ ...anonymous, mode: 'django' }), /\/account\/login\//);
-    assert.doesNotMatch(page({ ...anonymous, mode: 'django' }), /type="password"/);
-    assert.doesNotMatch(page({ mode: 'local', status: 'unavailable' }), /type="password"/);
+    assert.match(controls({ mode: "local", status: "inactive" }), /<button[^>]*aria-expanded="false"[^>]*>登出<\/button>/);    assert.doesNotMatch(page({ mode: 'local', status: 'unavailable' }), /type="password"/);
     const owner = { mode: 'local', status: 'authenticated', role: 'Owner', username: 'owner', permissions: [] };
     const customer = { ...owner, role: 'Customer' };
     assert.match(page(owner), /href="#account\/permissions"/);
