@@ -10,7 +10,7 @@ export function routeAccess(session) {
   const identity = authenticated ? managementIdentity(session) : null;
   const can = key => !!identity && (identity.role === 'Owner' || identity.permissions.includes(key));
   return {
-    bookings: authenticated,
+    bookings: authenticated && session.role === 'Customer',
     overview: !!identity,
     adminBookings: can('view_rentals'),
     accounts: session?.mode === 'local' && Boolean(identity),

@@ -17,6 +17,7 @@ services:
       ECPAY_HASH_IV: "${ECPAY_HASH_IV:-EkRm7iFT261dpevs}"
       # Optional public URL (e.g. a tunnel) so ECPay can POST the server notification.
       RENTAL_PUBLIC_BASE_URL: "${RENTAL_PUBLIC_BASE_URL:-}"
+      RISK_SCAN_INTERVAL_SECONDS: "${RISK_SCAN_INTERVAL_SECONDS:-300}"
     volumes:
       - ./backend/app:/app/app
       - ./backend/alembic.ini:/app/alembic.ini

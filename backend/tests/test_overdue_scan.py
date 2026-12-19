@@ -86,9 +86,9 @@ def test_page_boundaries_and_query_count(engine, n):
     assert 'RENTALS.RENTAL_ID >' not in pages[0][0]
     for sql, params in pages[1:]:
         assert 'RENTALS.RENTAL_ID >' in sql
-    # Overlap and service-due have one SELECT each on this fixture.
+    # Closing ended rentals, overlap and service-due have one SELECT each on this fixture.
     # No SELECT per overdue rental is allowed.
-    assert len(statements) == len(pages) + 2
+    assert len(statements) == len(pages) + 3
     assert projection(engine) == [(i, i, 'overdue', 'open', 'medium', MESSAGE) for i in ids]
     assert scan(engine) == result(0)
 

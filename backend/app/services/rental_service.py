@@ -41,7 +41,7 @@ from app.schemas.booking import (
 
 from app.services import availability_service
 
-from app.services.risk_events import record_overdue
+from app.services.risk_events import record_overdue, resolve_finished_rentals
 from app.services.transaction_service import (
     begin_write_transaction,
 )
@@ -109,7 +109,8 @@ def expire_pending_bookings(db: Session, now):
 
         expired_count += 1
 
-    db.flush()
+    if expired_count:
+        resolve_finished_rentals(db)
 
     return expired_count
 
@@ -983,9 +984,9 @@ def return_booking(
 
         booking.status = "completed"
 
-        # 12. 寫入目前交易
+        # 12. 寫入目前交易，並結案已排除的逾期／重疊警示
 
-        db.flush()
+        resolve_finished_rentals(db)
 
         # 13. 建立回傳資料
 
@@ -1495,6 +1496,8 @@ def cancel_my_booking(
                         notes=event_notes,
                     )
                 )
+
+            resolve_finished_rentals(db)
 
         # 情況二：已確認的訂單
 
@@ -2228,6 +2231,8 @@ def _finish_refund(db, booking, rentals, payment, now):
                 notes="取消申請核准，已退款",
             )
         )
+
+    resolve_finished_rentals(db)
 
 
 def _refund_with_ecpay(db, booking_id, refund):

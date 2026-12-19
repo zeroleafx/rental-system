@@ -4,7 +4,13 @@ import StoreInformation from './StoreInformation.jsx';
 // 這裡引入首頁使用的 Sony A7 IV 照片和門市資訊元件。
 // 照片用在首頁主視覺，門市資訊則放在服務區下方。
 
-export default function CustomerHome({ onPending, accountLink }) {
+export default function CustomerHome({ onPending, accountLink, access }) {
+  // Management accounts cannot book, so their card opens the management side instead.
+  const records = access.adminBookings
+    ? { title: '租借管理', text: '查看所有訂單，處理取件、歸還與取消申請。', href: '#admin/bookings', link: '前往租借管理' }
+    : access.overview
+      ? { title: '管理後台', text: '查看目前帳號可以使用的管理功能。', href: '#admin', link: '前往管理概覽' }
+      : { title: '租借紀錄', text: '查看預約進度和歸還紀錄。', href: '#bookings', link: '前往我的預約' };
   return <>
     <section className="camera-hero" aria-labelledby="camera-hero-heading">
       <div className="camera-hero-copy">
@@ -36,13 +42,13 @@ export default function CustomerHome({ onPending, accountLink }) {
         {/* 器材目錄卡片說明列表能用名稱或分類查找。
           卡片連結與首頁的「瀏覽器材」按鈕都會開同一份器材列表。 */}
         <article className="service-card">
-          <h3>租借紀錄</h3>
-          <p>查看預約進度和歸還紀錄。</p>
-          <button type="button" onClick={() => onPending('租借紀錄')}>功能準備中</button>
+          <h3>{records.title}</h3>
+          <p>{records.text}</p>
+          <a className="service-link" href={records.href}>{records.link} <span aria-hidden="true">↗</span></a>
         </article>
         <article className="service-card">
           <h3>個人帳戶</h3>
-          <p>登入後管理個人資料與預約。</p>
+          <p>{access.overview ? '管理個人資料與帳號安全。' : '登入後管理個人資料與預約。'}</p>
           {accountLink
             ? <a className="service-link" href={accountLink}>前往個人帳戶 <span aria-hidden="true">↗</span></a>
             : <button type="button" onClick={() => onPending('帳號服務')}>帳號服務暫不可用</button>}
@@ -58,7 +64,7 @@ export default function CustomerHome({ onPending, accountLink }) {
       <ol>
         <li><span>瀏覽器材<small>查看照片、租金和介紹</small></span></li>
         <li><span>選擇時段<small>填寫預計取件和歸還時間</small></span></li>
-        <li><span>確認預約<small>預約功能準備中</small></span></li>
+        <li><span>確認預約<small>完成付款並查看預約進度</small></span></li>
       </ol>
     </section>
     {/* 租借流程區用簡短步驟說明如何從看器材進到選時段。

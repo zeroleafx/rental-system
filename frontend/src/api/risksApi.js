@@ -60,9 +60,11 @@ function pageQuery(limit, cursor) {
   return q;
 }
 
-export async function listAlerts({ status = '', type = '', severity = '', unresolved = false, limit = PAGE_SIZE, cursor = null, signal } = {}) {
+export async function listAlerts({ status = '', type = '', severity = '', unresolved = false, unitId = null, limit = PAGE_SIZE, cursor = null, signal } = {}) {
   const q = pageQuery(limit, cursor);
   if (unresolved) q.set('unresolved', 'true');
+  const unit = unitId === null ? null : parseUnitId(unitId);
+  if (unit !== null) q.set('unit_id', String(unit));
   if (status) {
     if (!Object.hasOwn(ALERT_STATUSES, status)) throw new ApiError('validation_error');
     q.set('status', status);
@@ -81,8 +83,24 @@ export async function listAlerts({ status = '', type = '', severity = '', unreso
   }
   return validatePage(data, 'alert_id', row => alertValid(row)
     && (!unresolved || row.status === 'open' || row.status === 'investigating')
+    && (unit === null || row.unit_id === unit)
     && (!status || row.status === status) && (!type || row.alert_type === type)
     && (!severity || row.severity === severity), limit, cursor);
+}
+
+// Next action for one unit, derived from stored records only. The backend still
+// validates every write, so a wrong hint can never release a unit.
+export function unitStage(unit, inspections, assessment) {
+  if (unit.unit_status !== 'maintenance') return unit.unit_status;
+  const serviced = assessment.last_serviced_at === null ? -Infinity : Date.parse(assessment.last_serviced_at);
+  const since = inspections.filter(row => Date.parse(row.inspected_at) >= serviced);
+  const current = since.filter(row => row.maintenance_cycle === unit.maintenance_cycle);
+  if (!current.length) {
+    return serviced >= Date.parse(unit.maintenance_started_at) ? 'reinspect' : 'inspect';
+  }
+  if (current[0].inspection_result === 'failed' || since.some(row => row.damage_level >= 2)
+      || assessment.service_due) return 'service';
+  return 'release';
 }
 
 const equipmentPolicyValid = row => row && integer(row.equipment_id, 1)
@@ -211,6 +229,13 @@ export async function savePolicy(equipmentId, fields, session) {
   return write('policy:' + equipmentId, session, 'manage', base + '/equipment-maintenance-policies/' + equipmentId,
     { method: 'PUT', body }, result => equipmentPolicyValid(result) && result.equipment_id === equipmentId
     && result.policy?.calendar_days === body.calendar_days && result.policy.usage_days === body.usage_days);
+}
+
+export async function deletePolicy(equipmentId, session) {
+  if (!integer(equipmentId, 1)) throw new ApiError('invalid_equipment_id');
+  return write('policy:' + equipmentId, session, 'manage', base + '/equipment-maintenance-policies/' + equipmentId,
+    { method: 'DELETE' }, result => equipmentPolicyValid(result) && result.equipment_id === equipmentId
+    && result.policy === null);
 }
 
 export async function addMaintenanceRecord(assessment, fields, session) {

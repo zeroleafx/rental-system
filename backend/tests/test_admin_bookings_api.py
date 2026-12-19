@@ -2859,6 +2859,13 @@ def test_return_api_overdue_return(
 
         assert "逾期歸還" in event.notes
 
+        # The overdue alert stays as history, already closed by the return.
+        from app.models import Alert
+
+        alert = db.scalar(select(Alert).where(Alert.alert_type == "overdue"))
+
+        assert (alert.rental_id, alert.status) == (rental.rental_id, "resolved")
+
 
 # 16. 退役器材歸還後不得恢復出租
 

@@ -73,11 +73,13 @@ export default function AdminAccountsPage({ identity }) {
 
   const page = state.page;
   return <section className="my-bookings admin-bookings">
-    <a className="booking-link" href="#admin">← 管理概覽</a>
     <div className="booking-heading">
       <h1>帳號管理</h1>
-      <button className="booking-secondary" type="button" disabled={busy || state.loading}
+      <div className="booking-heading-actions">
+        <a className="booking-secondary booking-back" href="#admin">← 管理概覽</a>
+        <button className="booking-secondary" type="button" disabled={busy || state.loading}
         onClick={() => load({ ...query })}>重新整理</button>
+      </div>
     </div>
     <form className="booking-card admin-filters" onSubmit={search}>
       <label>帳號<input name="keyword" type="search" placeholder="輸入帳號關鍵字" maxLength={100} disabled={busy} /></label>

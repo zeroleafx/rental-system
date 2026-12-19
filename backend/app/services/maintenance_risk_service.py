@@ -103,6 +103,24 @@ def put_equipment_policy(db, equipment_id, data, identity):
         raise
 
 
+def delete_equipment_policy(db, equipment_id):
+    """Stop service reminders for one model; existing alerts and records are kept."""
+    try:
+        begin_write_transaction(db)
+        equipment = db.get(Equipment, equipment_id)
+        if equipment is None:
+            raise RiskError(404, "equipment_not_found", "找不到器材型號")
+        row = db.get(EquipmentMaintenancePolicy, equipment_id)
+        if row is not None:
+            db.delete(row)
+        result = equipment_policy_read(equipment, None)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+
+
 def latest_record(db, unit_id):
     return db.scalar(select(MaintenanceRecord).where(MaintenanceRecord.unit_id == unit_id)
                      .order_by(MaintenanceRecord.serviced_at.desc(), MaintenanceRecord.maintenance_id.desc()).limit(1))
@@ -217,8 +235,13 @@ def assessment(db, unit_id, now=None):
                             .order_by(Inspection.inspected_at.desc(), Inspection.inspection_id.desc())).all()
     recent = inspections[0].damage_level if inspections else None
     maximum = max((row.damage_level for row in inspections), default=None)
+    # Damage found before the latest service stops raising the level only once the
+    # unit has been inspected again; a service record alone proves nothing.
+    since_service = [row.damage_level for row in inspections
+                     if baseline is not None and row.inspected_at >= baseline]
+    current_maximum = max(since_service, default=maximum)
     policies = {category: MaintenanceThresholds(policy.calendar_days, policy.usage_days)} if policy else {}
-    result = assess_risk(RiskInput(category, calendar, usage, recent, maximum, unit.unit_status), policies)
+    result = assess_risk(RiskInput(category, calendar, usage, recent, current_maximum, unit.unit_status), policies)
     return RiskAssessment(unit_id=unit_id, equipment_name=equipment.name, asset_tag=unit.asset_tag,
                           category=category, unit_status=unit.unit_status,
                           as_of=now.replace(tzinfo=timezone.utc), maintenance_id=last.maintenance_id if last else None,
