@@ -63,13 +63,17 @@ function App() {
   const isAdminSupport = hash === '#admin/support' || hash.startsWith('#admin/support/');
   const supportConversationId = hash.startsWith('#admin/support/') ? hash.slice('#admin/support/'.length) : null;
   const isAdminUnits = hash === '#admin/units' || isUnitDetail;
+  const riskInspectionPath = '#admin/risks/inspection';
+  const isRiskInspection = hash === riskInspectionPath || hash.startsWith(riskInspectionPath + '/');
   const isRiskUnitDetail = hash.startsWith('#admin/risks/units/');
   const isUnresolvedAlerts = hash === '#admin/risks/unresolved';
   const isAdminRisks = hash === '#admin/risks' || isUnresolvedAlerts || hash === '#admin/risks/units'
-    || hash === '#admin/risks/policies' || isRiskUnitDetail;
-  const riskSection = isUnresolvedAlerts ? 'unresolved' : hash === '#admin/risks/policies' ? 'policies'
-    : hash === '#admin/risks/units' || isRiskUnitDetail ? 'units' : 'alerts';
-  const riskUnitId = isRiskUnitDetail ? hash.slice('#admin/risks/units/'.length) : null;
+    || hash === '#admin/risks/policies' || isRiskUnitDetail || isRiskInspection;
+  const riskSection = isUnresolvedAlerts ? 'unresolved' : isRiskInspection ? 'inspection'
+    : hash === '#admin/risks/policies' ? 'policies'
+      : hash === '#admin/risks/units' || isRiskUnitDetail ? 'units' : 'alerts';
+  const riskUnitId = isRiskUnitDetail ? hash.slice('#admin/risks/units/'.length)
+    : isRiskInspection && hash !== riskInspectionPath ? hash.slice(riskInspectionPath.length + 1) : null;
   const isAccount = ['#account', '#account/permissions', '#login', '#register'].includes(hash);
   const view = isAccount ? 'account' : hash === '#equipment' || isEquipmentDetail
     ? 'equipment'

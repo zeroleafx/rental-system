@@ -251,7 +251,7 @@ export function InspectionRetryNotice({ retryable, onRetry }) {
 }
 
 const initialInspection = { inspection_result: '', damage_level: '', rental_id: '', notes: '', usage_days_since_service: '' };
-function UnitDetail({ unitId, identity }) {
+export function UnitDetail({ unitId, identity, inspectionOnly = false }) {
   const [params, setParams] = useState({ offset: 0, revision: 0 });
   const [state, setState] = useState({ loading: true });
   const [feedback, setFeedback] = useState(null);
@@ -332,8 +332,10 @@ function UnitDetail({ unitId, identity }) {
     setFields(old => ({ ...old, [name]: value }));
   }
   return <>
-    <a className="booking-link" href="#admin/units">← 返回實體器材管理</a>
-    <div className="booking-heading"><h1>器材詳情與維護檢查</h1>
+    <a className="booking-link" href={inspectionOnly ? "#admin/risks/inspection" : "#admin/units"}>
+      {inspectionOnly ? "← 選擇其他器材" : "← 返回實體器材管理"}
+    </a>
+    <div className="booking-heading"><h1>{inspectionOnly ? "損耗檢查" : "器材詳情與維護檢查"}</h1>
       <button className="booking-secondary" disabled={busy || state.loading} onClick={() => load()}>重新查詢</button>
     </div>
     {state.loading && <p role="status">正在查詢器材及檢查紀錄…</p>}
@@ -354,7 +356,7 @@ function UnitDetail({ unitId, identity }) {
       <PermissionNotice identity={identity} allowed={allowed} />
       {retryRequired && <InspectionRetryNotice retryable={retryable} onRetry={e => submit(e, 'retry')} />}
       {blocked && !retryRequired && <p className="booking-error" role="alert">此器材有處理中或結果不明的寫入，請重新查詢核對，不要重送。</p>}
-      <section className="booking-card">
+      {!inspectionOnly && <section className="booking-card">
         <h2>變更實體器材狀態</h2>
         {unit.unit_status === 'retired' ? <p>已退役，不可重新啟用。</p> : <form onSubmit={e => submit(e, 'status')}>
           <label className="unit-field">目標狀態<select value={target} disabled={!usable} onChange={e => {
@@ -369,10 +371,13 @@ function UnitDetail({ unitId, identity }) {
             我已確認要變更此器材狀態。</label>
           <button className={target === 'retired' ? 'booking-danger' : 'booking-secondary'} disabled={!usable || !target || !statusConfirm} type="submit">確認變更</button>
         </form>}
-      </section>
+      </section>}
+      {inspectionOnly && unit.unit_status !== 'maintenance' && <p className="booking-muted">
+        僅在維護中的器材可新增檢查。<a className="booking-link" href={`#admin/units/${unit.unit_id}`}>前往實體器材詳情</a>
+      </p>}
       {unit.unit_status === 'maintenance' && <>
         <section className="booking-card">
-          <h2>建立維護檢查</h2>
+          <h2>{inspectionOnly ? "新增器材檢查紀錄" : "建立維護檢查"}</h2>
           <p className="booking-muted">檢查人、檢查時間及本次週期由後端填寫。可選填對應已歸還的租借 ID。</p>
           <form onSubmit={e => submit(e, 'inspection')}>
             <div className="unit-grid">
@@ -392,7 +397,7 @@ function UnitDetail({ unitId, identity }) {
             <button className="booking-secondary" type="submit" disabled={!usable || !fields.inspection_result || fields.damage_level === ''}>儲存檢查結果</button>
           </form>
         </section>
-        <section className="booking-card">
+        {!inspectionOnly && <section className="booking-card">
           <h2>恢復出租</h2>
           {params.offset !== 0 ? <p>請返回最新檢查頁面確認結果。</p>
             : !releaseCandidate ? <p>尚未取得有效週期且通過的最新檢查紀錄，不能提出恢復出租。</p>
@@ -402,7 +407,7 @@ function UnitDetail({ unitId, identity }) {
               我已確認器材符合恢復出租條件，並交由後端驗證。</label>
             <button className="booking-secondary" type="submit" disabled={!usable || !releaseCandidate || !releaseConfirm}>確認恢復出租</button>
           </form>
-        </section>
+        </section>}
       </>}
       <section className="booking-card">
         <h2>檢查歷史</h2>

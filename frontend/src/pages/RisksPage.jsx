@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { UnitDetail } from './EquipmentUnitsPage.jsx';
+import { managementIdentity } from '../api/authApi.js';
 import { requestJson } from '../api/apiClient.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
 import { parseUnitId, listEquipmentUnits, unitStatusLabel, formatTaipeiSeconds } from '../api/equipmentUnitsApi.js';
@@ -110,27 +112,27 @@ function Severity({ value, assessment = false }) {
 
 // Counts are derived only from the validated, currently displayed page.
 export function AlertPageSummary({ items }) {
-  return <section aria-label="本頁警示統計">
-    <h2>本頁警示統計</h2>
-    <p className="booking-muted">本頁共 {items.length} 筆（依目前篩選與分頁，不是全系統總數）。</p>
-    <h3>依處理狀態</h3>
-    <div className="risk-metrics">
-      {Object.entries(ALERT_STATUSES).map(([k, v]) => <article className="booking-card" key={k}>
-        <span>{v}（本頁）</span><strong>{items.filter(row => row.status === k).length}</strong>
-      </article>)}
-    </div>
-    <h3>依警示類型</h3>
+  return <section className="risk-summary" aria-label="本頁警示統計">
     <div className="risk-metrics">
       {Object.entries(ALERT_TYPES).map(([k, v]) => <article className="booking-card" key={k}>
-        <span>{v}（本頁）</span><strong>{items.filter(row => row.alert_type === k).length}</strong>
+        <span>{v}（本頁）</span><strong>{items ? items.filter(row => row.alert_type === k).length : '—'}</strong>
       </article>)}
     </div>
+    <p className="booking-muted">{items
+      ? `本頁共 ${items.length} 筆（依目前篩選與分頁，不是全系統總數）。` : '尚未取得警示統計。'}</p>
   </section>;
 }
 
-function AlertsPanel({ session, unresolved = false }) {
+// Tabs without their own unfiltered alert list still show the latest alert page.
+function LatestAlertSummary() {
+  const state = useRead('summary', signal => listAlerts({ signal }));
+  return <AlertPageSummary items={state.data?.items}/>;
+}
+
+function AlertsPanel({ session, unresolved = false, reminders = false, tabs = null, onRefresh }) {
   const [status, setStatus] = useState('');
-  const [type, setType] = useState('');
+  const [type, setType] = useState(reminders ? 'service_due' : '');
+  const [selectedAlert, setSelectedAlert] = useState(null);
   const [severity, setSeverity] = useState('');
   const [cursors, setCursors] = useState([null]);
   const [confirm, setConfirm] = useState(null);
@@ -141,10 +143,10 @@ function AlertsPanel({ session, unresolved = false }) {
     signal => listAlerts({ unresolved, status, type, severity, cursor, signal }));
   const page = state.data;
   function reset() {
-    setCursors([null]); setConfirm(null); state.refresh();
+    setCursors([null]); setConfirm(null); setSelectedAlert(null); state.refresh(); onRefresh?.();
   }
   function changeFilter(setter, value) {
-    setter(value); setCursors([null]); setConfirm(null); action.clear();
+    setter(value); setCursors([null]); setConfirm(null); setSelectedAlert(null); action.clear();
   }
   function submitAlert(row, target) {
     if (!manage || action.busy || !page || riskWriteBlocked('alert:' + row.alert_id)) return;
@@ -162,14 +164,19 @@ function AlertsPanel({ session, unresolved = false }) {
     }, reset);
   }
   return <>
-    <div className="booking-heading"><h1>{unresolved ? '待處理異常' : '風險管理中心'}</h1><div className="risk-actions">
-      <button className="booking-secondary" disabled={action.busy || state.loading} onClick={reset}>重新整理</button>
-      {manage && <button className="primary" disabled={!page || action.busy || riskWriteBlocked('scan')} onClick={scan}>手動掃描</button>}
-    </div></div>
-    <p className="booking-muted">掃描只新增後端確認的異常警示，不會自動變更器材或租借狀態。警示嚴重度與器材風險等級是不同指標。</p>
+    {!unresolved && !reminders && <AlertPageSummary items={page?.items}/>}
+    {tabs}
+    <section className="booking-card risk-alert-panel">
+    <div className="booking-heading">
+      {unresolved ? <h1>待處理異常</h1> : <h2>{reminders ? '保養提醒清單' : '異常警示清單'}</h2>}
+      <div className="risk-actions">
+        <button className="booking-secondary" disabled={action.busy || state.loading} onClick={reset}>重新整理</button>
+        {manage && <button className="primary" disabled={!page || action.busy || riskWriteBlocked('scan')} onClick={scan}>手動掃描</button>}
+      </div>
+    </div>
     {!manage && <p className="booking-muted">目前僅有查看權限。</p>}
     {riskWriteBlocked('scan') && !action.busy && <p className="booking-error" role="alert">掃描結果待核對，請重新查詢警示，不要重送。</p>}
-    {!unresolved && <section className="booking-card admin-filters" aria-label="警示篩選">
+    {!unresolved && !reminders && <section className="admin-filters risk-alert-filters" aria-label="警示篩選">
       <label>警示類型<select value={type} disabled={action.busy} onChange={e => changeFilter(setType, e.target.value)}>
         <option value="">全部類型</option>{Object.entries(ALERT_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select></label>
@@ -182,33 +189,50 @@ function AlertsPanel({ session, unresolved = false }) {
     </section>}
     <ReadStatus state={state}/><Feedback action={action}/>
     {page && <>
-      {unresolved ? <p className="booking-muted" role="status">待處理與調查中，共 {page.total} 筆。</p>
-        : <AlertPageSummary items={page.items}/>}
-      {!page.items.length && <p className="booking-card">沒有符合條件的警示。</p>}
-      {page.items.map(row => <article className="booking-card" key={row.alert_id}>
-        <div className="risk-row"><h2>#{row.alert_id} · {ALERT_TYPES[row.alert_type]}</h2>
-          <Severity value={row.severity}/><span className="booking-status">{ALERT_STATUSES[row.status]}</span></div>
-        <p className="risk-notes">{row.message}</p>
-        <dl className="booking-facts">
-          <div><dt>實體器材 ID</dt><dd>{row.unit_id === null ? '未指定' : <a className="booking-link" href={'#admin/risks/units/' + row.unit_id}>{row.unit_id} · 查看風險</a>}</dd></div>
-          <div><dt>租借 ID</dt><dd>{row.rental_id ?? '未指定'}</dd></div>
-          <div><dt>警示時間</dt><dd>{time(row.created_at)}</dd></div>
-        </dl>
-        {manage && <div className="risk-actions">
-          {riskWriteBlocked('alert:' + row.alert_id) && !action.busy && <p role="alert">此警示的寫入結果待核對。</p>}
-          {alertChoices(row.status).map(target => <button className="booking-secondary" key={target}
-            disabled={action.busy || riskWriteBlocked('alert:' + row.alert_id)}
-            onClick={() => setConfirm({ id: row.alert_id, target })}>{ALERT_STATUSES[target]}</button>)}
-        </div>}
-        {confirm?.id === row.alert_id && <div className="risk-confirm">
-          <p>確認將此警示標記為「{ALERT_STATUSES[confirm.target]}」？已解決不能重新開啟，器材狀態不會一起變更。</p>
-          <div className="risk-actions"><button className="primary" disabled={action.busy}
-            onClick={() => submitAlert(row, confirm.target)}>確認變更</button>
-          <button className="booking-secondary" onClick={() => setConfirm(null)}>取消</button></div>
-        </div>}
-      </article>)}
-      <Pager cursors={cursors} setCursors={next => { setConfirm(null); setCursors(next); }} page={page} disabled={action.busy}/>
+      <p className="booking-muted" role="status">{unresolved ? `待處理與調查中，共 ${page.total} 筆。` : `本頁 ${page.items.length} 筆`}</p>
+      {!page.items.length && <p>沒有符合條件的警示。</p>}
+      {!!page.items.length && <div className="admin-table-wrap"><table className="admin-booking-table risk-alert-table">
+        <thead><tr>
+          <th scope="col">警示／器材</th><th scope="col">租借 ID</th><th scope="col">異常類型</th>
+          <th scope="col">嚴重度</th><th scope="col">訊息與時間</th><th scope="col">處理狀態</th><th scope="col">操作</th>
+        </tr></thead>
+        <tbody>{page.items.map(row => <React.Fragment key={row.alert_id}>
+          <tr>
+            <td><strong>#{row.alert_id}</strong>{row.unit_id !== null && <small>實體器材 {row.unit_id}</small>}</td>
+            <td>{row.rental_id === null ? '—' : `#${row.rental_id}`}</td>
+            <td>{ALERT_TYPES[row.alert_type]}</td><td><Severity value={row.severity}/></td>
+            <td>{row.message}<small>{time(row.created_at)}</small></td>
+            <td><span className={`booking-status risk-alert-${row.status}`}>{ALERT_STATUSES[row.status]}</span></td>
+            <td><button className="booking-secondary" type="button" aria-expanded={selectedAlert === row.alert_id}
+              disabled={action.busy} onClick={() => {
+                setSelectedAlert(selectedAlert === row.alert_id ? null : row.alert_id); setConfirm(null);
+              }}>處理／詳情</button></td>
+          </tr>
+          {selectedAlert === row.alert_id && <tr><td colSpan={7}><div className="risk-detail">
+            <h3>警示 #{row.alert_id} 詳細資料</h3>
+            <p className="risk-notes">{row.message}</p>
+            <p>目前狀態：{ALERT_STATUSES[row.status]}</p>
+            {manage && <p className="booking-muted">結案不代表器材已修復，也不會變更器材或租借狀態；已解決的警示不能重新開啟。</p>}
+            <div className="risk-actions">
+              {row.unit_id !== null && <a className="booking-link" href={`#admin/risks/units/${row.unit_id}`}>查看器材風險</a>}
+              {manage && alertChoices(row.status).map(target => <button className="booking-secondary" key={target}
+                disabled={action.busy || riskWriteBlocked('alert:' + row.alert_id)}
+                onClick={() => setConfirm({ id: row.alert_id, target })}>{ALERT_STATUSES[target]}</button>)}
+            </div>
+            {manage && riskWriteBlocked('alert:' + row.alert_id) && !action.busy && <p role="alert">此警示的寫入結果待核對。</p>}
+            {confirm?.id === row.alert_id && <div className="risk-confirm">
+              <p>確認將此警示標記為「{ALERT_STATUSES[confirm.target]}」？</p>
+              <div className="risk-actions">
+                <button className="primary" disabled={action.busy} onClick={() => submitAlert(row, confirm.target)}>確認變更</button>
+                <button className="booking-secondary" disabled={action.busy} onClick={() => setConfirm(null)}>取消</button>
+              </div>
+            </div>}
+          </div></td></tr>}
+        </React.Fragment>)}</tbody>
+      </table></div>}
+      <Pager cursors={cursors} setCursors={next => { setConfirm(null); setSelectedAlert(null); setCursors(next); }} page={page} disabled={action.busy}/>
     </>}
+    </section>
   </>;
 }
 
@@ -236,12 +260,13 @@ function AssessmentCard({ assessment: a }) {
   </section>;
 }
 
-function UnitLookup({ session }) {
+function UnitLookup({ session, inspection = false }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState(null);
   const [category, setCategory] = useState('');
   const [modelId, setModelId] = useState('');
   const canInventory = hasRiskPermission(session, 'inventory');
+  const unitPath = inspection ? '#admin/risks/inspection/' : '#admin/risks/units/';
   const inventory = useRead(canInventory ? 'inventory' : null, signal => listEquipmentUnits({ signal }));
   const catalog = useRead(canInventory ? 'equipment-catalog' : null,
     signal => requestJson('/api/v1/equipment/catalog', { signal }));
@@ -261,12 +286,12 @@ function UnitLookup({ session }) {
   const visibleGroups = categoryGroups.filter(([id]) => !selectedModel || String(id) === selectedModel);
   function go(event) {
     event.preventDefault();
-    try { window.location.hash = '#admin/risks/units/' + parseUnitId(value); }
+    try { window.location.hash = unitPath + parseUnitId(value); }
     catch (err) { setError(err); }
   }
   return <>
     <div className="booking-heading">
-      <h1>器材風險與保養</h1>
+      <h2>{inspection ? '選擇要檢查的器材' : '器材風險與保養紀錄'}</h2>
       {canInventory && <button className="booking-secondary" disabled={inventory.loading || catalog.loading}
         onClick={() => { inventory.refresh(); catalog.refresh(); }}>重新整理器材清單</button>}
     </div>
@@ -307,7 +332,7 @@ function UnitLookup({ session }) {
         </tr></thead><tbody>{units.map(row => <tr key={row.unit_id}>
           <td>{row.asset_tag}</td>
           <td>{unitStatusLabel(row.unit_status)}</td>
-          <td><a className="booking-link" href={`#admin/risks/units/${row.unit_id}`}>風險與保養</a></td>
+          <td><a className="booking-link" href={unitPath + row.unit_id}>{inspection ? "損耗檢查" : "風險與保養"}</a></td>
         </tr>)}</tbody></table></div>
       </details>)}
     </>}
@@ -391,7 +416,7 @@ function UnitPanel({ unitId, session }) {
   }
   return <>
     <a className="booking-link" href="#admin/risks/units">← 返回器材查詢</a>
-    <div className="booking-heading"><h1>器材風險評估與保養紀錄</h1>
+    <div className="booking-heading"><h2>器材風險評估與保養紀錄</h2>
       <button className="booking-secondary" disabled={action.busy || assessment.loading || history.loading} onClick={reset}>重新查詢</button></div>
     <ReadStatus state={assessment}/><Feedback action={action}/>
     {a && <><AssessmentCard assessment={a}/>
@@ -446,7 +471,7 @@ function PoliciesPanel({ session }) {
     }, () => { state.refresh(); setConfirm(false); });
   }
   return <>
-    <div className="booking-heading"><h1>器材保養門檻</h1>
+    <div className="booking-heading"><h2>器材保養門檻</h2>
       <button className="booking-secondary" disabled={action.busy || state.loading} onClick={() => {
         setConfirm(false); state.refresh();
       }}>重新查詢</button></div>
@@ -499,6 +524,7 @@ function PoliciesPanel({ session }) {
 }
 
 export default function RisksPage({ session, section, unitId, onRetry }) {
+  const [summaryRevision, setSummaryRevision] = useState(0);
   if (!hasRiskPermission(session)) return <section className="my-bookings admin-bookings">
     <a className="booking-link" href="#admin">← 管理概覽</a><h1>風險管理</h1>
     <p role="status">{session?.status === 'loading' ? '正在確認登入權限…'
@@ -507,14 +533,35 @@ export default function RisksPage({ session, section, unitId, onRetry }) {
           : '目前帳號沒有風險查看權限。'}</p>
     <button className="booking-secondary" disabled={session?.status === 'loading'} onClick={onRetry}>重新確認登入狀態</button>
   </section>;
+  const maintenance = section === 'units' || section === 'policies';
+  const alerts = section === 'alerts' || section === 'unresolved';
+  const tabs = <nav className="risk-tabs" aria-label="風險管理導覽">
+    <a aria-current={alerts ? 'page' : undefined} href="#admin/risks">異常總覽</a>
+    <a aria-current={section === 'inspection' ? 'page' : undefined} href="#admin/risks/inspection">損耗檢查</a>
+    <a aria-current={maintenance ? 'page' : undefined} href="#admin/risks/units">保養提醒</a>
+  </nav>;
   return <section className="my-bookings admin-bookings equipment-units risk-page" aria-label="風險管理">
-    <nav className="risk-tabs" aria-label="風險管理導覽">
-      <a aria-current={section === 'alerts' ? 'page' : undefined} href="#admin/risks">異常警示</a>
-      <a aria-current={section === 'units' ? 'page' : undefined} href="#admin/risks/units">器材風險與保養</a>
-      <a aria-current={section === 'policies' ? 'page' : undefined} href="#admin/risks/policies">保養門檻</a>
-    </nav>
-    {['alerts', 'unresolved'].includes(section) ? <AlertsPanel session={session} unresolved={section === 'unresolved'}/>
-      : section === 'policies' ? <PoliciesPanel session={session}/>
-        : unitId === null ? <UnitLookup session={session}/> : <UnitPanel key={unitId} unitId={unitId} session={session}/>}
+    {section !== 'unresolved' && <header className="risk-hero">
+      <p className="risk-kicker">序品 · CAMERA RENTALS / OPERATIONS</p>
+      <h1>異常與保養風險管理</h1>
+      <p>追蹤租借異常、器材損耗與保養提醒。</p>
+    </header>}
+    {alerts ? <AlertsPanel session={session} unresolved={section === 'unresolved'} tabs={tabs}/> : <>
+      {unitId === null && <LatestAlertSummary key={summaryRevision}/>}
+      {tabs}
+    </>}
+    {section === 'inspection' && (hasRiskPermission(session, 'inventory')
+      ? unitId === null ? <UnitLookup session={session} inspection/>
+        : <UnitDetail key={unitId} unitId={unitId} identity={managementIdentity(session)} inspectionOnly/>
+      : <p className="booking-card">查看器材與損耗檢查紀錄需要庫存查看權限。</p>)}
+    {maintenance && <div className="risk-actions risk-maintenance-links">
+      {section === 'policies' ? <a className="booking-link" href="#admin/risks/units">← 返回保養提醒</a>
+        : <a className="booking-secondary" href="#admin/risks/policies">器材保養門檻</a>}
+    </div>}
+    {section === 'policies' && <PoliciesPanel session={session}/>}
+    {section === 'units' && (unitId === null ? <>
+      <AlertsPanel session={session} reminders onRefresh={() => setSummaryRevision(n => n + 1)}/>
+      <UnitLookup session={session}/>
+    </> : <UnitPanel key={unitId} unitId={unitId} session={session}/>)}
   </section>;
 }
