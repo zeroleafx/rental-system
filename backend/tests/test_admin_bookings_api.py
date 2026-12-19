@@ -3961,3 +3961,28 @@ def test_admin_overview_counts_taipei_day_and_limits_results_by_permission(api, 
     assert risk_only["order_trend"] is None
     provider.identity = make_identity()
     assert client.get(path).status_code == 403
+
+
+@pytest.mark.parametrize("task,rental_status", [("pickup", "confirmed"), ("return", "checked_out")])
+def test_today_task_list_sorts_by_earliest_matching_time_before_pagination(api, monkeypatch, task, rental_status):
+    client, provider, engine = api
+    later = create_booking(client, provider)
+    earlier = create_booking(client, provider, number=2, quantity=2)
+    with Session(engine) as db:
+        for booking, hours in [(later, [9]), (earlier, [10, 8])]:
+            db.get(Booking, booking["booking_id"]).status = "confirmed"
+            for item, hour in zip(booking["rentals"], hours, strict=True):
+                rental = db.get(Rental, item["rental_id"])
+                scheduled_at = datetime(2030, 1, 10, hour)
+                rental.status = rental_status
+                rental.start_at = scheduled_at if task == "pickup" else scheduled_at - timedelta(days=1)
+                rental.end_at = scheduled_at + timedelta(days=1) if task == "pickup" else scheduled_at
+        db.commit()
+
+    monkeypatch.setattr(availability_service, "utc_now", lambda: datetime(2030, 1, 10, 1))
+    for offset, booking, hour in [(0, earlier, 8), (1, later, 9)]:
+        response = client.get(BASE_URL, params={"today_task": task, "limit": 1, "offset": offset})
+        assert response.status_code == 200
+        (row,) = response.json()
+        assert row["booking_id"] == booking["booking_id"]
+        assert row["task_scheduled_at"] == f"2030-01-10T{hour:02}:00:00Z"

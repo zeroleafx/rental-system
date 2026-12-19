@@ -2,12 +2,12 @@
 from datetime import timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func, literal, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.schemas import AuthenticatedUser, UserRole
-from app.services.rental_tasks import TodayTask, taipei_day_start, today_rental_task
+from app.services.rental_tasks import TodayTask, taipei_day_start, today_rental_task_time
 from app.services.maintenance_service import (
     MaintenanceServiceError,
     enter_maintenance,
@@ -1637,11 +1637,18 @@ def list_admin_bookings(
         .scalar_subquery()
     )
 
+    task_time = (
+        today_rental_task_time(today_task, taipei_day_start(now))
+        if today_task is not None else literal(None)
+    )
+    scheduled_at = task_time.label("task_scheduled_at")
+
     query = (
         select(
             Booking,
             User,
             rental_count.label("rental_count"),
+            scheduled_at,
         )
         .join(
             User,
@@ -1650,7 +1657,7 @@ def list_admin_bookings(
     )
 
     if today_task is not None:
-        query = query.where(today_rental_task(today_task, taipei_day_start(now)))
+        query = query.where(task_time.is_not(None))
 
     # 計算已超過付款期限的訂單
 
@@ -1711,23 +1718,18 @@ def list_admin_bookings(
                 )
             )
 
-    # 最新訂單優先，並進行分頁
-
-    query = (
-        query
-        .order_by(
-            Booking.created_at.desc(),
-            Booking.booking_id.desc(),
-        )
-        .limit(limit)
-        .offset(offset)
+    ordering = (
+        (scheduled_at.asc(), Booking.booking_id.asc())
+        if today_task is not None
+        else (Booking.created_at.desc(), Booking.booking_id.desc())
     )
+    query = query.order_by(*ordering).limit(limit).offset(offset)
 
     records = db.execute(query).all()
 
     results = []
 
-    for booking, user, count in records:
+    for booking, user, count, task_at in records:
 
         results.append(
             AdminBookingSummary(
@@ -1748,6 +1750,7 @@ def list_admin_bookings(
                     booking.created_at
                 ),
                 rental_count=count,
+                **({"task_scheduled_at": to_utc_aware(task_at)} if task_at is not None else {}),
             )
         )
 

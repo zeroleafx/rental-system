@@ -39,11 +39,13 @@ function App() {
   const equipmentId = isEquipmentDetail ? hash.slice('#equipment/'.length) : '';
   const isBookingDetail = hash.startsWith('#bookings/');
   const bookingId = isBookingDetail ? hash.slice('#bookings/'.length) : null;
-  const todayTask = hash === '#admin/bookings/today-pickups' ? 'pickup'
-    : hash === '#admin/bookings/today-returns' ? 'return' : undefined;
-  const isAdminBookingDetail = !todayTask && hash.startsWith('#admin/bookings/');
-  const adminBookingId = isAdminBookingDetail ? hash.slice('#admin/bookings/'.length) : null;
-  const isAdminBookings = hash === '#admin/bookings' || Boolean(todayTask) || isAdminBookingDetail;
+  const todayBookingRoute = hash.match(/^#admin\/bookings\/(today-pickups|today-returns)(?:\/(.*))?$/);
+  const todayTask = todayBookingRoute?.[1] === 'today-pickups' ? 'pickup'
+    : todayBookingRoute ? 'return' : undefined;
+  const adminBookingListHash = todayBookingRoute ? `#admin/bookings/${todayBookingRoute[1]}` : '#admin/bookings';
+  const adminBookingId = todayBookingRoute ? todayBookingRoute[2] ?? null
+    : hash.startsWith('#admin/bookings/') ? hash.slice('#admin/bookings/'.length) : null;
+  const isAdminBookings = hash === '#admin/bookings' || Boolean(todayBookingRoute) || adminBookingId !== null;
   const isUnitDetail = hash.startsWith('#admin/units/');
   const unitId = isUnitDetail ? hash.slice('#admin/units/'.length) : null;
   const isAdminUnits = hash === '#admin/units' || isUnitDetail;
@@ -130,7 +132,7 @@ function App() {
       {view === 'bookings' && !restricted && <MyBookingsPage key={sessionKey + (bookingId ?? 'list')} bookingId={bookingId} />}
       {isAccount && !restricted && <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />}
       {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} />}
-      {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + hash} bookingId={adminBookingId} identity={identity} todayTask={todayTask} />}
+      {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + hash} bookingId={adminBookingId} identity={identity} todayTask={todayTask} listHash={adminBookingListHash} />}
       {isAdminUnits && !restricted && <EquipmentUnitsPage key={sessionKey + (unitId ?? 'list')} unitId={unitId} identity={identity} />}
       {isAdminRisks && !restricted && <RisksPage key={sessionKey + hash} session={session} section={riskSection} unitId={riskUnitId}
         onRetry={refreshSession} />}

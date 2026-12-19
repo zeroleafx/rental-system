@@ -102,6 +102,7 @@ BookingId = Annotated[
 @router.get(
     "",
     response_model=list[AdminBookingSummary],
+    response_model_exclude_unset=True,
     summary="管理員查詢所有租借訂單",
 )
 def list_admin_bookings_endpoint(

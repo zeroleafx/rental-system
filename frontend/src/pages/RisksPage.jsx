@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { requestJson } from '../api/apiClient.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
 import { parseUnitId, listEquipmentUnits, unitStatusLabel, formatTaipeiSeconds } from '../api/equipmentUnitsApi.js';
 import {
@@ -237,29 +238,77 @@ function AssessmentCard({ assessment: a }) {
 function UnitLookup({ session }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState(null);
+  const [category, setCategory] = useState('');
+  const [modelId, setModelId] = useState('');
   const canInventory = hasRiskPermission(session, 'inventory');
   const inventory = useRead(canInventory ? 'inventory' : null, signal => listEquipmentUnits({ signal }));
+  const catalog = useRead(canInventory ? 'equipment-catalog' : null,
+    signal => requestJson('/api/v1/equipment/catalog', { signal }));
+  const models = new Map((catalog.data ?? []).map(model => [model.equipment_id, model]));
+  const groups = new Map();
+  for (const row of inventory.data ?? []) {
+    if (!groups.has(row.equipment_id)) groups.set(row.equipment_id, []);
+    groups.get(row.equipment_id).push(row);
+  }
+  const categories = [...new Set([...groups.keys()].map(id => models.get(id)?.category).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'zh-TW'));
+  const selected = categories.includes(category) ? category : '';
+  const categoryGroups = [...groups]
+    .filter(([id]) => !selected || models.get(id)?.category === selected)
+    .sort(([a], [b]) => (models.get(a)?.name ?? '').localeCompare(models.get(b)?.name ?? '', 'zh-TW') || a - b);
+  const selectedModel = selected && categoryGroups.some(([id]) => String(id) === modelId) ? modelId : '';
+  const visibleGroups = categoryGroups.filter(([id]) => !selectedModel || String(id) === selectedModel);
   function go(event) {
     event.preventDefault();
     try { window.location.hash = '#admin/risks/units/' + parseUnitId(value); }
     catch (err) { setError(err); }
   }
   return <>
-    <div className="booking-heading"><h1>器材風險與保養</h1></div>
-    <form className="booking-card admin-filters" onSubmit={go}>
-      <label>實體器材 ID<input required inputMode="numeric" value={value} onChange={e => { setValue(e.target.value); setError(null); }}/></label>
-      <button className="booking-secondary" type="submit">查詢器材</button>
-    </form>
-    {error && <p className="booking-error" role="alert">{riskErrorMessage(error)}</p>}
-    <p className="booking-muted">具備器材庫存查看權限時可從下方清單選取；僅有風險查看權限，也可直接輸入實體器材 ID。</p>
+    <div className="booking-heading">
+      <h1>器材風險與保養</h1>
+      {canInventory && <button className="booking-secondary" disabled={inventory.loading || catalog.loading}
+        onClick={() => { inventory.refresh(); catalog.refresh(); }}>重新整理器材清單</button>}
+    </div>
+    {!canInventory && <>
+      <form className="booking-card admin-filters" onSubmit={go}>
+        <label>實體器材 ID<input required inputMode="numeric" value={value}
+          onChange={e => { setValue(e.target.value); setError(null); }}/></label>
+        <button className="booking-secondary" type="submit">查詢器材</button>
+      </form>
+      {error && <p className="booking-error" role="alert">{riskErrorMessage(error)}</p>}
+    </>}
     {canInventory && <>
+      <div className="booking-card admin-filters">
+        <label>器材分類
+          <select value={selected} disabled={inventory.loading || catalog.loading || !categories.length}
+            onChange={event => { setCategory(event.target.value); setModelId(''); }}>
+            <option value="">全部分類</option>
+            {categories.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <label>器材型號（選填）
+          <select value={selectedModel} disabled={!selected || inventory.loading || catalog.loading}
+            onChange={event => setModelId(event.target.value)}>
+            <option value="">{selected ? '該分類的全部型號' : '請先選擇分類'}</option>
+            {selected && categoryGroups.map(([id]) => (
+              <option key={id} value={id}>{models.get(id).name}</option>
+            ))}
+          </select>
+        </label>
+      </div>
       <ReadStatus state={inventory}/>
-      <button className="booking-secondary" disabled={inventory.loading} onClick={inventory.refresh}>重新查詢器材清單</button>
-      {inventory.data && (!inventory.data.length ? <p>沒有實體器材。</p> :
+      {inventory.data && <ReadStatus state={catalog}/>}
+      {inventory.data && !inventory.data.length && <p>沒有實體器材。</p>}
+      {!catalog.loading && visibleGroups.map(([id, units]) => <details key={id} open className="booking-card equipment-unit-group">
+        <summary>{models.get(id)?.name ?? `器材型號 #${id}`} · {units.length} 台</summary>
         <div className="admin-table-wrap"><table className="admin-booking-table"><thead><tr>
-          <th scope="col">資產編號</th><th scope="col">實體 ID</th><th scope="col">狀態</th><th scope="col">評估</th>
-        </tr></thead><tbody>{inventory.data.map(row => <tr key={row.unit_id}><td>{row.asset_tag}</td><td>{row.unit_id}</td>
-          <td>{unitStatusLabel(row.unit_status)}</td><td><a className="booking-link" href={'#admin/risks/units/' + row.unit_id}>風險與保養</a></td></tr>)}</tbody></table></div>)}
+          <th scope="col">資產編號</th><th scope="col">狀態</th><th scope="col">評估</th>
+        </tr></thead><tbody>{units.map(row => <tr key={row.unit_id}>
+          <td>{row.asset_tag}</td>
+          <td>{unitStatusLabel(row.unit_status)}</td>
+          <td><a className="booking-link" href={`#admin/risks/units/${row.unit_id}`}>風險與保養</a></td>
+        </tr>)}</tbody></table></div>
+      </details>)}
     </>}
   </>;
 }

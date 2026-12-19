@@ -10,7 +10,7 @@ from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
 from app.models import Alert, Booking
 from app.services import availability_service
-from app.services.rental_tasks import TAIPEI_OFFSET, taipei_day_start, today_rental_task
+from app.services.rental_tasks import TAIPEI_OFFSET, taipei_day_start, today_rental_task_time
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin-overview"])
 TREND_DAYS = 7
@@ -43,10 +43,10 @@ def read_overview(
 
     if identity.role == UserRole.OWNER or "view_rentals" in identity.permissions:
         overview.pending_pickups = db.scalar(
-            select(func.count()).select_from(Booking).where(today_rental_task("pickup", day_start))
+            select(func.count()).select_from(Booking).where(today_rental_task_time("pickup", day_start).is_not(None))
         )
         overview.pending_returns = db.scalar(
-            select(func.count()).select_from(Booking).where(today_rental_task("return", day_start))
+            select(func.count()).select_from(Booking).where(today_rental_task_time("return", day_start).is_not(None))
         )
         local_date = func.date(Booking.created_at, "+8 hours")
         counts = dict(db.execute(

@@ -27,7 +27,7 @@ function Paging({ offset, rows, loading, onPage }) {
   </nav>;
 }
 
-function BookingList({ todayTask }) {
+function BookingList({ todayTask, listHash }) {
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState('');
   const [params, setParams] = useState({ keyword: '', status: '', offset: 0 });
@@ -45,6 +45,8 @@ function BookingList({ todayTask }) {
     setState({ loading: true });
     setParams(next);
   }
+  const timeHeading = todayTask === 'pickup' ? '預計取件時間'
+    : todayTask === 'return' ? '預計歸還時間' : '建立時間';
   return <>
     <a className="booking-link" href="#admin">← 管理概覽</a>
     <div className="booking-heading">
@@ -72,11 +74,11 @@ function BookingList({ todayTask }) {
     {state.rows?.length === 0 && <p className="booking-card">沒有符合條件的訂單。</p>}
     {!!state.rows?.length && <div className="admin-table-wrap">
       <table className="admin-booking-table">
-        <thead><tr><th scope="col">訂單編號</th><th scope="col">顧客</th><th scope="col">狀態</th><th scope="col">件數</th><th scope="col">總額</th><th scope="col">建立時間</th><th scope="col">操作</th></tr></thead>
+        <thead><tr><th scope="col">訂單編號</th><th scope="col">顧客</th><th scope="col">狀態</th><th scope="col">件數</th><th scope="col">總額</th><th scope="col">{timeHeading}</th><th scope="col">操作</th></tr></thead>
         <tbody>{state.rows.map(row => <tr key={row.booking_id}>
           <td>{row.booking_number}</td><td>{row.username}</td><td><span className="booking-status">{bookingStatusLabel(row.status)}</span></td>
-          <td>{row.rental_count}</td><td>{money(row.total_amount)}</td><td>{time(row.created_at)}</td>
-          <td><a className="booking-link" href={`#admin/bookings/${row.booking_id}`}>詳情</a></td>
+          <td>{row.rental_count}</td><td>{money(row.total_amount)}</td><td>{time(todayTask ? row.task_scheduled_at : row.created_at)}</td>
+          <td><a className="booking-link" href={`${listHash}/${row.booking_id}`}>詳情</a></td>
         </tr>)}</tbody>
       </table>
     </div>}
@@ -118,7 +120,7 @@ function BookingEvents({ bookingId }) {
   </section>;
 }
 
-function BookingDetail({ bookingId, identity }) {
+function BookingDetail({ bookingId, identity, listHash, todayTask }) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState({ loading: true });
   const [feedback, setFeedback] = useState(null);
@@ -174,7 +176,8 @@ function BookingDetail({ bookingId, identity }) {
     }
   }
   return <>
-    <a className="booking-link" href="#admin/bookings">← 返回租借管理</a>
+    <a className="booking-link" href={listHash}>← 返回{todayTask === 'pickup' ? '今日待取件'
+      : todayTask === 'return' ? '今日待歸還' : '租借管理'}</a>
     <div className="booking-heading"><h1>租借訂單詳情</h1>
       <button className="booking-secondary" disabled={busy || state.loading} onClick={() => reload()}>重新查詢</button>
     </div>
@@ -233,9 +236,10 @@ function BookingDetail({ bookingId, identity }) {
 }
 
 // Without a server-confirmed management identity, writes remain disabled.
-export default function AdminBookingsPage({ bookingId, identity = null, todayTask }) {
+export default function AdminBookingsPage({ bookingId, identity = null, todayTask, listHash = '#admin/bookings' }) {
   return <section className="my-bookings admin-bookings" aria-label="管理員租借管理">
     <p className="booking-muted">管理作業 · 所有時間皆以台灣時間（UTC+8）顯示</p>
-    {bookingId === null ? <BookingList todayTask={todayTask} /> : <BookingDetail bookingId={bookingId} identity={identity} />}
+    {bookingId === null ? <BookingList todayTask={todayTask} listHash={listHash} />
+      : <BookingDetail bookingId={bookingId} identity={identity} todayTask={todayTask} listHash={listHash} />}
   </section>;
 }
