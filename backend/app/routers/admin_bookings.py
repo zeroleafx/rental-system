@@ -21,6 +21,7 @@ from app.schemas.booking import (
     AdminBookingSummary,
     BookingRead,
     BookingError,
+    CancellationReview,
     RentalEventRead,
 )
 
@@ -33,6 +34,7 @@ from app.services.rental_service import (
     checkout_booking,
     return_booking,
     list_booking_events,
+    review_cancellation,
 )
 
 
@@ -83,6 +85,15 @@ ReturnIdentity = Annotated[
     AuthenticatedUser,
     Depends(
         require_permission("return_rentals")
+    ),
+]
+
+# 取消申請審核權限
+
+CancelIdentity = Annotated[
+    AuthenticatedUser,
+    Depends(
+        require_permission("cancel_rentals")
     ),
 ]
 
@@ -206,6 +217,33 @@ def return_booking_endpoint(
         identity=identity,
         booking_id=booking_id,
     )
+
+# API 5：管理員審核顧客的取消申請
+
+@router.post(
+    "/{booking_id}/cancellation",
+    response_model=BookingRead,
+    status_code=200,
+    summary="審核取消申請",
+    description=(
+        "核准：退款並取消整筆訂單、釋放器材；"
+        "駁回：訂單改為 cancel_rejected，維持原預約並可照常借出。"
+    ),
+)
+def review_cancellation_endpoint(
+    booking_id: BookingId,
+    review: CancellationReview,
+    identity: CancelIdentity,
+    db: DatabaseSession,
+):
+
+    return review_cancellation(
+        db=db,
+        identity=identity,
+        booking_id=booking_id,
+        decision=review.decision,
+    )
+
 
 # 管理員查詢租借事件紀錄
 

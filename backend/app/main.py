@@ -17,6 +17,7 @@ from app.routers import (
     equipment_units,
     risks,
     maintenance_risks,
+    payments,
 )
 
 
@@ -52,6 +53,7 @@ app.include_router(admin_bookings.router)
 app.include_router(admin_overview.router)
 app.include_router(risks.router)
 app.include_router(maintenance_risks.router)
+app.include_router(payments.router)
 
 
 @app.get("/api/health")

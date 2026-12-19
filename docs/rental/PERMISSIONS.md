@@ -45,6 +45,7 @@
 | GET | /api/v1/admin/bookings/{booking_id} | 拒絕 | 拒絕 | 指定權限 | 允許 | view_rentals |
 | POST | /api/v1/admin/bookings/{booking_id}/checkout | 拒絕 | 拒絕 | 指定權限 | 允許 | checkout_rentals |
 | POST | /api/v1/admin/bookings/{booking_id}/return | 拒絕 | 拒絕 | 指定權限 | 允許 | return_rentals |
+| POST | /api/v1/admin/bookings/{booking_id}/cancellation | 拒絕 | 拒絕 | 指定權限 | 允許 | cancel_rentals |
 | GET | /api/v1/admin/bookings/{booking_id}/events | 拒絕 | 拒絕 | 指定權限 | 允許 | view_rentals |
 | GET | /api/v1/alerts | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks |
 | PATCH | /api/v1/alerts/{alert_id} | 拒絕 | 拒絕 | 指定權限 | 允許 | view_risks, manage_risks |
@@ -88,7 +89,7 @@
 |---|---|---|
 | view_rentals | edit_rentals | 尚無修改預約端點 |
 | view_rentals | checkout_rentals | 已使用 |
-| view_rentals | cancel_rentals | 尚無管理端取消審核端點 |
+| view_rentals | cancel_rentals | `POST /api/v1/admin/bookings/{booking_id}/cancellation` 審核取消申請 |
 | view_rentals | return_rentals | 已使用 |
 | view_products_inventory | manage_equipment | 已使用 |
 | view_products_inventory | update_equipment | 已使用 |

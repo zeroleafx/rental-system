@@ -68,10 +68,18 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 | GET | `/api/v1/bookings/me` | 登入（本人） | 200 | BookingSummary[] |
 | GET | `/api/v1/bookings/{booking_id}` | 登入（本人） | 200 | BookingRead |
 | POST | `/api/v1/bookings/{booking_id}/cancel` | 登入（本人） | 200 | BookingRead |
+| POST | `/api/v1/bookings/{booking_id}/payments/mock` | Customer（本人，僅 mock 模式） | 200 | BookingRead |
+| POST | `/api/v1/bookings/{booking_id}/payments/ecpay` | Customer（本人，僅 ecpay 模式） | 200 | ECPayCheckout |
+| POST | `/api/v1/bookings/{booking_id}/payments/ecpay/refresh` | Customer（本人，僅 ecpay 模式） | 200 | BookingRead |
+| POST | `/api/v1/bookings/{booking_id}/payments/ecpay/abandon` | Customer（本人，僅 ecpay 模式） | 200 | BookingRead |
+| GET | `/api/v1/payments/mode` | 公開 | 200 | `{"mode": "mock" \| "ecpay" \| "disabled"}` |
+| POST | `/api/v1/payments/ecpay/notify` | 綠界伺服器（CheckMacValue） | 200 | `1\|OK` |
+| POST | `/api/v1/payments/ecpay/result` | 顧客瀏覽器自綠界返回（CheckMacValue） | 303 | 轉址到預約頁 |
 | GET | `/api/v1/admin/bookings` | view_rentals | 200 | AdminBookingSummary[] |
 | GET | `/api/v1/admin/bookings/{booking_id}` | view_rentals | 200 | AdminBookingRead |
 | POST | `/api/v1/admin/bookings/{booking_id}/checkout` | checkout_rentals | 200 | BookingRead |
 | POST | `/api/v1/admin/bookings/{booking_id}/return` | return_rentals | 200 | BookingRead |
+| POST | `/api/v1/admin/bookings/{booking_id}/cancellation` | cancel_rentals | 200 | BookingRead |
 | GET | `/api/v1/admin/bookings/{booking_id}/events` | view_rentals | 200 | RentalEventRead[] |
 | GET | `/api/v1/alerts` | view_risks | 200 | AlertPage |
 | PATCH | `/api/v1/alerts/{alert_id}` | view_risks, manage_risks | 200 | AlertRead |
@@ -320,6 +328,41 @@ rental_count 為實體租借紀錄數，不是器材型號數。摘要無 rental
 
 只查本人，成功為 200 BookingRead；不存在或非本人訂單一致回傳 404 `booking_not_found`。明細按 rental_id 遞增排列。
 
+### POST /api/v1/bookings/{booking_id}/payments/mock
+
+模擬金流付款，只在後端設定 `RENTAL_PAYMENT_MODE=mock` 時可用，否則回傳 503 `payment_unavailable`。不會實際扣款，也不會連線任何外部金流。只允許 Customer 為本人的訂單付款，Admin 與 Owner 為 403 `permission_denied`。
+
+Body：`{"outcome": "success" | "failure"}`，不接受其他欄位。
+
+| 情境 | 行為 |
+|---|---|
+| `success` | 在同一個寫入交易內建立 `provider=mock` 的 Payment，並執行與真實金流通知相同的付款確認檢查（金額、期限、器材分配、重複付款）。成功後 Payment 為 paid，Booking 與所有 Rental 改為 confirmed，回傳 200 BookingRead。任何檢查失敗都整筆回滾，不留下付款紀錄 |
+| `failure` | 建立一筆 failed 的 Payment，Booking 維持 pending_payment，回傳 200 BookingRead。可在期限內再付款；failed 付款不會阻擋取消或逾期釋放 |
+| 不存在或非本人訂單 | 404 `booking_not_found` |
+| Booking 不是 pending_payment | 409 `booking_not_payable` |
+| 付款期限已到 | 409 `payment_deadline_passed` |
+| 已有 pending、paid 或退款相關付款 | 409 `booking_payment_requires_review` |
+
+### 綠界 ECPay 信用卡付款
+
+設定 `RENTAL_PAYMENT_MODE=ecpay` 及 `ECPAY_MERCHANT_ID`、`ECPAY_HASH_KEY`、`ECPAY_HASH_IV`、`ECPAY_ENV`（stage / production）。只使用信用卡（`ChoosePayment=Credit`），因為 ATM、超商付款要數天後才入帳，超過 15 分鐘付款期限。
+
+1. `POST /api/v1/bookings/{booking_id}/payments/ecpay`（本人 Customer，無 body）：建立 pending 的 `provider=ecpay` Payment，Booking 改為 `payment_verifying`，回傳 `{"action_url", "fields"}`。前端把 fields 以 POST 表單送到 action_url。`payment_verifying` 不受付款期限逾期影響，避免顧客在期限邊緣付款成功卻被釋放器材。錯誤：`booking_not_payable`、`payment_deadline_passed`、`booking_payment_requires_review`、`payment_amount_invalid`（409），`payment_unavailable`（503）。
+2. 綠界回報付款結果，兩個入口都必須通過 CheckMacValue 與 MerchantID 驗證，重送也不會重複處理：
+   - `POST /api/v1/payments/ecpay/notify`（ReturnURL）：綠界伺服器直接通知，處理後回應 `1|OK`。綠界必須連得到這個網址，因此需要設定公開的 `RENTAL_PUBLIC_BASE_URL`；本機沒有公開網址時收不到。
+   - `POST /api/v1/payments/ecpay/result`（OrderResultURL）：顧客瀏覽器付款後帶結果回來，本機也能使用。處理後 303 轉址到 `#bookings/{booking_id}`。
+3. `POST /api/v1/bookings/{booking_id}/payments/ecpay/refresh`（本人 Customer）：以 QueryTradeInfo 向綠界查詢並套用結果。`TradeStatus=1` 確認付款；查無訂單（顧客沒送出付款頁），或建立超過 10 分鐘仍未付款，視為放棄，Payment 改 failed、Booking 回到 pending_payment（若已過期限即顯示 expired）。查詢失敗為 503 `payment_query_unavailable`。
+
+核准綠界付款的取消申請（`POST /api/v1/admin/bookings/{booking_id}/cancellation`，`approve`）會直接向綠界退刷：先把 Booking 與 Payment 標為 `refunding` 並提交，再呼叫綠界，避免連線等待時鎖住資料庫，也防止重複退款。退款成功後改為 canceled / refunded 並釋放器材；綠界明確拒絕時回到 cancel_requested / paid，回 409 `refund_failed`（message 帶綠界原因）；結果不明時維持 refunding，回 503 `refund_uncertain`，可再次核准重試（此時不能駁回）。
+
+4. `POST /api/v1/bookings/{booking_id}/payments/ecpay/abandon`（本人 Customer）：顧客放棄進行中的付款（例如關掉付款頁）。先向綠界查詢：已付款就直接確認；否則 Payment 改 failed、Booking 立即回到 pending_payment，可重新付款或取消。查詢失敗為 503 `payment_query_unavailable`，不會盲目釋放；沒有進行中的付款為 409 `payment_not_in_progress`。
+
+已放棄或已釋放的付款若之後仍在舊付款頁完成，會先記錄綠界交易編號（防止重送通知時重複退款），再自動向綠界退款；退款失敗時 Payment 標為 `refund_failed`，需人工處理。
+
+前端以彈出視窗開啟綠界付款頁，預約頁保持開啟；視窗關閉或在視窗內按「返回商店」後，預約頁才向綠界查詢結果。彈出視窗被封鎖時改在同一分頁付款。
+
+付款成功時沿用 `confirm_payment_locked` 的所有檢查。若綠界已扣款但訂單無法確認（例如器材已進維護），Payment 仍記為 paid、Booking 維持 payment_verifying，需人工處理退款。綠界後台的「模擬付款」（`SimulatePaid=1`）只在 stage 接受。
+
 ### POST /api/v1/bookings/{booking_id}/cancel
 
 只允許本人執行，不需 body，成功為 200 BookingRead。
@@ -383,10 +426,10 @@ AdminBookingRead 包含 BookingRead 的所有欄位，另加 user_id、username�
 
 權限：`checkout_rentals`。無 body。整筆訂單一次借出，不提供部分借出。
 
-- Booking 必須 confirmed；恰有一筆已驗證的 paid 付款，金額正確且具有 paid_at 與非空白 provider_trade_no；其他付款只能為 failed 或 expired。
+- Booking 必須 confirmed 或 cancel_rejected（取消申請被駁回）；恰有一筆已驗證的 paid 付款，金額正確且具有 paid_at 與非空白 provider_trade_no；其他付款只能為 failed 或 expired。
 - 所有 Rental 均 confirmed，且每件器材的 start_at ≤ 現在時間 < end_at。
 - 實體器材必須 available、分配不得重複，無其他未歸還借出與衝突租借占用。
-- 全部成功才將 Rental 改為 checked_out 並建立對應事件，Booking 保持 confirmed，unit_status 不因借出改為其他狀態。
+- 全部成功才將 Rental 改為 checked_out 並建立對應事件，Booking 保持原狀態（confirmed 或 cancel_rejected），unit_status 不因借出改為其他狀態。
 - 在基本訂單及付款驗證通過後，已全部 checked_out 的訂單重送會回傳目前結果，不重複產生事件。
 - 成功 200 **BookingRead**（不是 AdminBookingRead）。404 找不到訂單；409 條件不符、分配器材缺失或衝突。需要管理員欄位時重新 GET 管理員詳情。
 
@@ -394,11 +437,24 @@ AdminBookingRead 包含 BookingRead 的所有欄位，另加 user_id、username�
 
 權限：`return_rentals`。無 body。整筆一次歸還。
 
-- Booking 為 confirmed 且所有 Rental 都 checked_out；允許提前歸還或逾期歸還（now > end_at 標記逾期）；不重新要求付款驗證。
+- Booking 為 confirmed 或 cancel_rejected，且所有 Rental 都 checked_out；允許提前歸還或逾期歸還（now > end_at 標記逾期）；不重新要求付款驗證。
 - 成功將所有 Rental 改 returned、Booking 改 completed，產生歸還事件。
 - 未退役的實體器材進入新維護週期並等待檢查；已退役保持 retired。不得直接視為恢復可租。
 - 已 completed 且全部 returned 時重送，回傳既有結果，不新增維護週期或事件。
 - 成功 200 **BookingRead**；訂單不存在 404，分配器材缺失、狀態異常／衝突 409。管理員詳情及器材狀態須另外透過讀取 API 更新。
+
+### POST /api/v1/admin/bookings/{booking_id}/cancellation
+
+權限：`cancel_rentals`（需同時具有 `view_rentals`；Owner 不需授權）。審核顧客對已付款預約提出的取消申請。
+
+Body：`{"decision": "approve" | "reject"}`，不接受其他欄位。只有 Booking 為 `cancel_requested` 且所有 Rental 仍為 confirmed（尚未借出）時可審核，否則 409 `booking_not_reviewable` 或 `invalid_rental_status`。
+
+| decision | 行為 |
+|---|---|
+| `approve` | 訂單必須恰有一筆 paid 付款且金額等於訂單總額，且沒有其他需要核對的付款。付款改為 refunded，Booking 與所有 Rental 改為 canceled，每筆 Rental 產生 canceled 事件（notes「取消申請核准，已退款」），器材立即釋放 |
+| `reject` | Booking 改為 cancel_rejected，Rental 維持 confirmed，付款維持 paid。顧客不能再次申請取消；之後可照常借出、歸還，借出不會改變 Booking 狀態 |
+
+自動退款只支援 `mock` 與 `local_demo` 付款；其他金流的付款回 409 `refund_unavailable`，資料不變，需人工處理。成功 200 **BookingRead**；訂單不存在 404。
 
 ### GET /api/v1/admin/bookings/{booking_id}/events
 
@@ -544,8 +600,8 @@ details 可為 null 或物件；多數租借 service 錯誤使用 {}，器材目
 | 項目 | 此版本狀態 |
 |---|---|
 | 金流付款確認 | 已有內部 confirm_booking_payment 與 validate_reserved_units service，非 HTTP API；必須由可信金流驗證後呼叫 |
-| 付款發起／金流 callback／退款／付款查詢 | 未公開 |
-| 管理端取消審核／退款完成／修改預約 | 未公開 |
+| 真實金流付款發起／callback／退款／付款查詢 | 未公開；目前只有模擬金流付款與模擬退款 |
+| 真實金流退款完成通知／修改預約 | 未公開 |
 | 器材型號新增／編輯／刪除及實體器材刪除 | 未公開於本版本 |
 | 部分借出／歸還、延長租期、換器材 | 未公開 |
 | 管理概覽統計 | 未公開 |

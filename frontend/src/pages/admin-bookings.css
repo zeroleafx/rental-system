@@ -13,3 +13,6 @@
 .admin-events li span { color: #68776a; font-size: 14px; }
 .admin-events li p { margin: 5px 0; overflow-wrap: anywhere; }
 .admin-bookings-entry { margin: 16px 0 24px; }
+.booking-review { border-color: #b07624; }
+.booking-review-options { border: 0; padding: 0; margin: 8px 0; }
+.booking-review-options legend { padding: 0; }
