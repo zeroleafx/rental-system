@@ -73,8 +73,6 @@ function UnitList({ identity }) {
   const busyRef = useRef(false);
   const mounted = useMounted();
   const allowed = hasEquipmentPermission(identity, 'manage_equipment');
-  const createDisclosure = useRef(null);
-  const createTrigger = useRef(null);
   const canView = hasEquipmentPermission(identity, 'view_products_inventory');
   const models = new Map((catalog.rows ?? []).map(item => [item.equipment_id, item]));
   const groups = new Map([...models.keys()].map(id => [id, []]));
@@ -180,17 +178,10 @@ function UnitList({ identity }) {
       <div className="booking-heading-actions">
         <a className="booking-secondary booking-back" href="#admin">← 回到管理概覽</a>
         <button className="booking-secondary" disabled={state.loading || busy} onClick={() => { refreshUnits(); refreshCatalog(); }}>重新整理</button>
+        {allowed && <a className="primary" href="#admin/units/new">新增器材</a>}
       </div>
     </div>
     <p className="booking-muted">每筆為一件實體器材。可供分配不代表任意時段均可出租，實際占用由租借紀錄決定。</p>
-    {allowed && <details ref={createDisclosure} className="equipment-catalog-create">
-      <summary ref={createTrigger} className="booking-secondary">{'\u65b0\u589e\u5668\u6750'}</summary>
-      <EquipmentCreateForm onCreated={() => { refreshCatalog(); refreshUnits(); }} onCancel={() => {
-        createDisclosure.current.open = false;
-        createTrigger.current.focus();
-      }} />
-    </details>}
-
     <form className="booking-card admin-filters" onSubmit={event => {
       event.preventDefault(); if (!busy) setParams({ equipmentId: filterId, status: filterStatus });
     }}>
@@ -501,9 +492,24 @@ function UnitDetail({ unitId, identity }) {
   </>;
 }
 
+function CreateEquipment({ identity }) {
+  const allowed = hasEquipmentPermission(identity, 'manage_equipment');
+  return <>
+    <div className="booking-heading"><h1>新增器材</h1>
+      <div className="booking-heading-actions">
+        <a className="booking-secondary booking-back" href="#admin/units">← 返回實體器材管理</a>
+      </div>
+    </div>
+    <PermissionNotice identity={identity} allowed={allowed} />
+    {allowed && <EquipmentCreateForm onCancel={() => { window.location.hash = '#admin/units'; }} />}
+  </>;
+}
+
 export default function EquipmentUnitsPage({ unitId, identity = null }) {
   return <section className="my-bookings admin-bookings equipment-units" aria-label="實體器材管理">
     <p className="booking-muted">管理作業 · 所有時間以台灣時間（UTC+8）顯示</p>
-    {unitId === null ? <UnitList identity={identity} /> : <UnitDetail unitId={unitId} identity={identity} />}
+    {unitId === null ? <UnitList identity={identity} />
+      : unitId === 'new' ? <CreateEquipment identity={identity} />
+      : <UnitDetail unitId={unitId} identity={identity} />}
   </section>;
 }

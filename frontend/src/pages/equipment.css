@@ -354,16 +354,3 @@
 }
 /* 窄螢幕時，器材照片和詳情改為上下排列。
   很小的螢幕也會縮短頁首導覽間距。 */
-.equipment-catalog-create {
-  margin-top: 16px;
-}
-
-.equipment-catalog-create > summary {
-  cursor: pointer;
-}
-
-.equipment-catalog-create > .booking-card {
-  margin-top: 12px;
-}
-/* 在器材列表和新增器材區塊之間保留空間。
-  表單展開後有自己的上方間距，入口也會以可點擊的游標提示。 */
