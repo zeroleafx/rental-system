@@ -21,11 +21,12 @@ function pagination(limit, offset) {
 }
 
 export async function listAdminBookings({
-  limit = PAGE_SIZE, offset = 0, status = '', keyword = '', signal,
+  limit = PAGE_SIZE, offset = 0, status = '', keyword = '', todayTask, signal,
 } = {}) {
   const query = pagination(limit, offset);
   if (status !== '' && !BOOKING_STATUSES.includes(status)) throw new ApiError('invalid_booking_status');
   if (typeof keyword !== 'string' || [...keyword.trim()].length > 100) throw new ApiError('invalid_keyword');
+  if (todayTask) query.set('today_task', todayTask);
   if (status) query.set('booking_status', status);
   if (keyword.trim()) query.set('keyword', keyword.trim());
   const rows = await requestJson(`${path}?${query}`, { signal });

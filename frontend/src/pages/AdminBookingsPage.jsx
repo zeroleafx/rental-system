@@ -27,20 +27,20 @@ function Paging({ offset, rows, loading, onPage }) {
   </nav>;
 }
 
-function BookingList() {
+function BookingList({ todayTask }) {
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState('');
   const [params, setParams] = useState({ keyword: '', status: '', offset: 0 });
   const [state, setState] = useState({ loading: true });
   useEffect(() => {
     const controller = new AbortController();
-    listAdminBookings({ ...params, signal: controller.signal }).then(rows => {
+    listAdminBookings({ ...params, todayTask, signal: controller.signal }).then(rows => {
       if (!controller.signal.aborted) setState({ rows });
     }).catch(error => {
       if (!controller.signal.aborted) setState({ error });
     });
     return () => controller.abort();
-  }, [params]);
+  }, [params, todayTask]);
   function load(next) {
     setState({ loading: true });
     setParams(next);
@@ -48,10 +48,11 @@ function BookingList() {
   return <>
     <a className="booking-link" href="#admin">← 管理概覽</a>
     <div className="booking-heading">
-      <h1>租借管理</h1>
+      <h1>{todayTask === 'pickup' ? '今日待取件' : todayTask === 'return' ? '今日待歸還' : '租借管理'}</h1>
       <button className="booking-secondary" disabled={state.loading} onClick={() => load({ ...params })}>重新整理</button>
     </div>
-    <p className="booking-muted">搜尋訂單編號或使用者名稱。所有資料與操作皆須通過後端權限驗證。</p>
+    {todayTask && <a className="booking-link" href="#admin/bookings">查看全部租借訂單</a>}
+    <p className="booking-muted">可用訂單編號或使用者名稱搜尋。</p>
     <form className="booking-card admin-filters" onSubmit={event => {
       event.preventDefault();
       load({ keyword, status, offset: 0 });
@@ -232,9 +233,9 @@ function BookingDetail({ bookingId, identity }) {
 }
 
 // Without a server-confirmed management identity, writes remain disabled.
-export default function AdminBookingsPage({ bookingId, identity = null }) {
+export default function AdminBookingsPage({ bookingId, identity = null, todayTask }) {
   return <section className="my-bookings admin-bookings" aria-label="管理員租借管理">
     <p className="booking-muted">管理作業 · 所有時間皆以台灣時間（UTC+8）顯示</p>
-    {bookingId === null ? <BookingList /> : <BookingDetail bookingId={bookingId} identity={identity} />}
+    {bookingId === null ? <BookingList todayTask={todayTask} /> : <BookingDetail bookingId={bookingId} identity={identity} />}
   </section>;
 }

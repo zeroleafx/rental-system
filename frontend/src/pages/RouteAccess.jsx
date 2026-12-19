@@ -5,8 +5,8 @@ export function Navigation({ view, access }) {
   return <nav aria-label="首頁導覽">
     <a href="#" aria-current={current('customer')}>顧客首頁</a>
     <a href="#equipment" aria-current={current('equipment')}>瀏覽器材</a>
-    {access.bookings && <a href="#bookings" aria-current={current('bookings')}>我的預約</a>}
-    {access.overview && <a href="#admin" aria-current={current('admin')}>管理概覽<span className="preview-label">預覽</span></a>}
+    {access.bookings && !access.overview && <a href="#bookings" aria-current={current('bookings')}>我的預約</a>}
+    {access.overview && <a href="#admin" aria-current={current('admin')}>管理概覽</a>}
   </nav>;
 }
 

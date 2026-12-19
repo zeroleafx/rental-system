@@ -5,11 +5,12 @@ import CustomerHome from './pages/CustomerHome.jsx';
 import EquipmentDetailPage from './pages/EquipmentDetailPage.jsx';
 import EquipmentListPage from './pages/EquipmentListPage.jsx';
 import MyBookingsPage from './pages/MyBookingsPage.jsx';
+import AdminOverviewPage from './pages/AdminOverviewPage.jsx';
 import AdminBookingsPage from './pages/AdminBookingsPage.jsx';
 import EquipmentUnitsPage from './pages/EquipmentUnitsPage.jsx';
 import RisksPage from './pages/RisksPage.jsx';
 import { routeAccess, requiredAccess } from './api/routeAccess.js';
-import { Navigation, ManagementEntries, RestrictedPage } from './pages/RouteAccess.jsx';
+import { Navigation, RestrictedPage } from './pages/RouteAccess.jsx';
 import './rental-theme.css';
 import AccountControls from './pages/AccountControls.jsx';
 import LocalAccountPage from './pages/LocalAccountPage.jsx';
@@ -38,9 +39,11 @@ function App() {
   const equipmentId = isEquipmentDetail ? hash.slice('#equipment/'.length) : '';
   const isBookingDetail = hash.startsWith('#bookings/');
   const bookingId = isBookingDetail ? hash.slice('#bookings/'.length) : null;
-  const isAdminBookingDetail = hash.startsWith('#admin/bookings/');
+  const todayTask = hash === '#admin/bookings/today-pickups' ? 'pickup'
+    : hash === '#admin/bookings/today-returns' ? 'return' : undefined;
+  const isAdminBookingDetail = !todayTask && hash.startsWith('#admin/bookings/');
   const adminBookingId = isAdminBookingDetail ? hash.slice('#admin/bookings/'.length) : null;
-  const isAdminBookings = hash === '#admin/bookings' || isAdminBookingDetail;
+  const isAdminBookings = hash === '#admin/bookings' || Boolean(todayTask) || isAdminBookingDetail;
   const isUnitDetail = hash.startsWith('#admin/units/');
   const unitId = isUnitDetail ? hash.slice('#admin/units/'.length) : null;
   const isAdminUnits = hash === '#admin/units' || isUnitDetail;
@@ -127,11 +130,11 @@ function App() {
       {view === 'bookings' && !restricted && <MyBookingsPage key={sessionKey + (bookingId ?? 'list')} bookingId={bookingId} />}
       {isAccount && !restricted && <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />}
       {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} />}
-      {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + (adminBookingId ?? 'list')} bookingId={adminBookingId} identity={identity} />}
+      {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + hash} bookingId={adminBookingId} identity={identity} todayTask={todayTask} />}
       {isAdminUnits && !restricted && <EquipmentUnitsPage key={sessionKey + (unitId ?? 'list')} unitId={unitId} identity={identity} />}
       {isAdminRisks && !restricted && <RisksPage key={sessionKey + hash} session={session} section={riskSection} unitId={riskUnitId}
         onRetry={refreshSession} />}
-      {hash === '#admin' && !restricted && <section className="dashboard"><div className="section-heading"><div><p className="eyebrow">WORKSPACE OVERVIEW</p><h1>營運概覽</h1></div><span className="draft">版面預覽</span></div><p className="admin-note">此頁僅供已驗證的管理角色使用。統計 API 尚待整合，未載入任何管理統計資料。各項功能依帳號授權開放，所有操作仍由後端驗證權限。</p><ManagementEntries access={access} /><div className="metrics">{['訂單總數', '器材型號', '庫存概況', '待處理異常'].map(label => <article key={label}><span>{label}</span><strong>—</strong><small>等待資料介面</small></article>)}</div><div className="dashboard-panels"><section className="chart-panel"><div className="section-heading"><h2>訂單趨勢</h2><span>Plotly · 規劃中</span></div><div className="chart-empty"><span aria-hidden="true">▥</span><h3>讓數據說明每一天</h3><p>接上 Python 統計 API 後，將在此呈現訂單趨勢。</p><small>目前未提供示範數字或真實統計。</small></div></section><section className="integration"><h2>模組整合進度</h2>{['登入與權限', '器材與庫存', '訂單管理', '異常檢核'].map(name => <div key={name}><span>{name}</span><span className="tag">待整合</span></div>)}<p>首頁介面已建立，將隨各模組完成逐步串接。</p></section></div></section>}
+      {hash === '#admin' && !restricted && <AdminOverviewPage key={sessionKey} access={access} />}
       {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="關閉提示">×</button></div>}
     </main>
     <footer><a className="footer-brand" href="#" onClick={() => setNotice('')}>序品 <span>攝影器材租借</span></a><span>專題開發預覽</span></footer>

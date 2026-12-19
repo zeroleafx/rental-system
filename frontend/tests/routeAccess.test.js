@@ -30,6 +30,7 @@ test('all management routes require their corresponding grants', () => {
   }
   for (const [hash,key] of [
     ['#admin','overview'],['#admin/bookings','adminBookings'],['#admin/bookings/1','adminBookings'],
+    ['#admin/bookings/today-pickups','adminBookings'],['#admin/bookings/today-returns','adminBookings'],
     ['#admin/units','units'],['#admin/units/1','units'],['#admin/risks','risks'],
     ['#admin/risks/units','risks'],['#admin/risks/units/1','risks'],['#admin/risks/policies','risks'],
     ['#account/permissions','permissions'],['#bookings/1','bookings'],['#admin/unknown','overview'],
@@ -49,6 +50,10 @@ test('rendered navigation, management links, and denial messages match verified 
     }
     const admin = routeAccess(session('Admin',['view_rentals']));
     assert.match(render(Navigation,{view:'admin',access:admin}), /管理概覽/);
+    for (const role of ['Admin', 'Owner']) {
+      assert.doesNotMatch(render(Navigation, {view:'admin', access:routeAccess(session(role))}), /href="#bookings"/);
+    }
+    assert.match(render(Navigation, {view:'bookings', access:routeAccess(session('Customer'))}), /href="#bookings"/);
     const entries = render(ManagementEntries,{access:admin});
     assert.match(entries,/href="#admin\/bookings"/);
     assert.doesNotMatch(entries, /#admin\/units|#admin\/risks|#account\/permissions/);

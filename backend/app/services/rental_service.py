@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.schemas import AuthenticatedUser, UserRole
+from app.services.rental_tasks import TodayTask, taipei_day_start, today_rental_task
 from app.services.maintenance_service import (
     MaintenanceServiceError,
     enter_maintenance,
@@ -1584,6 +1585,7 @@ def list_admin_bookings(
     keyword: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    today_task: TodayTask | None = None,
 ):
 
     validate_admin_booking_access(identity)
@@ -1646,6 +1648,9 @@ def list_admin_bookings(
             Booking.user_id == User.id,
         )
     )
+
+    if today_task is not None:
+        query = query.where(today_rental_task(today_task, taipei_day_start(now)))
 
     # 計算已超過付款期限的訂單
 
