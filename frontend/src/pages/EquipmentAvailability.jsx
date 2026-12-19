@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiErrorMessage } from '../api/apiClient.js';
-import { MAX_QUANTITY, buildRentalItem, createBooking, estimateHourlyPrice, formatTaipeiTime, getAvailability } from '../api/rentalApi.js';
+import { MAX_QUANTITY, buildRentalItem, createBooking, formatTaipeiTime, getAvailability } from '../api/rentalApi.js';
 import { formatRate } from './equipmentData.js';
 import { closingTime, isStoreClosed, openingTime, storeHours } from './storeHours.js';
 import './rental.css';
@@ -13,7 +13,7 @@ let bookingNeedsReview = false;
 function PeriodEndpoint({ name, label, invalid }) {
   return (
     <fieldset className="rental-period-endpoint" aria-describedby={invalid ? 'rental-period-error' : undefined}>
-      <legend>租借{label}時間</legend>
+      <legend>{label}時間</legend>
       <div>
         <input type="date" name={`${name}_date`} aria-label={`${label}日期`} required />
         <input type="time" name={`${name}_time`} aria-label={`${label}時間`}
@@ -23,14 +23,14 @@ function PeriodEndpoint({ name, label, invalid }) {
   );
 }
 
-export default function EquipmentAvailability({ equipmentId, dailyRate }) {
+export default function EquipmentAvailability({ equipmentId }) {
   const [quantity, setQuantity] = useState(1);
-  const [preview, setPreview] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [booking, setBooking] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [bookingError, setBookingError] = useState('');
   const currentQuery = useRef(null);
+  const queryTimer = useRef(null);
   const mounted = useRef(false);
   const submittingRef = useRef(false);
   const review = useRef(false);
@@ -39,12 +39,14 @@ export default function EquipmentAvailability({ equipmentId, dailyRate }) {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      clearTimeout(queryTimer.current);
       currentQuery.current?.abort();
       currentQuery.current = null;
     };
   }, []);
 
   function clearQuote() {
+    clearTimeout(queryTimer.current);
     currentQuery.current?.abort();
     currentQuery.current = null;
     setFeedback(null);
@@ -72,37 +74,19 @@ export default function EquipmentAvailability({ equipmentId, dailyRate }) {
   }
 
   function updatePeriod(event) {
+    if (submittingRef.current || booking || bookingNeedsReview) return;
     clearQuote();
     try {
       const item = readItem(event.currentTarget);
-      if (!item) {
-        setPreview(null);
-        return;
-      }
-      const hours = Math.ceil((Date.parse(item.end_at) - Date.parse(item.start_at)) / 3600000);
-      setPreview(estimateHourlyPrice(dailyRate, hours, item.quantity));
+      if (!item) return;
+      setFeedback({ loading: true });
+      queryTimer.current = setTimeout(() => checkPeriod(item), 300);
     } catch (error) {
-      setPreview(null);
       setFeedback({ error: error.message });
     }
   }
 
-  async function confirmPeriod(event) {
-    event.preventDefault();
-    if (submittingRef.current || booking) return;
-    if (bookingNeedsReview) {
-      setBookingError('有一筆預約結果尚未確認，請先確認訂單紀錄或聯絡管理員。');
-      return;
-    }
-    clearQuote();
-    let item;
-    try {
-      item = readItem(event.currentTarget);
-    } catch (error) {
-      setFeedback({ error: error.message });
-      return;
-    }
-    if (!item) return;
+  async function checkPeriod(item) {
     const controller = new AbortController();
     currentQuery.current = controller;
     setFeedback({ loading: true });
@@ -110,7 +94,7 @@ export default function EquipmentAvailability({ equipmentId, dailyRate }) {
       const result = await getAvailability(item, { signal: controller.signal });
       if (currentQuery.current === controller) setFeedback({ result, item });
     } catch (error) {
-      if (currentQuery.current === controller) setFeedback({ error: apiErrorMessage(error) });
+      if (currentQuery.current === controller) setFeedback({ error: apiErrorMessage(error), retryItem: item });
     } finally {
       if (currentQuery.current === controller) currentQuery.current = null;
     }
@@ -148,7 +132,8 @@ export default function EquipmentAvailability({ equipmentId, dailyRate }) {
     } catch (error) {
       if (error.uncertain) bookingNeedsReview = true;
       if (mounted.current) {
-        clearQuote();
+        if (error.uncertain || error.code === 'insufficient_inventory') clearQuote();
+        if (error.code === 'insufficient_inventory' && !error.uncertain) checkPeriod(feedback.item);
         setBookingError(apiErrorMessage(error));
       }
     } finally {
@@ -164,68 +149,59 @@ export default function EquipmentAvailability({ equipmentId, dailyRate }) {
 
   return (
     <section className="rental-panel equipment-availability" aria-labelledby="equipment-availability-heading">
-      <h2 id="equipment-availability-heading">庫存與可租時段</h2>
-      <dl className="rental-stock" aria-live="polite">
-        <div><dt>實體器材總件數</dt><dd>{result ? result.total_units : '—'}</dd></div>
-        <div><dt>所選時段可租件數</dt><dd>{result ? result.available_quantity : '—'}</dd></div>
-        <div><dt>時段可租狀態</dt><dd>{result ? (result.can_rent ? '可租借' : '數量不足') : '尚未查詢'}</dd></div>
-      </dl>
-      <p className="rental-help">取件和歸還請選營業時間內的時間（台灣時間）。{storeHours}，最少租借 1 小時，超出整小時的部分按 1 小時計費。每件租金按日租金比例計算並四捨五入至元。查詢結果不保留庫存。</p>
+      <h2 id="equipment-availability-heading">預約租借</h2>
+      <p className="rental-help">取件及歸還時間以台灣時間為準。{storeHours}，最少租借 1 小時，未滿整小時的部分進位計費。</p>
 
-      <form className="rental-period-form" onSubmit={confirmPeriod} onChange={updatePeriod}>
+      <form className="rental-period-form" onSubmit={event => event.preventDefault()} onChange={updatePeriod}>
         <fieldset className="rental-fieldset" disabled={locked}>
-          <legend className="rental-visually-hidden">選擇租借時段及數量</legend>
+          <legend className="rental-visually-hidden">選擇租借時段</legend>
           <div className="rental-period-fields">
-            <PeriodEndpoint name="start" label="開始" />
-            <PeriodEndpoint name="end" label="結束" invalid={Boolean(feedback?.error)} />
-            <label>
-              <span>租借數量</span>
-              <select name="quantity" value={maxQuantity ? quantity : ''} disabled={!maxQuantity}
-                onChange={event => {
-                  event.stopPropagation();
-                  setQuantity(Number(event.target.value));
-                  setBookingError('');
-                  review.current = false;
-                }}>
-                {!maxQuantity && <option value="">{result ? '此時段無庫存' : '請先查詢可租時段'}</option>}
-                {Array.from({ length: maxQuantity }, (_, index) => (
-                  <option key={index + 1} value={index + 1}>{index + 1}</option>
-                ))}
-              </select>
-            </label>
+            <PeriodEndpoint name="start" label="取件" />
+            <PeriodEndpoint name="end" label="歸還" invalid={Boolean(feedback?.error)} />
           </div>
-          {!result && !booking && preview && (
-            <p className="rental-help" role="status">
-              初步試算：{preview.rental_hours} 小時，NT${formatRate.format(preview.estimated_total_amount)}（尚未查詢庫存及後端估價）。
-            </p>
-          )}
-          <button className="primary" type="submit" disabled={Boolean(feedback?.loading)}>
-            {feedback?.loading ? '查詢中…' : '查詢可租時段'}
-          </button>
         </fieldset>
+        {!feedback && !booking && <p className="rental-help">選好取件和歸還時間後，系統會自動查詢庫存。</p>}
         {feedback?.loading && <p className="rental-help" role="status">正在查詢庫存…</p>}
         {feedback?.error && (
           <p id="rental-period-error" className="rental-period-error" role="alert">{feedback.error}</p>
         )}
+        {feedback?.retryItem && (
+          <button className="primary" type="button" disabled={locked}
+            onClick={() => checkPeriod(feedback.retryItem)}>重新查詢庫存</button>
+        )}
       </form>
 
+      {result && (
+        <p className="rental-stock" role="status">
+          {maxQuantity ? `所選時段可借 ${result.available_quantity} 台` : '所選時段已無可借器材，請調整取件或歸還時間。'}
+        </p>
+      )}
       {result && maxQuantity > 0 && (
         <div className="rental-quote" aria-live="polite">
-          <h3>租借估價</h3>
-          <p>租借時段：{formatTaipeiTime(result.start_at)} 至 {formatTaipeiTime(result.end_at)}</p>
-          <dl className="rental-stock">
-            <div><dt>租借件數</dt><dd>{quantity}</dd></div>
+          <h3>租借數量與估價</h3>
+          <label className="rental-period-fields">
+            <span>租借數量</span>
+            <select name="quantity" value={quantity} disabled={locked} onChange={event => {
+              setQuantity(Number(event.target.value));
+              setBookingError('');
+              review.current = false;
+            }}>
+              {Array.from({ length: maxQuantity }, (_, index) => (
+                <option key={index + 1} value={index + 1}>{index + 1} 台</option>
+              ))}
+            </select>
+          </label>
+          <dl className="rental-stock rental-estimate" aria-live="polite">
             <div><dt>計費時數</dt><dd>{result.rental_hours} 小時</dd></div>
-            <div><dt>每日每件租金</dt><dd>NT${formatRate.format(result.daily_rate)}</dd></div>
-            <div><dt>每件租金（所選時段）</dt><dd>NT${formatRate.format(result.estimated_unit_amount)}</dd></div>
+            <div><dt>每台租金</dt><dd>NT${formatRate.format(result.estimated_unit_amount)}</dd></div>
             <div><dt>預估總金額</dt><dd>NT${formatRate.format(BigInt(result.estimated_unit_amount) * BigInt(quantity))}</dd></div>
           </dl>
-          <p className="rental-help">每件租金＝每日租金 × 時數 ÷ 24，四捨五入至元後再乘件數。實際庫存與金額以建立預約時後端重新驗證的結果為準。</p>
+          <p className="rental-help">送出預約時會再次確認庫存與金額。</p>
           {result.can_rent && !booking && (
             <form key={quantity} className="rental-period-form" onSubmit={submitBooking}>
               <h3>確認預約</h3>
               <p className="rental-help">
-                此操作需要已登入且啟用的顧客帳號。帳號及金流尚未整合時，系統不會模擬登入或付款成功。
+                請使用顧客帳號登入後建立預約。
               </p>
               <label className="rental-review">
                 <input type="checkbox" required disabled={locked}

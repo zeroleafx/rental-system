@@ -577,3 +577,28 @@ def test_deleting_last_unit_unlists_equipment_but_preserves_restock(setup):
     assert client.get(detail_url).status_code == 404
     assert client.patch(f"{detail_url}/listing", json={"is_listed": True}, headers=HEADERS).status_code == 200
     assert client.get(detail_url).status_code == 200
+
+
+@pytest.mark.security
+def test_password_change_requires_current_password_and_revokes_other_sessions(setup):
+    client, _ = setup
+    url = AUTH + "/password"
+    data = {"current_password": CREDENTIALS["password"], "new_password": "new-password-12"}
+    assert client.put(url, json=data, headers=HEADERS).status_code == 401
+    assert post(client, "/register", CREDENTIALS).status_code == 201
+    assert post(client, "/login", CREDENTIALS).status_code == 200
+    other = client.cookies[local.COOKIE_NAME]
+    client.cookies.clear()
+    assert post(client, "/login", CREDENTIALS).status_code == 200
+    current = client.cookies[local.COOKIE_NAME]
+    assert client.put(url, json=data).status_code == 403
+    failure = client.put(url, json={**data, "current_password": "wrong-password"}, headers=HEADERS)
+    assert failure.status_code == 400
+    assert failure.json()["error_code"] == "incorrect_current_password"
+    assert client.put(url, json=data, headers=HEADERS).status_code == 204
+    assert client.get(AUTH + "/me").status_code == 200
+    client.cookies.set(local.COOKIE_NAME, other)
+    assert client.get(AUTH + "/me").status_code == 401
+    client.cookies.set(local.COOKIE_NAME, current)
+    assert post(client, "/login", CREDENTIALS).status_code == 401
+    assert post(client, "/login", {**CREDENTIALS, "password": data["new_password"]}).status_code == 200

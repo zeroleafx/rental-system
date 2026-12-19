@@ -86,3 +86,28 @@
   color: #304b3d;
   font-size: .875rem;
 }
+
+.account-security h3 {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+}
+
+.account-security details {
+  padding: 14px 16px;
+  border: 1px solid #dce4d9;
+  border-radius: 10px;
+}
+
+.account-security summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.account-password-form {
+  max-width: 25rem;
+  margin-top: 14px;
+}
+
+.account-password-form p {
+  margin: 0;
+}

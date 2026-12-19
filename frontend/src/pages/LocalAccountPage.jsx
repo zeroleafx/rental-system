@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { accountError, getLocalAdmins, getAdminPermissions, loginLocal, registrationErrors, usernameError, checkUsername,
+import { accountError, changeLocalPassword, getLocalAdmins, getAdminPermissions, loginLocal, registrationErrors, usernameError, checkUsername,
   registerLocal, saveAdminPermissions, toggleGrant, PERMISSION_GROUPS } from '../api/authApi.js';
 import './local-account.css';
 
@@ -144,6 +144,7 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
             </div>
           </div>
         </header>
+        <PasswordSettings key={session.username} />
         {session.role === 'Owner' && <a className="primary" href="#account/permissions">管理員權限</a>}
         {session.role === 'Admin' && <section className="account-profile-permissions" aria-labelledby="account-grants">
           <h3 id="account-grants">目前權限</h3>
@@ -153,6 +154,71 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
         </section>}
       </section>)}
     {permissionsPage && <a href="#account">← 返回我的帳戶</a>}
+  </section>;
+}
+
+function PasswordSettings() {
+  const [feedback, setFeedback] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const lock = useRef(false);
+
+  async function save(event) {
+    event.preventDefault();
+    if (lock.current || feedback?.uncertain) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const current = fields.get('current_password');
+    const password = fields.get('new_password');
+    const length = Array.from(password).length;
+    if (length < 8 || length > 16) {
+      setFeedback({ error: '新密碼須為 8～16 個字元。' });
+      return;
+    }
+    if (password !== fields.get('confirm_password')) {
+      setFeedback({ error: '兩次輸入的新密碼不一致。' });
+      return;
+    }
+    lock.current = true;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await changeLocalPassword(current, password);
+      form.reset();
+      setFeedback({ message: '密碼已更新，其他裝置已登出。' });
+    } catch (error) {
+      if (error?.uncertain) form.reset();
+      setFeedback({
+        error: error?.uncertain ? '無法確認密碼是否已更新，請重新登入確認。' : accountError(error),
+        uncertain: error?.uncertain,
+      });
+    } finally {
+      setSaving(false);
+      lock.current = false;
+    }
+  }
+
+  return <section className="account-security" aria-labelledby="account-security-heading">
+    <h3 id="account-security-heading">帳號安全</h3>
+    <details>
+      <summary>變更密碼</summary>
+      <form className="account-password-form" onSubmit={save}>
+        <p>變更後，其他裝置需要重新登入。</p>
+        <label>目前密碼
+          <input name="current_password" type="password" autoComplete="current-password" maxLength={128} required disabled={saving} />
+        </label>
+        <label>新密碼
+          <input name="new_password" type="password" autoComplete="new-password" required disabled={saving} />
+        </label>
+        <label>確認新密碼
+          <input name="confirm_password" type="password" autoComplete="new-password" required disabled={saving} />
+        </label>
+        {feedback?.error && <p className="account-field-error" role="alert">{feedback.error}</p>}
+        {feedback?.message && <p className="account-feedback" role="status">{feedback.message}</p>}
+        <button className="primary" disabled={saving || feedback?.uncertain}>
+          {saving ? '儲存中…' : '儲存新密碼'}
+        </button>
+      </form>
+    </details>
   </section>;
 }
 
