@@ -38,7 +38,7 @@ export default function CustomerHome({ onPending, accountLink }) {
         <article className="service-card">
           <h3>租借紀錄</h3>
           <p>查看預約進度和歸還紀錄。</p>
-          <button type="button" onClick={() => onPending('租借紀錄')}>功能準備中</button>
+          <a className="service-link" href="#bookings">前往我的預約 <span aria-hidden="true">↗</span></a>
         </article>
         <article className="service-card">
           <h3>個人帳戶</h3>
@@ -58,7 +58,7 @@ export default function CustomerHome({ onPending, accountLink }) {
       <ol>
         <li><span>瀏覽器材<small>查看照片、租金和介紹</small></span></li>
         <li><span>選擇時段<small>填寫預計取件和歸還時間</small></span></li>
-        <li><span>確認預約<small>預約功能準備中</small></span></li>
+        <li><span>確認預約<small>完成付款並查看預約進度</small></span></li>
       </ol>
     </section>
     {/* 租借流程區用簡短步驟說明如何從看器材進到選時段。

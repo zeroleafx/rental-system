@@ -70,6 +70,10 @@ test('rendered navigation, management links, and denial messages match verified 
       assert.ok(detail.includes(`href="${listHash}">← 返回${label}`));
       assert.equal(requiredAccess(`${listHash}/1`), 'adminBookings');
     }
+    const { default: CustomerHome } = await vite.ssrLoadModule('/src/pages/CustomerHome.jsx');
+    const home = render(CustomerHome, { accountLink: '#account' });
+    assert.match(home, /href="#bookings">前往我的預約/);
+    assert.doesNotMatch(home, /準備中/);
     const denied = render(RestrictedPage,{session:session('Customer'),accountLink:'#account'});
     assert.match(denied,/沒有存取權限/);
     assert.doesNotMatch(denied,/前往登入|href="#account"/);
