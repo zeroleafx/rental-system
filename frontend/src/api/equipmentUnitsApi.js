@@ -88,7 +88,7 @@ export async function listInspections(value, { limit = PAGE_SIZE, offset = 0, si
 }
 
 export function hasEquipmentPermission(identity, permission) {
-  if (!['manage_equipment', 'update_equipment'].includes(permission) || identity?.is_active !== true) return false;
+  if (!['view_products_inventory', 'manage_equipment', 'update_equipment'].includes(permission) || identity?.is_active !== true) return false;
   return identity.role === 'Owner' || (identity.role === 'Admin'
     && Array.isArray(identity.permissions) && identity.permissions.includes(permission));
 }
@@ -152,7 +152,7 @@ export const unitWriteBlocked = id => pending.has(unitKey(id)) || uncertain.has(
 export const creationBlocked = value => typeof value === 'string' && (pending.has(assetKey(value)) || uncertain.has(assetKey(value)));
 
 const conflicts = new Set([
-  'duplicate_asset_tag', 'equipment_unit_has_active_rentals', 'equipment_unit_retired',
+  'equipment_unit_has_history', 'duplicate_asset_tag', 'equipment_unit_has_active_rentals', 'equipment_unit_retired',
   'inspection_required', 'equipment_unit_not_in_maintenance', 'equipment_unit_checked_out',
   'inspection_rental_unit_mismatch', 'rental_not_returned', 'invalid_maintenance_cycle',
   'invalid_maintenance_time', 'invalid_inspection_time', 'inspection_cycle_mismatch',
@@ -188,6 +188,26 @@ export async function createEquipmentUnit(fields, identity) {
   return write(assetKey(asset_tag), identity, 'manage_equipment', base,
     { method: 'POST', body: { equipment_id, asset_tag } },
     row => validUnit(row) && row.equipment_id === equipment_id && row.asset_tag === asset_tag && row.unit_status === 'available');
+}
+
+const restockKey = id => `restock:${id}`;
+export const restockBlocked = id => pending.has(restockKey(id)) || uncertain.has(restockKey(id));
+
+export async function restockEquipment(id, count, identity) {
+  const equipment_id = parseEquipmentId(id);
+  const quantity = integer(count, 1, 'validation_error');
+  if (quantity > 100) throw new ApiError('validation_error');
+  return write(restockKey(equipment_id), identity, 'manage_equipment', base + '/batch',
+    { method: 'POST', body: { equipment_id, quantity } },
+    rows => uniqueRows(rows, validUnit, 'unit_id') && rows.length === quantity
+      && new Set(rows.map(row => row.asset_tag)).size === quantity
+      && rows.every(row => row.equipment_id === equipment_id && row.unit_status === 'available'));
+}
+
+export async function deleteEquipmentUnit(unit, identity) {
+  const id = parseUnitId(unit.unit_id);
+  return write(unitKey(id), identity, 'manage_equipment', `${base}/${id}?asset_tag=${encodeURIComponent(unit.asset_tag)}`,
+    { method: 'DELETE', allowNoContent: true }, result => result === null);
 }
 
 export async function changeUnitStatus(unit, target, identity) {
@@ -287,6 +307,7 @@ export function equipmentUnitErrorMessage(error) {
     equipment_unit_not_found: '找不到指定的實體器材。',
     equipment_not_found: '找不到對應的器材型號。',
     rental_not_found: '找不到指定的租借紀錄。',
+    equipment_unit_has_history: '此器材已有租借、訂單或維修紀錄，無法刪除。',
     equipment_unit_has_active_rentals: '此器材仍有未完成租借，不可變更狀態。',
     equipment_unit_retired: '已退役器材不能重新啟用。',
     equipment_unit_checked_out: '器材尚未歸還，不能檢查或恢復出租。',

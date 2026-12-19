@@ -328,3 +328,14 @@
     gap: 20px;
   }
 }
+.equipment-catalog-create {
+  margin-top: 16px;
+}
+
+.equipment-catalog-create > summary {
+  cursor: pointer;
+}
+
+.equipment-catalog-create > .booking-card {
+  margin-top: 12px;
+}

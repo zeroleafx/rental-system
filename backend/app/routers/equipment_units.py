@@ -11,15 +11,19 @@ from fastapi import (
     Path,
     Query,
     Request,
+    Response,
 )
 
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.dependencies import require_permission
 from app.database import get_db
+from app.models import Equipment
+from app.services.transaction_service import begin_write_transaction
 
 from app.schemas.equipment_unit import (
     EquipmentUnitCreate,
@@ -31,7 +35,9 @@ from app.schemas.equipment_unit import (
 
 from app.services.equipment_unit_service import (
     EquipmentUnitServiceError,
+    add_generated_units,
     create_equipment_unit,
+    delete_equipment_unit,
     get_equipment_unit,
     list_equipment_units,
     update_equipment_unit_status,
@@ -194,6 +200,20 @@ def get_unit(
     return get_equipment_unit(db, unit_id)
 
 
+@router.delete(
+    "/{unit_id}",
+    status_code=204,
+    dependencies=[Depends(require_permission("manage_equipment"))],
+)
+def delete_unit(
+    unit_id: UnitId,
+    db: DatabaseSession,
+    asset_tag: Annotated[str, Query(min_length=1, max_length=100)],
+):
+    delete_equipment_unit(db, unit_id, asset_tag)
+    return Response(status_code=204)
+
+
 @router.post(
     "",
     response_model=EquipmentUnitRead,
@@ -212,6 +232,29 @@ def create_unit(
         payload.equipment_id,
         payload.asset_tag,
     )
+
+
+class EquipmentUnitBatchCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    equipment_id: int = Field(strict=True, ge=1, le=2**63 - 1)
+    quantity: int = Field(strict=True, ge=1, le=100)
+
+
+@router.post(
+    "/batch",
+    response_model=list[EquipmentUnitRead],
+    status_code=201,
+    dependencies=[Depends(require_permission("manage_equipment"))],
+)
+def create_units(payload: EquipmentUnitBatchCreate, db: DatabaseSession):
+    begin_write_transaction(db)
+    if db.get(Equipment, payload.equipment_id) is None:
+        raise EquipmentUnitServiceError(404, "equipment_not_found", "找不到對應的器材型號")
+    units = add_generated_units(db, payload.equipment_id, payload.quantity)
+    db.flush()
+    result = [EquipmentUnitRead.model_validate(unit) for unit in units]
+    db.commit()
+    return result
 
 
 @router.patch(

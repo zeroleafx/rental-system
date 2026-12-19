@@ -416,3 +416,130 @@ def test_registration_allows_unicode_and_checks_duplicate_username(setup):
     assert post(client, "/check-username", {"username": name}).json() == {"available": False}
     assert post(client, "/register", credentials).status_code == 409
     assert post(client, "/login", credentials).status_code == 200
+
+
+@pytest.mark.security
+def test_create_equipment_requires_manage_permission_and_respects_listing(setup):
+    from app.models import AdminPermission
+
+    client, engine = setup
+    with Session(engine) as db:
+        admin = seed_local_session(db, 10, "admin", "a")
+        customer = seed_local_session(db, 11, "customer", "c")
+        db.add_all(
+            AdminPermission(user_id=10, permission_key=key)
+            for key in ("view_products_inventory", "manage_equipment")
+        )
+        db.commit()
+
+    url = "/api/v1/equipment"
+    payload = {"name": "新相機", "category": "相機", "daily_rate": 800, "is_listed": False}
+    assert client.post(url, json=payload, headers=HEADERS).status_code == 401
+    client.cookies.set(local.COOKIE_NAME, customer)
+    assert client.post(url, json=payload, headers=HEADERS).status_code == 403
+    client.cookies.set(local.COOKIE_NAME, admin)
+    assert client.post(url, json={**payload, "daily_rate": -1}, headers=HEADERS).status_code == 422
+    hidden = client.post(url, json=payload, headers=HEADERS)
+    assert hidden.status_code == 201
+    assert client.get(f"{url}/{hidden.json()['equipment_id']}").status_code == 404
+    assert any(row['equipment_id'] == hidden.json()['equipment_id'] for row in client.get(f'{url}/catalog').json())
+
+    listed = client.post(url, json={**payload, "is_listed": True}, headers=HEADERS)
+    assert listed.status_code == 201
+    assert {key: value for key, value in listed.json().items() if key != "units_created"} in client.get(url).json()
+
+
+@pytest.mark.security
+def test_create_listed_equipment_adds_units_with_unique_asset_tags(setup):
+    from app.models import EquipmentUnit
+
+    client, engine = setup
+    with Session(engine) as db:
+        owner = seed_local_session(db, 10, "Owner", "o")
+        db.commit()
+    client.cookies.set(local.COOKIE_NAME, owner)
+    url = "/api/v1/equipment"
+    payload = {"name": "測試相機", "category": "相機", "daily_rate": 800, "initial_quantity": 2}
+    assert client.post(url, json={**payload, "initial_quantity": 101}, headers=HEADERS).status_code == 422
+    response = client.post(url, json=payload, headers=HEADERS)
+    assert response.status_code == 201
+    assert response.json()["units_created"] == 2
+    equipment_id = response.json()["equipment_id"]
+    assert client.get(f"{url}/{equipment_id}").status_code == 200
+    batch_url = "/api/v1/equipment-units/batch"
+    assert client.post(batch_url, json={"equipment_id": equipment_id, "quantity": 0}, headers=HEADERS).status_code == 422
+    batch = client.post(batch_url, json={"equipment_id": equipment_id, "quantity": 3}, headers=HEADERS)
+    assert batch.status_code == 201
+    assert len(batch.json()) == 3
+    with Session(engine) as db:
+        units = db.scalars(select(EquipmentUnit).where(EquipmentUnit.equipment_id == equipment_id)).all()
+        assert len(units) == len({unit.asset_tag for unit in units}) == 5
+        assert all(len(unit.asset_tag) == 9 for unit in units)
+        assert all(unit.unit_status == "available" for unit in units)
+
+
+@pytest.mark.security
+def test_equipment_photo_and_listing_lifecycle(setup):
+    from app.models import EquipmentUnit
+
+    client, engine = setup
+    with Session(engine) as db:
+        owner = seed_local_session(db, 10, "Owner", "o")
+        customer = seed_local_session(db, 11, "customer", "c")
+        db.commit()
+    base = "/api/v1/equipment"
+    payload = {"name": "測試相機", "category": "相機", "daily_rate": 800, "initial_quantity": 2}
+    client.cookies.set(local.COOKIE_NAME, owner)
+    assert client.post(base, json={**payload, "photo_base64": "PHN2Zz4="}, headers=HEADERS).status_code == 422
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII="
+    response = client.post(base, json={**payload, "photo_base64": png}, headers=HEADERS)
+    assert response.status_code == 201
+    equipment_id = response.json()["equipment_id"]
+    assert response.json()["has_photo"] is True
+    detail = f"{base}/{equipment_id}"
+    image = client.get(detail + "/photo")
+    assert image.status_code == 200
+    assert image.headers["content-type"] == "image/png"
+
+    client.cookies.set(local.COOKIE_NAME, customer)
+    assert client.patch(detail + "/listing", json={"is_listed": False}, headers=HEADERS).status_code == 403
+    client.cookies.set(local.COOKIE_NAME, owner)
+    assert client.patch(detail + "/listing", json={"is_listed": False}, headers=HEADERS).status_code == 200
+    assert client.get(detail).status_code == client.get(detail + "/photo").status_code == 404
+    with Session(engine) as db:
+        assert len(db.scalars(select(EquipmentUnit).where(EquipmentUnit.equipment_id == equipment_id)).all()) == 2
+    assert client.patch(detail + "/listing", json={"is_listed": True}, headers=HEADERS).status_code == 200
+    assert client.get(detail + "/photo").content == image.content
+
+
+@pytest.mark.security
+def test_delete_unit_requires_manage_permission_and_preserves_history(setup):
+    from datetime import datetime
+    from app.models import AdminPermission, Equipment, EquipmentUnit, MaintenanceRecord
+
+    client, engine = setup
+    with Session(engine) as db:
+        owner = seed_local_session(db, 10, "Owner", "o")
+        admin = seed_local_session(db, 11, "admin", "a")
+        db.add(AdminPermission(user_id=11, permission_key="view_products_inventory"))
+        db.add(Equipment(equipment_id=1, name="Camera", category="Camera", daily_rate=600, description=""))
+        db.flush()
+        db.add_all([
+            EquipmentUnit(unit_id=1, equipment_id=1, asset_tag="CAM-1"),
+            EquipmentUnit(unit_id=2, equipment_id=1, asset_tag="CAM-2"),
+        ])
+        db.flush()
+        db.add(MaintenanceRecord(unit_id=2, performed_by=10, serviced_at=datetime(2030, 1, 1)))
+        db.commit()
+
+    path = "/api/v1/equipment-units"
+    client.cookies.set(local.COOKIE_NAME, admin)
+    assert client.get("/api/v1/equipment/catalog").status_code == 200
+    assert client.delete(f"{path}/1?asset_tag=CAM-1", headers=HEADERS).status_code == 403
+    client.cookies.set(local.COOKIE_NAME, owner)
+    assert client.delete(f"{path}/1?asset_tag=OLD-1", headers=HEADERS).status_code == 404
+    protected = client.delete(f"{path}/2?asset_tag=CAM-2", headers=HEADERS)
+    assert protected.status_code == 409
+    assert protected.json()["error_code"] == "equipment_unit_has_history"
+    assert client.delete(f"{path}/1?asset_tag=CAM-1", headers=HEADERS).status_code == 204
+    assert [row["unit_id"] for row in client.get(path).json()] == [2]

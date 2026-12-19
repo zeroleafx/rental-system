@@ -68,8 +68,8 @@ export function equipmentDescription(item) {
   return mediaFor(item.name)?.description ?? '';
 }
 
-export function EquipmentPhoto({ name, showCredit = false }) {
-  const photo = mediaFor(name);
+export function EquipmentPhoto({ name, uploadedUrl, showCredit = false }) {
+  const photo = uploadedUrl ? { src: uploadedUrl } : mediaFor(name);
   const [failed, setFailed] = useState(false);
 
   if (!photo || failed) {

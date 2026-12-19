@@ -1,3 +1,5 @@
+from secrets import token_hex
+
 from sqlalchemy import select, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -23,6 +25,20 @@ class EquipmentUnitServiceError(Exception):
         self.status_code = status_code
         self.error_code = error_code
         self.message = message
+
+
+def add_generated_units(db: Session, equipment_id: int, quantity: int) -> list[EquipmentUnit]:
+    """Add units inside the caller's SQLite write transaction."""
+    units = []
+    tags = set()
+    while len(units) < quantity:
+        tag = f"EQ-{token_hex(3).upper()}"
+        if tag in tags or db.scalar(select(EquipmentUnit.unit_id).where(EquipmentUnit.asset_tag == tag)):
+            continue
+        tags.add(tag)
+        units.append(EquipmentUnit(equipment_id=equipment_id, asset_tag=tag))
+    db.add_all(units)
+    return units
 
 
 def list_equipment_units(
@@ -63,6 +79,25 @@ def get_equipment_unit(
         )
 
     return unit
+
+
+def delete_equipment_unit(db: Session, unit_id: int, asset_tag: str) -> None:
+    begin_write_transaction(db)
+    unit = get_equipment_unit(db, unit_id)
+    if unit.asset_tag != asset_tag:
+        raise EquipmentUnitServiceError(
+            404, "equipment_unit_not_found", "找不到指定的實體器材"
+        )
+    db.delete(unit)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise EquipmentUnitServiceError(
+            409,
+            "equipment_unit_has_history",
+            "此器材已有租借、訂單或維修紀錄，無法刪除。",
+        ) from exc
 
 
 def create_equipment_unit(

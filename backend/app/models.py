@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -92,6 +92,13 @@ class Equipment(Base):
     description: Mapped[str] = mapped_column(Text)
     is_listed: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
 
+
+    photo_content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    photo_media_type: Mapped[str | None] = mapped_column(String(20))
+
+    @property
+    def has_photo(self) -> bool:
+        return self.photo_media_type is not None
 
 class Order(TimestampMixin, Base):
     __tablename__ = "orders"
