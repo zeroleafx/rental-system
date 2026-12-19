@@ -32,39 +32,31 @@ function PermissionNotice({ identity, allowed }) {
   return allowed ? null : <p className="booking-muted">{identity
     ? '目前帳號沒有此操作的權限。' : '尚未取得可信的帳號權限資訊，寫入操作暫不開放。'}</p>;
 }
-function ListingControls({ equipment, onUpdated }) {
-  const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState(null);
-  const lock = useRef(false);
+function RestockForm({ id, busy, onRestock }) {
+  const [quantity, setQuantity] = useState('1');
+  const [assetTag, setAssetTag] = useState('');
+  const blocked = restockBlocked(id) || creationBlocked(assetTag);
 
-  async function toggleListing() {
-    if (!equipment || lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const row = await requestJson(`/api/v1/equipment/${equipment.equipment_id}/listing`, {
-        method: 'PATCH',
-        body: { is_listed: !equipment.is_listed },
-      });
-      onUpdated(row);
-      setFeedback({ text: row.is_listed ? '器材已上架。' : '器材已下架。' });
-    } catch (error) {
-      setFeedback({ error });
-    } finally {
-      lock.current = false;
-      setBusy(false);
+  async function submit(event) {
+    event.preventDefault();
+    if (blocked) return;
+    if (await onRestock(id, quantity, assetTag)) {
+      setQuantity('1');
+      setAssetTag('');
     }
   }
 
-  if (!equipment) return null;
-  return <div>
-    <p>顧客清單狀態：{equipment.is_listed ? '已上架' : '已下架'}</p>
-    <button className="booking-secondary" type="button" disabled={busy} onClick={toggleListing}>
-      {busy ? '更新中…' : equipment.is_listed ? '下架器材' : '重新上架'}
-    </button>
-    <Feedback value={feedback} />
-  </div>;
+  return <details className="equipment-restock">
+    <summary className="booking-secondary">補庫存</summary>
+    {blocked && <p className="booking-error" role="alert">有結果不明的補庫存請求，請先核對庫存。</p>}
+    <form className="admin-filters unit-form" onSubmit={submit}>
+      <label>台數<input type="number" min={1} max={100} step={1} required value={quantity}
+        disabled={busy} onChange={event => { setQuantity(event.target.value); setAssetTag(''); }} /></label>
+      {quantity === '1' && <label>資產編號<input maxLength={100} value={assetTag}
+        placeholder="留空自動產生" disabled={busy} onChange={event => setAssetTag(event.target.value)} /></label>}
+      <button className="booking-secondary" type="submit" disabled={busy || blocked}>確認補庫存</button>
+    </form>
+  </details>;
 }
 
 function UnitList({ identity }) {
@@ -72,11 +64,8 @@ function UnitList({ identity }) {
   const [filterStatus, setFilterStatus] = useState('');
   const [params, setParams] = useState({ equipmentId: '', status: '' });
   const [state, setState] = useState({ loading: true });
-  const [equipmentId, setEquipmentId] = useState('');
-  const [assetTag, setAssetTag] = useState('');
-  const [quantity, setQuantity] = useState('1');
-  const [catalog, setCatalog] = useState([]);
-  const [catalogError, setCatalogError] = useState(null);
+  const [unitsVersion, setUnitsVersion] = useState(0);
+  const [catalog, setCatalog] = useState({ loading: true });
   const [catalogVersion, setCatalogVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -84,149 +73,171 @@ function UnitList({ identity }) {
   const mounted = useMounted();
   const allowed = hasEquipmentPermission(identity, 'manage_equipment');
   const canView = hasEquipmentPermission(identity, 'view_products_inventory');
-  const groups = new Map();
+  const models = new Map((catalog.rows ?? []).map(item => [item.equipment_id, item]));
+  const groups = new Map([...models.keys()].map(id => [id, []]));
   for (const row of state.rows ?? []) {
     if (!groups.has(row.equipment_id)) groups.set(row.equipment_id, []);
     groups.get(row.equipment_id).push(row);
   }
-  const models = new Map(catalog.map(item => [item.equipment_id, item]));
-  const blocked = creationBlocked(assetTag) || restockBlocked(equipmentId);
+  const visibleGroups = [...groups]
+    .filter(([id]) => !params.equipmentId || String(id) === params.equipmentId)
+    .map(([id, units]) => ({
+      id,
+      units,
+      shownUnits: params.status ? units.filter(row => row.unit_status === params.status) : units,
+    }))
+    .filter(group => !params.status || group.shownUnits.length > 0);
+
   useEffect(() => {
     if (!canView) return;
     const controller = new AbortController();
-    setCatalogError(null);
     requestJson('/api/v1/equipment/catalog', { signal: controller.signal })
-      .then(items => { if (!controller.signal.aborted) setCatalog(items); })
-      .catch(error => { if (!controller.signal.aborted) setCatalogError(error); });
+      .then(rows => { if (!controller.signal.aborted) setCatalog({ rows }); })
+      .catch(error => { if (!controller.signal.aborted) setCatalog({ error }); });
     return () => controller.abort();
   }, [canView, catalogVersion]);
   useEffect(() => {
     const controller = new AbortController();
-    listEquipmentUnits({ ...params, signal: controller.signal }).then(rows => {
+    listEquipmentUnits({ signal: controller.signal }).then(rows => {
       if (!controller.signal.aborted) setState({ rows });
     }).catch(error => {
       if (!controller.signal.aborted) setState({ error });
     });
     return () => controller.abort();
-  }, [params]);
-  function load(next) {
-    setState({ loading: true });
-    setParams(next);
+  }, [unitsVersion]);
+
+  function refreshCatalog() {
+    setCatalog(current => ({ rows: current.rows, loading: true }));
+    setCatalogVersion(value => value + 1);
   }
-  async function removeUnit(row) {
+  function refreshUnits() {
+    setState({ loading: true });
+    setUnitsVersion(value => value + 1);
+  }
+  async function updateGroup(id, operation) {
+    if (!allowed || catalog.loading || busyRef.current || !state.rows) return false;
+    busyRef.current = true;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const text = await operation();
+      if (mounted.current) setFeedback({ id, text });
+      return true;
+    } catch (error) {
+      if (mounted.current) {
+        setFeedback({ id, error });
+        if (error.uncertain || error.status === 404) {
+          refreshUnits();
+          refreshCatalog();
+        }
+      }
+      return false;
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+  function removeUnit(row) {
     if (!allowed || busyRef.current || unitWriteBlocked(row.unit_id)) return;
     if (!window.confirm(`確定要刪除實體器材 ${row.asset_tag}？刪除最後一台時，該型號會自動下架。`)) return;
-    busyRef.current = true;
-    setBusy(true);
-    setFeedback(null);
-    try {
+    void updateGroup(row.equipment_id, async () => {
       await deleteEquipmentUnit(row, identity);
-      if (!mounted.current) return;
-      setState(current => current.rows ? { rows: current.rows.filter(unit => unit.unit_id !== row.unit_id) } : current);
-      setCatalogVersion(value => value + 1);
-      setFeedback({ text: `已刪除實體器材 ${row.asset_tag}。` });
-    } catch (error) {
-      if (!mounted.current) return;
-      setFeedback({ error });
-      if (error.uncertain || error.status === 404) load({ ...params });
-    } finally {
-      busyRef.current = false;
-      if (mounted.current) setBusy(false);
-    }
+      if (mounted.current) {
+        setState(current => ({ rows: current.rows.filter(unit => unit.unit_id !== row.unit_id) }));
+        refreshCatalog();
+      }
+      return `已刪除實體器材 ${row.asset_tag}。`;
+    });
   }
-  async function submit(event) {
-    event.preventDefault();
-    if (!allowed || blocked || busyRef.current || !state.rows) return;
-    busyRef.current = true;
-    setBusy(true);
-    setFeedback(null);
-    try {
+
+  function restock(id, quantity, assetTag) {
+    return updateGroup(id, async () => {
       const rows = quantity === '1' && assetTag.trim()
-        ? [await createEquipmentUnit({ equipment_id: equipmentId, asset_tag: assetTag }, identity)]
-        : await restockEquipment(equipmentId, quantity, identity);
-      if (!mounted.current) return;
-      setFeedback({ text: `已補入 ${rows.length} 台器材。` });
-      setAssetTag('');
-      setQuantity('1');
-      setFilterId(equipmentId);
-      setFilterStatus('');
-      load({ equipmentId, status: '' });
-    } catch (error) {
-      if (!mounted.current) return;
-      setFeedback({ error });
-      // Close write controls until GET confirms read access again.
-      setState({});
-    } finally {
-      busyRef.current = false;
-      if (mounted.current) setBusy(false);
-    }
+        ? [await createEquipmentUnit({ equipment_id: id, asset_tag: assetTag }, identity)]
+        : await restockEquipment(id, quantity, identity);
+      if (mounted.current) setState(current => ({ rows: [...current.rows, ...rows] }));
+      return `已補入 ${rows.length} 台器材。`;
+    });
+  }
+
+  function toggleListing(model) {
+    void updateGroup(model.equipment_id, async () => {
+      const row = await requestJson(`/api/v1/equipment/${model.equipment_id}/listing`, {
+        method: 'PATCH',
+        body: { is_listed: !model.is_listed },
+      });
+      if (mounted.current) setCatalog(current => ({
+        rows: current.rows.map(item => item.equipment_id === row.equipment_id ? row : item),
+      }));
+      return row.is_listed ? '器材已上架。' : '器材已下架。';
+    });
   }
   return <>
     <a className="booking-link" href="#admin">← 管理概覽</a>
     <div className="booking-heading"><h1>實體器材管理</h1>
-      <button className="booking-secondary" disabled={state.loading || busy} onClick={() => { load({ ...params }); setCatalogVersion(value => value + 1); }}>重新整理</button>
+      <button className="booking-secondary" disabled={state.loading || busy} onClick={() => { refreshUnits(); refreshCatalog(); }}>重新整理</button>
     </div>
     <p className="booking-muted">每筆為一件實體器材。可供分配不代表任意時段均可出租，實際占用由租借紀錄決定。</p>
     <form className="booking-card admin-filters" onSubmit={event => {
-      event.preventDefault(); if (!busy) load({ equipmentId: filterId, status: filterStatus });
+      event.preventDefault(); if (!busy) setParams({ equipmentId: filterId, status: filterStatus });
     }}>
-      <label>器材型號 ID<input inputMode="numeric" value={filterId} onChange={e => setFilterId(e.target.value)} placeholder="留空查全部" /></label>
+      <label>器材型號<select value={filterId} onChange={event => setFilterId(event.target.value)}>
+        <option value="">全部型號</option>
+        {[...groups.keys()].map(id => <option key={id} value={id}>{models.get(id)?.name ?? `器材型號 #${id}`}</option>)}
+      </select></label>
       <label>器材狀態<select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
         <option value="">全部狀態</option>
         {UNIT_STATUSES.map(value => <option key={value} value={value}>{unitStatusLabel(value)}</option>)}
       </select></label>
       <button className="booking-secondary" type="submit" disabled={busy}>查詢</button>
       <button className="booking-secondary" type="button" disabled={busy} onClick={() => {
-        setFilterId(''); setFilterStatus(''); load({ equipmentId: '', status: '' });
+        setFilterId(''); setFilterStatus(''); setParams({ equipmentId: '', status: '' });
       }}>清除篩選</button>
     </form>
-    {state.loading && <p role="status">正在查詢實體器材…</p>}
+    {(state.loading || (canView && catalog.loading)) && <p role="status">正在查詢器材資料…</p>}
     <ErrorText error={state.error} />
-    <Feedback value={feedback} />
+    <ErrorText error={catalog.error} />
+    {feedback && !visibleGroups.some(group => group.id === feedback.id) && <Feedback value={feedback} />}
     {state.rows && <>
-      <p>符合條件：{state.rows.length} 件實體器材</p>
-      {!state.rows.length && <p className="booking-card">沒有符合條件的器材。</p>}
-      {[...groups].map(([id, rows]) => <details key={id} open className="booking-card equipment-unit-group">
-        <summary>{models.get(id)?.name ?? `器材型號 #${id}`} · {rows.length} 台</summary>
-        <div className="admin-table-wrap"><table className="admin-booking-table">
-          <thead><tr><th scope="col">資產編號</th><th scope="col">狀態</th><th scope="col">維護開始（台灣時間）</th><th scope="col">操作</th></tr></thead>
-          <tbody>{rows.map(row => <tr key={row.unit_id}>
-            <td>{row.asset_tag}</td>
-            <td><span className="booking-status">{unitStatusLabel(row.unit_status)}</span></td>
-            <td>{row.unit_status === 'maintenance' ? formatTaipeiSeconds(row.maintenance_started_at) : '—'}</td>
-            <td><div className="equipment-unit-actions">
-              <a className="booking-link" href={`#admin/units/${row.unit_id}`}>詳情與檢查</a>
-              {allowed && <button type="button" className="booking-secondary" disabled={busy || unitWriteBlocked(row.unit_id)}
-                aria-label={`刪除 ${row.asset_tag}`} onClick={() => removeUnit(row)}>刪除</button>}
-            </div></td>
-          </tr>)}</tbody>
-        </table></div>
-      </details>)}
-      <section className="booking-card">
-        <h2>既有器材補庫存</h2>
-        <p className="booking-muted">同一批器材共用型號，每台的資產編號由系統分別產生。</p>
-        <PermissionNotice identity={identity} allowed={allowed} />
-        <ErrorText error={catalogError} />
-        {blocked && <p className="booking-error" role="alert">有處理中或結果不明的補庫存請求，請先查詢核對。</p>}
-        <form className="admin-filters unit-form" onSubmit={submit}>
-          <label>器材型號<select required value={equipmentId} disabled={!allowed || busy}
-            onChange={e => setEquipmentId(e.target.value)}>
-            <option value="">選擇器材</option>
-            {catalog.map(item => <option key={item.equipment_id} value={item.equipment_id}>
-              {item.name}（{item.category}，#{item.equipment_id}{item.is_listed ? '' : '，未上架'}）
-            </option>)}
-          </select></label>
-          <label>補庫存台數<input type="number" min={1} max={100} step={1} required value={quantity}
-            disabled={!allowed || busy} onChange={e => { setQuantity(e.target.value); setAssetTag(''); }} /></label>
-          {quantity === '1' && <label>資產編號<input maxLength={100} value={assetTag} placeholder="留空自動產生"
-            disabled={!allowed || busy} onChange={e => setAssetTag(e.target.value)} /></label>}
-          <button className="booking-secondary" type="submit" disabled={!allowed || busy || blocked || !equipmentId || Boolean(catalogError)}>{busy ? '新增中…' : '補庫存'}</button>
-        </form>
-        {allowed && <ListingControls key={equipmentId}
-          equipment={catalog.find(row => String(row.equipment_id) === equipmentId)}
-          onUpdated={item => setCatalog(rows => rows.map(row => row.equipment_id === item.equipment_id ? item : row))} />}
-
-      </section>
+      {!visibleGroups.length && (!canView || !catalog.loading) && <p className="booking-card">沒有符合條件的器材。</p>}
+      {visibleGroups.map(({ id, units, shownUnits }) => {
+        const model = models.get(id);
+        const available = units.filter(unit => unit.unit_status === 'available').length;
+        const writeDisabled = busy || catalog.loading;
+        return <section key={id} className="booking-card equipment-model-group">
+          <div className="equipment-model-header">
+            <div>
+              <h2>{model?.name ?? `器材型號 #${id}`}</h2>
+              <div className="equipment-unit-actions">
+                <span>可供分配 <strong>{available}</strong>／{units.length} 台</span>
+                <span className="booking-status">{model ? (model.is_listed ? '已上架' : '已下架') : '上架狀態未取得'}</span>
+              </div>
+            </div>
+          </div>
+          {allowed && model && <div className="equipment-model-controls">
+            <button className="booking-secondary" type="button" disabled={writeDisabled}
+              onClick={() => toggleListing(model)}>{model.is_listed ? '下架' : '上架'}</button>
+            <RestockForm id={id} busy={writeDisabled} onRestock={restock} />
+          </div>}
+          {feedback?.id === id && <Feedback value={feedback} />}
+          {shownUnits.length ? <details open className="equipment-unit-group">
+            <summary>實體器材 · {shownUnits.length} 台</summary>
+            <div className="admin-table-wrap"><table className="admin-booking-table">
+              <thead><tr><th scope="col">資產編號</th><th scope="col">狀態</th><th scope="col">維護開始（台灣時間）</th><th scope="col">操作</th></tr></thead>
+              <tbody>{shownUnits.map(row => <tr key={row.unit_id}>
+                <td>{row.asset_tag}</td>
+                <td><span className="booking-status">{unitStatusLabel(row.unit_status)}</span></td>
+                <td>{row.unit_status === 'maintenance' ? formatTaipeiSeconds(row.maintenance_started_at) : '—'}</td>
+                <td><div className="equipment-unit-actions">
+                  <a className="booking-link" href={`#admin/units/${row.unit_id}`}>詳情與檢查</a>
+                  {allowed && <button type="button" className="booking-secondary" disabled={writeDisabled || unitWriteBlocked(row.unit_id)}
+                    aria-label={`刪除 ${row.asset_tag}`} onClick={() => removeUnit(row)}>刪除</button>}
+                </div></td>
+              </tr>)}</tbody>
+            </table></div>
+          </details> : <p className="booking-muted">目前沒有實體器材。</p>}
+        </section>;
+      })}
     </>}
   </>;
 }
