@@ -25,6 +25,13 @@ class PolicyRead(PolicyWrite):
         return utc(value)
 
 
+class EquipmentPolicyRead(BaseModel):
+    equipment_id: int
+    name: str
+    category: str
+    policy: PolicyRead | None
+
+
 def utc(value):
     if isinstance(value, datetime) and value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
@@ -66,6 +73,8 @@ class RecordPage(BaseModel):
 
 class RiskAssessment(BaseModel):
     unit_id: int
+    equipment_name: str
+    asset_tag: str
     category: str
     unit_status: str
     as_of: AwareDatetime

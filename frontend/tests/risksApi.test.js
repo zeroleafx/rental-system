@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  hasRiskPermission, alertChoices, listAlerts, listPolicies, listRiskCategories,
+  hasRiskPermission, alertChoices, listAlerts, listPolicies,
   listMaintenanceRecords, getRiskAssessment, buildPolicy, buildMaintenanceRecord,
   updateAlert, scanAlerts, savePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage, maintenanceReferenceInput,
 } from '../src/api/risksApi.js';
@@ -17,10 +17,11 @@ const alert = (id = 20, status = 'open') => ({
   severity: 'medium', status, message: '保養逾期', created_at: now,
 });
 const policy = { category: '相機', calendar_days: 90, usage_days: 30, updated_by: 2, updated_at: now };
+const model = { equipment_id: 1, name: 'Camera', category: '相機', policy };
 const record = (id = 4, unit = 1) => ({
   maintenance_id: id, unit_id: unit, performed_by: 3, serviced_at: now, created_at: now, notes: null,
 });
-const unknown = { unit_id: 1, category: '相機', unit_status: 'maintenance', as_of: now,
+const unknown = { unit_id: 1, equipment_name: 'Camera', asset_tag: 'CAM-1', category: '相機', unit_status: 'maintenance', as_of: now,
   maintenance_id: null, last_serviced_at: null, calendar_days_since_service: null,
   usage_days_since_service: null, recent_damage: null, historical_max_damage: null,
   policy: null, level: null, reasons: [], missing: ['recent_damage'], service_due: false, recommendation: '人工檢查' };
@@ -144,13 +145,15 @@ test('assessment preserves unknown fields and service_due independently', async 
     other.mock.restore();
   }
 });
-test('policy and public category reads preserve exact categories', async t => {
-  const spy = t.mock.method(globalThis, 'fetch', async path => json(path.endsWith('/equipment')
-    ? [{ category: '相機' }, { category: '相機' }, { category: '鏡頭' }] : [policy]));
-  assert.deepEqual(await listPolicies(), [policy]);
-  assert.deepEqual(new Set(await listRiskCategories()), new Set(['相機', '鏡頭']));
+test('model policies preserve separate models in one category', async t => {
+  const second = { ...model, equipment_id: 2, name: 'Camera 2', policy: null };
+  const spy = t.mock.method(globalThis, 'fetch', async path => {
+    assert.equal(path, '/api/v1/equipment-maintenance-policies');
+    return json([model, second]);
+  });
+  assert.deepEqual(await listPolicies(), [model, second]);
   spy.mock.restore();
-  for (const rows of [[policy, policy], [{ ...policy, usage_days: 0 }], {}]) {
+  for (const rows of [[model, model], [{ ...model, policy: { ...policy, usage_days: 0 } }], {}]) {
     const other = mock(t, rows);
     await assert.rejects(listPolicies(), error('invalid_response'));
     other.mock.restore();
@@ -173,11 +176,11 @@ test('forbidden mutations never fetch or lock', async t => {
   const spy = mock(t, {});
   await assert.rejects(updateAlert(alert(), 'resolved', reader), error('permission_denied'));
   await assert.rejects(scanAlerts(reader), error('permission_denied'));
-  await assert.rejects(savePolicy('相機', policy, reader), error('permission_denied'));
+  await assert.rejects(savePolicy(1, policy, reader), error('permission_denied'));
   await assert.rejects(addMaintenanceRecord(unknown, { serviced_at: '2026-01-01T08:00' }, manager), error('permission_denied'));
   await assert.rejects(updateAlert(alert(11, 'resolved'), 'open', owner), error('invalid_status_transition'));
   await assert.rejects(addMaintenanceRecord({ ...unknown, unit_status: 'available' }, {}, owner), error('maintenance_record_not_allowed'));
-  for (const category of ['.', '..', '/', 'a/b', 'a\\b', '', ' ']) await assert.rejects(savePolicy(category, policy, owner), error('invalid_category'));
+  for (const id of [0, -1, '1', '相機', null]) await assert.rejects(savePolicy(id, policy, owner), error('invalid_equipment_id'));
   assert.equal(spy.mock.callCount(), 0);
   assert.equal(riskWriteBlocked('scan'), false);
 });
@@ -201,14 +204,14 @@ test('alert update sends status and expected status, retains definite rejection,
   await assert.rejects(updateAlert(a, 'resolved', owner), error('operation_blocked'));
   assert.equal(malformed.mock.callCount(), 1);
 });
-test('policy mutation encodes category and never submits identity', async t => {
+test('policy mutation addresses an equipment model and never submits identity', async t => {
   const spy = t.mock.method(globalThis, 'fetch', async (path, options) => {
-    assert.equal(path, '/api/v1/maintenance-policies/' + encodeURIComponent(policy.category));
+    assert.equal(path, '/api/v1/equipment-maintenance-policies/1');
     assert.equal(options.method, 'PUT');
     assert.deepEqual(JSON.parse(options.body), { calendar_days: 90, usage_days: 30 });
-    return json(policy);
+    return json(model);
   });
-  assert.deepEqual(await savePolicy(policy.category, { ...policy, updated_by: 123 }, manager), policy);
+  assert.deepEqual(await savePolicy(1, { ...policy, updated_by: 123 }, manager), model);
   assert.equal(spy.mock.callCount(), 1);
 });
 test('maintenance record sends exact time and notes; conflicts are definite', async t => {

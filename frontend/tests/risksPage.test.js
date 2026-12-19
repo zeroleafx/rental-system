@@ -48,7 +48,7 @@ test('risk page initial rendering gates management and shows the correct routes'
     assert.doesNotMatch(render(viewer, 'units'), /重新整理器材清單/);
     const owner = { status: 'authenticated', role: 'Owner', permissions: [] };
     assert.match(render(owner), /手動掃描/);
-    assert.match(render(owner, 'policies'), /分類保養門檻/);
+    assert.match(render(owner, 'policies'), /器材保養門檻/);
     assert.match(render(owner, 'units'), /重新整理器材清單/);
     assert.match(render(owner, 'units'), /全部分類/);
     assert.match(render(owner, 'units'), /器材型號（選填）<select disabled=""><option value="" selected="">請先選擇分類/);

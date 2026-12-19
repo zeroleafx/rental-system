@@ -6,7 +6,7 @@ from app.auth.dependencies import require_permission
 from app.auth.schemas import AuthenticatedUser
 from app.database import get_db
 from app.routers.risks import RisksRoute
-from app.schemas.maintenance_risks import PolicyRead, PolicyWrite, RecordPage, RecordRead, RecordWrite, RiskAssessment
+from app.schemas.maintenance_risks import EquipmentPolicyRead, PolicyRead, PolicyWrite, RecordPage, RecordRead, RecordWrite, RiskAssessment
 from app.services import maintenance_risk_service as service
 
 router = APIRouter(prefix="/api/v1", tags=["maintenance-risks"], route_class=RisksRoute,
@@ -16,6 +16,21 @@ router = APIRouter(prefix="/api/v1", tags=["maintenance-risks"], route_class=Ris
 @router.get("/maintenance-policies", response_model=list[PolicyRead])
 def get_policies(db: Session = Depends(get_db)):
     return service.list_policies(db)
+
+
+@router.get("/equipment-maintenance-policies", response_model=list[EquipmentPolicyRead])
+def get_equipment_policies(db: Session = Depends(get_db)):
+    return service.list_equipment_policies(db)
+
+
+@router.put("/equipment-maintenance-policies/{equipment_id}", response_model=EquipmentPolicyRead)
+def put_equipment_policy(
+    data: PolicyWrite,
+    equipment_id: int = Path(ge=1, le=2**63 - 1),
+    identity: AuthenticatedUser = Depends(require_permission("manage_risks")),
+    db: Session = Depends(get_db),
+):
+    return service.put_equipment_policy(db, equipment_id, data, identity)
 
 
 @router.put("/maintenance-policies/{category}", response_model=PolicyRead)
