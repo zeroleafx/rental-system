@@ -32,6 +32,8 @@ from app.services.rental_service import (
     create_booking,
 )
 
+from accounts import SEEDED_ACCOUNTS, account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 1, 0, 0)
 
@@ -48,6 +50,7 @@ def engine(tmp_path, monkeypatch):
     )
 
     Base.metadata.create_all(test_engine)
+    seed_accounts(test_engine, "customer-{}")
 
     monkeypatch.setattr(
         availability_service,
@@ -98,7 +101,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        user_id=1,
+        user_id=account_id(number, role),
         username=f"customer-{number}",
         role=role,
         is_active=is_active,
@@ -784,7 +787,7 @@ def test_failed_booking_creates_no_records(engine):
 
     assert count_records(engine, Booking) == 0
     assert count_records(engine, Rental) == 0
-    assert count_records(engine, User) == 0
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
 
 def test_multi_item_booking_is_atomic(engine):
@@ -804,7 +807,7 @@ def test_multi_item_booking_is_atomic(engine):
 
     assert count_records(engine, Booking) == 0
     assert count_records(engine, Rental) == 0
-    assert count_records(engine, User) == 0
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
 
 def test_failed_booking_preserves_existing_booking(
@@ -824,7 +827,7 @@ def test_failed_booking_preserves_existing_booking(
 
     assert count_records(engine, Booking) == 1
     assert count_records(engine, Rental) == 1
-    assert count_records(engine, User) == 1
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
     with Session(engine) as db:
 
@@ -899,10 +902,8 @@ def test_external_user_mapping(engine):
             booking.user_id,
         )
 
-            "external-user-1"
-        )
-
-        assert user.password_hash is None
+        assert user.id == account_id(1)
+        assert user.username == "customer-1"
 
 
 def test_existing_user_reused(engine):
@@ -913,7 +914,7 @@ def test_existing_user_reused(engine):
     submit_booking(engine)
     submit_booking(engine)
 
-    assert count_records(engine, User) == 1
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
     assert count_records(engine, Booking) == 2
 
 
@@ -966,8 +967,8 @@ def test_username_conflict(engine):
     submit_booking(engine)
 
     conflicting_identity = AuthenticatedUser(
-        user_id=1,
-        username="customer-1",
+        user_id=account_id(1),
+        username="previous-name",
         role=UserRole.CUSTOMER,
         is_active=True,
     )

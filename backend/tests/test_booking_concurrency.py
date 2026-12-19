@@ -33,6 +33,8 @@ from app.services.rental_service import (
     create_booking,
 )
 
+from accounts import SEEDED_ACCOUNTS, account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 1, 0, 0)
 
@@ -49,6 +51,7 @@ def engine(tmp_path, monkeypatch):
     )
 
     Base.metadata.create_all(test_engine)
+    seed_accounts(test_engine, "customer-{}")
 
     monkeypatch.setattr(
         availability_service,
@@ -87,7 +90,7 @@ def engine(tmp_path, monkeypatch):
 def make_identity(number):
 
     return AuthenticatedUser(
-        user_id=1,
+        user_id=account_id(number),
         username=f"customer-{number}",
         role=UserRole.CUSTOMER,
         is_active=True,
@@ -353,7 +356,7 @@ def test_two_customers_compete_for_one_unit(
 
     assert count_records(engine, Booking) == 1
     assert count_records(engine, Rental) == 1
-    assert count_records(engine, User) == 1
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
     assert_no_overlapping_rentals(engine)
 
@@ -384,7 +387,7 @@ def test_five_customers_compete_for_two_units(
 
     assert count_records(engine, Booking) == 2
     assert count_records(engine, Rental) == 2
-    assert count_records(engine, User) == 2
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
     assert_no_overlapping_rentals(engine)
 
@@ -531,7 +534,7 @@ def test_same_user_concurrent_bookings(
 
     assert_results(results, 2, 0)
 
-    assert count_records(engine, User) == 1
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
     assert count_records(engine, Booking) == 2
     assert count_records(engine, Rental) == 2
 
@@ -589,7 +592,7 @@ def test_concurrent_multi_equipment_atomicity(
 
     assert count_records(engine, Booking) == 1
     assert count_records(engine, Rental) == 2
-    assert count_records(engine, User) == 1
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
     assert_no_overlapping_rentals(engine)
 

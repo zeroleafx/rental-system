@@ -11,7 +11,7 @@ export function routeAccess(session) {
   const can = key => !!identity && (identity.role === 'Owner' || identity.permissions.includes(key));
   return {
     owner: identity?.role === 'Owner',
-    bookings: authenticated,
+    bookings: authenticated && session.role === 'Customer',
     overview: !!identity,
     adminBookings: can('view_rentals'),
     accounts: session?.mode === 'local' && can('view_users'),

@@ -34,6 +34,8 @@ from app.services.inspection_service import (
     get_latest_inspection,
 )
 
+from accounts import SEEDED_ACCOUNTS, account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 10, 2, 0)
 
@@ -151,6 +153,8 @@ def engine(tmp_path, monkeypatch):
         db.add(rental)
         db.commit()
 
+    seed_accounts(engine, "inspector{}")
+
     yield engine
 
     engine.dispose()
@@ -165,7 +169,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        user_id=1,
+        user_id=account_id(number, role),
         username=f"inspector{number}",
         role=role,
         is_active=is_active,
@@ -392,7 +396,7 @@ def test_reuse_inspector_identity(engine):
 
     assert first.inspector_id == second.inspector_id
 
-    assert count_records(engine, User) == 2
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
     assert count_records(engine, Inspection) == 2
 
@@ -464,7 +468,7 @@ def test_create_permission_denied(
 
     assert count_records(engine, Inspection) == 0
 
-    assert count_records(engine, User) == 1
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
 
 @pytest.mark.security
@@ -1112,7 +1116,7 @@ def test_failed_validation_does_not_create_user(
             unit_id=999,
         )
 
-    assert count_records(engine, User) == 1
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
     assert count_records(engine, Inspection) == 0
 
@@ -1141,7 +1145,7 @@ def test_user_identity_conflict(engine):
         "user_identity_conflict",
     )
 
-    assert count_records(engine, User) == 1
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
     assert count_records(engine, Inspection) == 0
 
@@ -1252,7 +1256,7 @@ def test_concurrent_same_inspector(engine):
         == results[1].inspector_id
     )
 
-    assert count_records(engine, User) == 2
+    assert count_records(engine, User) == SEEDED_ACCOUNTS
 
     assert count_records(engine, Inspection) == 2
 

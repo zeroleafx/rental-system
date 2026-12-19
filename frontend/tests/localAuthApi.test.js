@@ -23,24 +23,26 @@ test('login and registration post same-origin credentials only, with explicit he
   const pwd = 'synthetic-pass';
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(url, calls++ === 0 ? '/api/v1/auth/login' : '/api/v1/auth/register');
+    const login = calls++ === 0;
+    assert.equal(url, login ? '/api/v1/auth/login' : '/api/v1/auth/register');
     assert.equal(options.method, 'POST');
     assert.equal(options.credentials, 'same-origin');
     assert.equal(options.headers['X-Auth-Request'], '1');
-    assert.deepEqual(JSON.parse(options.body), { username: 'customer_a', password: pwd });
-    return json({ user_id: 1, username: 'customer_a', role: 'customer' }, calls === 1 ? 200 : 201);
+    assert.deepEqual(JSON.parse(options.body), { email: 'a@example.com', password: pwd, ...(login ? {} : { username: 'customer_a' }) });
+    return json({ user_id: 1, username: 'customer_a', email: 'a@example.com', role: 'customer' }, login ? 200 : 201);
   });
-  assert.equal(await loginLocal(' customer_a ', pwd), undefined);
-  assert.equal(await registerLocal('customer_a', pwd), undefined);
-  await assert.rejects(registerLocal('ab', pwd), { code: 'validation_error' });
+  assert.equal((await loginLocal(' A@Example.com ', pwd)).role, 'customer');
+  assert.equal((await registerLocal('customer_a', 'a@example.com', pwd)).username, 'customer_a');
+  await assert.rejects(registerLocal('ab', 'a@example.com', pwd), { code: 'validation_error' });
+  await assert.rejects(registerLocal('customer_a', 'not-an-email', pwd), { code: 'validation_error' });
   assert.equal(calls, 2);
 });
 
 test('login failures are not retried and malformed success is uncertain', async t => {
   const spy = t.mock.method(globalThis, 'fetch', async () => json({ error_code: 'invalid_credentials' }, 401));
-  await assert.rejects(loginLocal('fixture', 'password'), { code: 'invalid_credentials', uncertain: false });
+  await assert.rejects(loginLocal('fixture@example.com', 'password'), { code: 'invalid_credentials', uncertain: false });
   spy.mock.mockImplementation(async () => json({ user_id: 1, username: 'wrong', role: 'owner' }));
-  await assert.rejects(loginLocal('fixture', 'password'), { code: 'invalid_response', uncertain: true });
+  await assert.rejects(loginLocal('fixture@example.com', 'password'), { code: 'invalid_response', uncertain: true });
   assert.equal(spy.mock.callCount(), 2);
 });
 

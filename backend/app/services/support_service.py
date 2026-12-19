@@ -18,7 +18,7 @@ from app.models import SupportConversation, SupportMessage, User
 from app.services import availability_service
 from app.services.rental_service import BookingServiceError
 from app.services.transaction_service import begin_write_transaction
-from app.services.user_service import UserIdentityError, sync_authenticated_user
+from app.services.user_service import UserIdentityError, find_authenticated_user, sync_authenticated_user
 
 MAX_BODY = 1000
 MAX_TRANSCRIPT = 20
@@ -112,9 +112,8 @@ def _require_customer(identity: AuthenticatedUser):
 
 
 def _find_user_id(db: Session, identity: AuthenticatedUser) -> int | None:
-    if identity.local_user_id is not None:
-        return identity.local_user_id
-    return db.scalar(select(User.id).where(User.external_user_id == identity.external_user_id))
+    user = find_authenticated_user(db, identity)
+    return None if user is None else user.id
 
 
 def _open_conversation(db: Session, user_id: int):

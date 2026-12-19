@@ -49,6 +49,8 @@ from app.services.maintenance_service import (
     release_equipment_unit,
 )
 
+from accounts import account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 1, 0, 0)
 
@@ -58,15 +60,15 @@ END = datetime(2030, 1, 12, 2, 0)
 
 
 CUSTOMER = AuthenticatedUser(
-    user_id=1,
-    username="customer001",
+    user_id=account_id(1),
+    username="account1",
     role=UserRole.CUSTOMER,
     is_active=True,
 )
 
 OWNER = AuthenticatedUser(
-    user_id=1,
-    username="owner001",
+    user_id=account_id(1, UserRole.OWNER),
+    username="account1",
     role=UserRole.OWNER,
     is_active=True,
 )
@@ -80,6 +82,7 @@ def environment(tmp_path, monkeypatch):
     )
 
     Base.metadata.create_all(engine)
+    seed_accounts(engine, "account{}")
 
     clock = {"now": NOW}
 

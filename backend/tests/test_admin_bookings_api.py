@@ -39,6 +39,8 @@ from app.models import (
 
 from app.services import availability_service
 
+from accounts import SEEDED_ACCOUNTS, account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 1, 0, 0)
 
@@ -61,7 +63,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        user_id=1,
+        user_id=account_id(number, role),
         username=f"customer-{number}",
         role=role,
         permissions=frozenset(
@@ -113,6 +115,7 @@ def api(tmp_path, monkeypatch):
     )
 
     Base.metadata.create_all(engine)
+    seed_accounts(engine, "customer-{}")
 
     monkeypatch.setattr(
         availability_service,
@@ -1265,7 +1268,7 @@ def test_admin_queries_are_read_only(
 
         assert event_count == 0
 
-        assert user_count == 1
+        assert user_count == SEEDED_ACCOUNTS
 
 # 管理員借出器材 API 測試
 
@@ -2856,6 +2859,13 @@ def test_return_api_overdue_return(
         )
 
         assert "逾期歸還" in event.notes
+
+        # The overdue alert stays as history, already closed by the return.
+        from app.models import Alert
+
+        alert = db.scalar(select(Alert).where(Alert.alert_type == "overdue"))
+
+        assert (alert.rental_id, alert.status) == (rental.rental_id, "resolved")
 
 
 # 16. 退役器材歸還後不得恢復出租

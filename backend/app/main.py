@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import text
 
-from app.database import engine
+from app.database import SessionLocal, engine
+from app.services.risk_scheduler import RiskScanScheduler, configured_interval
 
 from app.routers import (
     admin_accounts,
@@ -29,9 +30,14 @@ async def lifespan(app):
 
         connection.execute(text("SELECT 1"))
 
-    yield
+    scheduler = RiskScanScheduler(SessionLocal, configured_interval())
+    scheduler.start()
 
-    engine.dispose()
+    try:
+        yield
+    finally:
+        scheduler.stop()
+        engine.dispose()
 
 
 app = FastAPI(

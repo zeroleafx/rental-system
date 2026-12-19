@@ -851,10 +851,12 @@ def test_main_cookie_auth_integration(env, monkeypatch):
     }
     credentials = {
         "username": "risk_test_user",
+        "email": "risk_test_user@example.com",
         "password": "example-test-123",
     }
     customer = {
         "username": "risk_test_customer",
+        "email": "risk_test_customer@example.com",
         "password": "customer-demo-12",
     }
 
@@ -932,10 +934,11 @@ def test_main_cookie_auth_integration(env, monkeypatch):
         assert login.status_code == 200 and "HttpOnly" in login.headers["set-cookie"]
         assert "SameSite=strict" in login.headers["set-cookie"]
         assert login.json()["role"] == "admin"
-        assert set(login.json()) == {"user_id", "username", "role"}
+        assert set(login.json()) == {"user_id", "username", "email", "role"}
         token = client.cookies["rental_session"]
         assert client.get("/api/v1/auth/me").json() == {
             "username": credentials["username"],
+            "email": credentials["email"],
             "role": "Admin",
             "permissions": ["manage_risks", "view_risks"],
         }

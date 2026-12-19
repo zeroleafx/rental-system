@@ -11,10 +11,11 @@ from sqlalchemy.orm import Session
 from app.auth.provider import AuthProvider, get_auth_provider
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import Base, get_db, make_engine
-from app.models import Alert, Booking, Equipment, EquipmentUnit, Inspection, MaintenancePolicy, MaintenanceRecord, Rental, RentalEvent, Role, User
+from app.models import Alert, Booking, Equipment, EquipmentMaintenancePolicy, EquipmentUnit, Inspection, MaintenancePolicy, MaintenanceRecord, Rental, RentalEvent, Role, User
 from app.routers.maintenance_risks import router
 from app.routers.risks import router as alerts_router
 from app.services import availability_service
+from app.services.user_service import get_or_create_role
 from app.services.maintenance_risk_service import assessment
 from app.services.risk_events import scan_risks
 
@@ -46,6 +47,7 @@ def setup(tmp_path, monkeypatch):
         db.add_all([Role(id=1, name="Owner"), Equipment(equipment_id=1, name="Camera",
                        category="camera", daily_rate=100, description="")])
         db.flush()
+        db.add_all([User(id=1, username="tester", password_hash="test-only", role_id=1),
                     EquipmentUnit(unit_id=1, equipment_id=1, asset_tag="TEST-1",
                                   unit_status="maintenance", maintenance_cycle=1,
                                   maintenance_started_at=NOW-timedelta(days=20))])
@@ -64,6 +66,10 @@ def setup(tmp_path, monkeypatch):
         identity = None if role is None else AuthenticatedUser(
             user_id=1, username="tester", role=role,
             permissions=frozenset(permissions), is_active=active)
+        if identity is not None:
+            with Session(engine) as db:
+                db.get(User, 1).role_id = get_or_create_role(db, role.value).id
+                db.commit()
         app.dependency_overrides[get_auth_provider] = lambda: Provider(identity)
         return TestClient(app)
 
@@ -350,3 +356,73 @@ def test_model_policies_are_independent_and_drive_service_due_alerts(setup):
 
     with client(UserRole.ADMIN, ("view_risks",)) as c:
         assert c.put(path + "/1", json={"calendar_days": 1, "usage_days": 1}).status_code == 403
+
+
+def test_delete_model_policy_stops_reminders_and_keeps_alerts(setup):
+    client, engine = setup
+    path = "/api/v1/equipment-maintenance-policies"
+    with Session(engine) as db:
+        db.add(MaintenanceRecord(unit_id=1, performed_by=1, serviced_at=NOW-timedelta(days=10)))
+        db.commit()
+    with client() as c:
+        c.put(path + "/1", json={"calendar_days": 5, "usage_days": 30})
+        assert c.post("/api/v1/alerts/scan").json()["service_due_created"] == 1
+    with client(UserRole.ADMIN, ("view_risks",)) as c:
+        assert c.delete(path + "/1").status_code == 403
+        assert c.get(path).json()[0]["policy"]["calendar_days"] == 5
+    with client() as c:
+        for _ in range(2):  # repeating the request is harmless
+            response = c.delete(path + "/1")
+            assert (response.status_code, response.json()["policy"]) == (200, None)
+        assert c.delete(path + "/999").status_code == 404
+        assert c.get(path).json()[0]["policy"] is None
+        data = c.get(ASSESS).json()
+        assert (data["policy"], data["service_due"]) == (None, False)
+        assert c.get("/api/v1/alerts", params={"alert_type": "service_due"}).json()["items"][0]["status"] == "open"
+
+
+def test_level_drops_only_after_service_and_reinspection(setup):
+    _, engine = setup
+
+    def inspect(db, when, damage):
+        db.add(Inspection(unit_id=1, inspected_at=when, damage_level=damage, inspector_id=1,
+                          inspection_result="failed" if damage >= 2 else "passed", maintenance_cycle=1))
+        db.commit()
+        return assessment(db, 1, NOW)
+
+    def service(db, when):
+        db.add(MaintenanceRecord(unit_id=1, performed_by=1, serviced_at=when))
+        db.commit()
+        return assessment(db, 1, NOW)
+
+    with Session(engine) as db:
+        db.add(EquipmentMaintenancePolicy(equipment_id=1, calendar_days=30, usage_days=30,
+                                          updated_by=1, updated_at=NOW))
+        db.get(EquipmentUnit, 1).unit_status = "available"
+        service(db, NOW - timedelta(days=10))
+        assert inspect(db, NOW - timedelta(days=9), 3).level == "high"
+        # A passing inspection without another service does not clear the damage.
+        assert inspect(db, NOW - timedelta(days=8), 0).level == "high"
+        # A service without a later inspection does not clear it either.
+        assert service(db, NOW - timedelta(days=7)).level == "high"
+        repaired = inspect(db, NOW - timedelta(days=7), 0)
+        assert (repaired.level, repaired.reasons, repaired.recent_damage) == ("low", (), 0)
+        assert repaired.historical_max_damage == 3  # history stays visible
+        assert inspect(db, NOW - timedelta(days=6), 1).level == "medium"
+        assert inspect(db, NOW - timedelta(days=5), 2).level == "high"
+
+
+def test_alerts_filter_by_unit(setup):
+    client, engine = setup
+    with Session(engine) as db:
+        db.add(EquipmentUnit(unit_id=2, equipment_id=1, asset_tag="TEST-2"))
+        db.flush()
+        db.add_all([Alert(unit_id=unit, alert_type="damage", severity="high", status=status, message="x")
+                    for unit, status in ((1, "open"), (2, "open"), (1, "resolved"), (1, "investigating"))])
+        db.commit()
+    with client() as c:
+        page = c.get("/api/v1/alerts", params={"unit_id": 1, "unresolved": True}).json()
+        assert page["total"] == 2
+        assert [(row["unit_id"], row["status"]) for row in page["items"]] == [(1, "investigating"), (1, "open")]
+        assert len(c.get("/api/v1/alerts", params={"unit_id": 1}).json()["items"]) == 3
+        assert c.get("/api/v1/alerts", params={"unit_id": 0}).status_code == 422

@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from app.auth import local
 from app.auth.dependencies import auth_error, get_current_user
-from app.auth.provider import get_auth_provider
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
 from app.models import AdminPermission, AuthSession, PasswordResetToken, Role, User

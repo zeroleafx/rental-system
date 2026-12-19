@@ -110,8 +110,9 @@ export default function AdminSupportPage({ conversationId }) {
   }, [status]);
 
   return <section className="support-desk" aria-label="客服對話">
-    <a className="booking-link" href="#admin">← 返回管理概覽</a>
-    <h1>客服對話</h1>
+    <div className="booking-heading"><h1>客服對話</h1>
+      <a className="booking-secondary booking-back" href="#admin">← 回到管理概覽</a>
+    </div>
     <div className="support-desk-layout">
       <aside className="support-desk-list">
         <div className="support-tabs" role="tablist">

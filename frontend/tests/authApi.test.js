@@ -6,7 +6,7 @@ import { hasRentalPermission } from '../src/api/adminBookingsApi.js';
 import { hasEquipmentPermission } from '../src/api/equipmentUnitsApi.js';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
-const identity = { username: 'demo', role: 'Admin', permissions: ['view_rentals'] };
+const identity = { username: 'demo', email: 'demo@example.com', role: 'Admin', permissions: ['view_rentals'] };
 
 test('session request is same origin, read only, and uses cookie without a client identity', async t => {
   t.mock.method(globalThis, 'fetch', async (url, options) => {

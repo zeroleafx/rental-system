@@ -31,7 +31,7 @@ class DatabaseTests(unittest.TestCase):
                 "inspections", "alerts", "payments",
                 "maintenance_records", "maintenance_policies", "equipment_maintenance_policies",
                 "support_conversations", "support_messages",
-                "auth_sessions", "admin_permissions",
+                "auth_sessions", "admin_permissions", "password_reset_tokens",
             })
             with engine.begin() as c:
                 c.execute(text("INSERT INTO roles (id, name) VALUES (1, 'staff')"))
@@ -128,6 +128,12 @@ def test_identity_migration_preserves_existing_data(tmp_path):
 
         assert user.id == 1
         assert user.username == "old_user"
+
+        # 重建 users 資料表後，Email 唯一索引必須還在
+        assert c.scalar(text(
+            "SELECT COUNT(*) FROM sqlite_master "
+            "WHERE type = 'index' AND name = 'uq_users_email_ci'"
+        )) == 1
         assert user.password_hash == "test-hash"
 
         assert c.scalar(text(

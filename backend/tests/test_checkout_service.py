@@ -40,6 +40,8 @@ from app.services.rental_service import (
     create_booking,
 )
 
+from accounts import account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 1, 0, 0)
 
@@ -64,6 +66,7 @@ def engine(tmp_path, monkeypatch):
     )
 
     Base.metadata.create_all(engine)
+    seed_accounts(engine, "user-{}")
 
     monkeypatch.setattr(
         availability_service,
@@ -117,7 +120,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        user_id=1,
+        user_id=account_id(number, role),
         username=f"user-{number}",
         role=role,
         is_active=is_active,
@@ -492,7 +495,7 @@ def test_operator_identity_is_recorded(
 
         operator = db.scalar(
             select(User).where(
-                == "external-user-100"
+                User.id == account_id(100, UserRole.ADMIN)
             )
         )
 
@@ -1707,13 +1710,14 @@ def test_local_demo_tools_create_admin_and_confirm_payment(engine, monkeypatch):
 
     monkeypatch.setattr(dev_tools, "SessionLocal", lambda: Session(engine))
     monkeypatch.setattr(local, "hash_password", lambda password: "test-hash")
-    admin_id = dev_tools.create_admin("demo_admin", "example-password")
-    with pytest.raises(ValueError, match="帳號已存在"):
-        dev_tools.create_admin("demo_admin", "another-pass")
+    admin_id = dev_tools.create_admin("demo_admin", "demo@example.com", "example-password")
+    with pytest.raises(ValueError, match="Email 已註冊"):
+        dev_tools.create_admin("demo_admin", "DEMO@example.com", "another-pass")
     with Session(engine) as db:
         admin = db.get(User, admin_id)
         assert db.get(Role, admin.role_id).name == "admin"
-        assert local.stored_grants(db, admin_id) == local.PERMISSION_KEYS
+        # An Owner assigns permissions afterwards; a new admin starts with none.
+        assert local.stored_grants(db, admin_id) == set()
 
     booking = make_booking(engine)
     dev_tools.simulate_payment(booking.booking_id)

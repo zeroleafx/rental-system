@@ -1,12 +1,16 @@
+import time
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
+from app.auth import local
 from app.auth.provider import AuthProvider, get_auth_provider
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import Base, get_db, make_engine
-from app.models import Alert, Equipment, EquipmentUnit
+from app.models import AdminPermission, Alert, AuthSession, Equipment, EquipmentUnit, User
 from app.routers.risks import router
+from app.services.user_service import get_or_create_role
 
 
 class Provider(AuthProvider):
@@ -15,6 +19,20 @@ class Provider(AuthProvider):
 
     def authenticate(self, request):
         return self.identity
+
+
+def sign_in(engine, identity):
+    """Store the account, grants and session that alert updates check again."""
+    token = 't' * 43
+    with Session(engine) as db:
+        db.add(User(id=identity.user_id, username=identity.username, password_hash='test-only',
+                    role_id=get_or_create_role(db, identity.role.value).id, is_active=identity.is_active))
+        db.flush()
+        db.add_all(AdminPermission(user_id=identity.user_id, permission_key=key) for key in identity.permissions)
+        db.add(AuthSession(token_hash=local.token_digest(token), user_id=identity.user_id,
+                           expires_at=int(time.time()) + 300))
+        db.commit()
+    return token
 
 
 @pytest.fixture
@@ -39,7 +57,10 @@ def setup(tmp_path):
     def client(role=UserRole.OWNER, permissions=(), active=True):
         identity = None if role is None else AuthenticatedUser(user_id=1, username='test', role=role, is_active=active, permissions=frozenset(permissions))
         app.dependency_overrides[get_auth_provider] = lambda: Provider(identity)
-        return TestClient(app)
+        client = TestClient(app)
+        if identity is not None:
+            client.cookies.set(local.COOKIE_NAME, sign_in(engine, identity))
+        return client
     yield client, engine
     engine.dispose()
 

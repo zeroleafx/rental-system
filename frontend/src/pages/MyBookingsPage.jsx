@@ -412,9 +412,11 @@ function BookingDetail({ bookingId }) {
     }
   }
   return <>
-    <a className="booking-link" href="#bookings">← 返回我的預約</a>
     <div className="booking-heading"><h1>預約詳情</h1>
-      <button className="booking-secondary" disabled={busy || state.loading} onClick={reload}>重新查詢</button>
+      <div className="booking-heading-actions">
+        <a className="booking-secondary booking-back" href="#bookings">← 返回我的預約</a>
+        <button className="booking-secondary" disabled={busy || state.loading} onClick={reload}>重新查詢</button>
+      </div>
     </div>
     {state.loading && <p role="status">正在讀取預約…</p>}
     {state.error && <p role="alert" className="booking-error">{myBookingErrorMessage(state.error)}</p>}

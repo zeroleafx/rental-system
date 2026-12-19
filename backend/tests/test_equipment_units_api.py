@@ -33,6 +33,8 @@ from app.auth.provider import UnavailableAuthProvider
 from app.main import app
 from app.models import Equipment
 
+from accounts import account_id, seed_accounts
+
 
 BASE_URL = "/api/v1/equipment-units"
 
@@ -54,7 +56,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        user_id=1,
+        user_id=account_id(1, role),
         username="test_user",
         role=role,
         is_active=True,
@@ -70,6 +72,7 @@ def client(tmp_path):
     engine = make_engine(url)
 
     Base.metadata.create_all(engine)
+    seed_accounts(engine, "test_user")
 
     with Session(engine) as db:
 
@@ -759,9 +762,7 @@ def test_create_inspection_api_success(client):
             unit_id,
         )
 
-            "test-user-001"
-        )
-
+        assert inspector.id == account_id(1, UserRole.ADMIN)
         assert inspector.username == "test_user"
 
         assert inspection.maintenance_cycle == 1

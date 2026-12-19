@@ -36,6 +36,8 @@ from app.services.rental_service import (
     cancel_my_booking,
 )
 
+from accounts import account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 1, 0, 0)
 
@@ -58,6 +60,7 @@ def engine(tmp_path, monkeypatch):
     )
 
     Base.metadata.create_all(engine)
+    seed_accounts(engine, "customer-{}")
 
     monkeypatch.setattr(
         availability_service,
@@ -106,7 +109,7 @@ def engine(tmp_path, monkeypatch):
 def make_identity(number=1):
 
     return AuthenticatedUser(
-        user_id=1,
+        user_id=account_id(number),
         username=f"customer-{number}",
         role=UserRole.CUSTOMER,
         is_active=True,

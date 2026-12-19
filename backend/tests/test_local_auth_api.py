@@ -1,5 +1,3 @@
-import base64
-import hashlib
 import time
 from uuid import uuid4
 
@@ -16,7 +14,7 @@ from sqlalchemy.orm import Session
 AUTH = "/api/v1/auth"
 ORIGIN = "http://localhost:5173"
 HEADERS = {"X-Auth-Request": "1", "Origin": ORIGIN}
-CREDENTIALS = {"username": "customer_a", "password": "example-test-123"}
+CREDENTIALS = {"username": "customer_a", "email": "customer_a@example.com", "password": "example-test-123"}
 
 
 @pytest.fixture
@@ -44,7 +42,7 @@ def test_upstream_login_cycle_and_existing_frontend_summary(setup):
     assert client.get(AUTH + "/me").status_code == 401
     response = post(client, "/register", {**CREDENTIALS, "role": "admin", "permissions": ["view_rentals"]})
     assert response.status_code == 201
-    assert response.json() == {"user_id": 1, "username": "customer_a", "role": "customer"}
+    assert response.json() == {"user_id": 1, "username": "customer_a", "email": "customer_a@example.com", "role": "customer"}
     assert response.headers["cache-control"] == "no-store"
     assert post(client, "/register", CREDENTIALS).status_code == 409
     assert post(client, "/login", {**CREDENTIALS, "password": "wrong-password"}).status_code == 401
@@ -53,7 +51,7 @@ def test_upstream_login_cycle_and_existing_frontend_summary(setup):
     assert "HttpOnly" in response.headers["set-cookie"]
     assert "SameSite=strict" in response.headers["set-cookie"]
     first = client.cookies[local.COOKIE_NAME]
-    assert client.get(AUTH + "/me").json() == {"username": "customer_a", "role": "Customer", "permissions": []}
+    assert client.get(AUTH + "/me").json() == {"username": "customer_a", "email": "customer_a@example.com", "role": "Customer", "permissions": []}
     with Session(engine) as db:
         assert db.scalar(select(User.password_hash)).startswith("scrypt$")
         assert db.scalar(select(AuthSession.token_hash)) == local.token_digest(first)
@@ -84,7 +82,7 @@ def test_write_origin_required(setup, headers):
 def test_validation_errors_never_echo_credentials(setup):
     client, _ = setup
     password = "synthetic-invalid-value" * 20
-    result = post(client, "/login", {"username": "a", "password": password})
+    result = post(client, "/login", {"email": "a@example.com", "password": password})
     assert result.status_code == 422
     assert password not in result.text
     assert result.json()["error_code"] == "validation_error"
@@ -105,7 +103,7 @@ def test_expiry_disable_and_role_changes_are_rechecked(setup):
         db.add(AuthSession(token_hash=local.token_digest(token), user_id=42, expires_at=int(time.time()) + 300))
         db.commit()
     client.cookies.set(local.COOKIE_NAME, token)
-    assert client.get(AUTH + "/me").json() == {"username": "local_admin", "role": "Admin", "permissions": []}
+    assert client.get(AUTH + "/me").json() == {"username": "local_admin", "email": None, "role": "Admin", "permissions": []}
     # Local identity is valid but no admin permissions are implied.
     assert client.get("/api/v1/admin/bookings").status_code == 403
     assert client.get("/api/v1/bookings/me").json() == []
@@ -246,9 +244,13 @@ def test_local_session_does_not_accept_external_or_forged_identity(setup):
     client.cookies.set(local.COOKIE_NAME, "z" * 43)
     assert client.get("/api/v1/bookings/me", headers=headers).status_code == 401
     with Session(engine) as db:
-        token = seed_local_session(db, 42, "Owner", "x")
+        token = seed_local_session(db, 42, "Customer", "x")
+        passwordless = seed_local_session(db, 43, "Owner", "y")
+        db.get(User, 43).password_hash = None
         db.commit()
     client.cookies.set(local.COOKIE_NAME, token)
+    assert client.get("/api/v1/admin/bookings", headers=headers).status_code == 403
+    client.cookies.set(local.COOKIE_NAME, passwordless)
     assert client.get("/api/v1/admin/bookings", headers=headers).status_code == 401
 
 
@@ -278,6 +280,7 @@ def test_admin_selector_is_owner_only_and_exposes_no_private_fields(setup):
     assert result.json() == [
         {"user_id": 11, "username": "local_11", "is_active": True},
         {"user_id": 13, "username": "local_13", "is_active": False},
+        {"user_id": 14, "username": "local_14", "is_active": True},
     ]
 
 
@@ -345,20 +348,21 @@ def test_logout_accepts_loopback_alias(setup, monkeypatch):
 @pytest.mark.parametrize("length, status", [(7, 422), (8, 201), (16, 201), (17, 422)])
 def test_registration_password_length(setup, length, status):
     client, _ = setup
-    response = post(client, "/register", {"username": "length_test", "password": "a" * length})
+    response = post(client, "/register", {"username": "length_test", "email": "length@example.com", "password": "a" * length})
     assert response.status_code == status
     if status == 422:
         assert response.json()["error_code"] == "invalid_password_length"
 
 
-def test_registration_allows_unicode_and_checks_duplicate_username(setup):
+def test_registration_allows_shared_names_but_not_shared_emails(setup):
     client, _ = setup
     name = "攝影 會員📷"
-    assert post(client, "/check-username", {"username": name}).json() == {"available": True}
-    credentials = {"username": name, "password": "demo-pass8"}
+    assert post(client, "/check-username", {"username": name}).json() == {"available": True, "username": name}
+    credentials = {"username": name, "email": "Member@Example.com", "password": "demo-pass8"}
     assert post(client, "/register", credentials).status_code == 201
-    assert post(client, "/check-username", {"username": name}).json() == {"available": False}
-    assert post(client, "/register", credentials).status_code == 409
+    duplicate = post(client, "/register", {**credentials, "email": "member@example.com"})
+    assert duplicate.status_code == 409 and duplicate.json()["error_code"] == "email_conflict"
+    assert post(client, "/register", {**credentials, "email": "other@example.com"}).status_code == 201
     assert post(client, "/login", credentials).status_code == 200
 
 
@@ -574,7 +578,7 @@ def test_admin_account_management_enforces_permissions_and_revokes_sessions(setu
     assert client.get(endpoint).status_code == 403
     sign_in(viewer)
     assert client.get(endpoint).json()["items"] == [
-        {"user_id": 12, "username": "local_12", "role": "Customer", "is_active": True},
+        {"user_id": 12, "username": "local_12", "email": None, "role": "Customer", "is_active": True},
     ]
     change = {"is_active": False, "expected_active": True}
     assert client.patch(endpoint + "/12", json=change, headers=HEADERS).status_code == 403
@@ -588,7 +592,7 @@ def test_admin_account_management_enforces_permissions_and_revokes_sessions(setu
     assert client.patch(endpoint + "/12", json=change, headers=HEADERS).status_code == 409
     assert client.get(endpoint, params={"is_active": "true"}).json()["items"] == []
     assert client.get(endpoint, params={"keyword": "local_12", "is_active": "false"}).json()["items"] == [
-        {"user_id": 12, "username": "local_12", "role": "Customer", "is_active": False},
+        {"user_id": 12, "username": "local_12", "email": None, "role": "Customer", "is_active": False},
     ]
     with Session(engine) as db:
         assert db.scalars(select(AuthSession).where(AuthSession.user_id == 12)).all() == []
@@ -607,7 +611,9 @@ def test_admin_account_management_enforces_permissions_and_revokes_sessions(setu
 
 
 @pytest.mark.security
-def test_admin_can_delete_customers_without_an_explicit_grant_and_preserves_history(setup):
+def test_admin_needs_view_users_to_delete_customers_and_history_is_preserved(setup):
+    from app.models import AdminPermission
+
     client, engine = setup
     endpoint = "/api/v1/admin/accounts"
     with Session(engine) as db:
@@ -624,7 +630,11 @@ def test_admin_can_delete_customers_without_an_explicit_grant_and_preserves_hist
                               json={"expected_username": expected_username or f"local_{user_id}"})
 
     assert remove(customer, 12).status_code == 403
-    client.cookies.set(local.COOKIE_NAME, operator)
+    assert remove(operator, 12).status_code == 403
+    assert client.get(endpoint).status_code == 403
+    with Session(engine) as db:
+        db.add(AdminPermission(user_id=11, permission_key="view_users"))
+        db.commit()
     assert {row["role"] for row in client.get(endpoint).json()["items"]} == {"Customer"}
     assert remove(owner, 12, headers={}).status_code == 403
     assert remove(owner, 10).status_code == 403
@@ -645,12 +655,12 @@ def test_admin_can_delete_customers_without_an_explicit_grant_and_preserves_hist
 
 
 @pytest.mark.security
-def test_local_username_change_preserves_identity_and_rejects_duplicates(setup):
+def test_local_username_change_preserves_identity_and_login(setup):
     client, engine = setup
     path = AUTH + "/username"
     assert client.put(path, json={"username": "新版帳號"}, headers=HEADERS).status_code == 401
     account = post(client, "/register", CREDENTIALS).json()
-    assert post(client, "/register", {**CREDENTIALS, "username": "已使用名稱"}).status_code == 201
+    assert post(client, "/register", {**CREDENTIALS, "username": "已使用名稱", "email": "other@example.com"}).status_code == 201
     assert post(client, "/login", CREDENTIALS).status_code == 200
     with Session(engine) as db:
         db.add(Booking(booking_number="KEEP-BOOKING", user_id=account["user_id"], total_amount=100, status="confirmed"))
@@ -658,13 +668,32 @@ def test_local_username_change_preserves_identity_and_rejects_duplicates(setup):
     for invalid in ("ab", "a" * 101):
         assert client.put(path, json={"username": invalid}, headers=HEADERS).status_code == 422
     assert client.put(path, json={"username": "新版帳號"}).status_code == 403
-    duplicate = client.put(path, json={"username": "已使用名稱"}, headers=HEADERS)
-    assert duplicate.status_code == 409 and duplicate.json()["error_code"] == "username_conflict"
+    # Display names may repeat; the email stays the login identity.
+    assert client.put(path, json={"username": "已使用名稱"}, headers=HEADERS).status_code == 200
     changed = client.put(path, json={"username": " 新版帳號 "}, headers=HEADERS)
     assert changed.status_code == 200
     assert changed.json() == {**account, "username": "新版帳號"}
     assert client.get(AUTH + "/me").json()["username"] == "新版帳號"
     assert client.get("/api/v1/bookings/me").json()[0]["booking_number"] == "KEEP-BOOKING"
     assert post(client, "/logout").status_code == 204
+    assert post(client, "/login", CREDENTIALS).status_code == 200
+
+
+@pytest.mark.security
+def test_password_reset_code_is_single_use_and_revokes_sessions(setup, capsys):
+    client, _ = setup
+    assert post(client, "/register", CREDENTIALS).status_code == 201
+    assert post(client, "/login", CREDENTIALS).status_code == 200
+    email = CREDENTIALS["email"]
+    known = post(client, "/password-reset/request", {"email": email})
+    code = capsys.readouterr().out.strip().rsplit(" ", 1)[-1]
+    unknown = post(client, "/password-reset/request", {"email": "nobody@example.com"})
+    assert known.json() == unknown.json() and code not in known.text
+    reset = {"email": email, "code": code, "new_password": "reset-pass-1"}
+    wrong = "AAAAAA" if code != "AAAAAA" else "BBBBBB"
+    assert post(client, "/password-reset/confirm", {**reset, "code": wrong}).status_code == 400
+    assert post(client, "/password-reset/confirm", reset).status_code == 200
+    assert client.get(AUTH + "/me").status_code == 401
+    assert post(client, "/password-reset/confirm", reset).status_code == 400
     assert post(client, "/login", CREDENTIALS).status_code == 401
-    assert post(client, "/login", {**CREDENTIALS, "username": "新版帳號"}).status_code == 200
+    assert post(client, "/login", {**CREDENTIALS, "password": "reset-pass-1"}).status_code == 200

@@ -32,6 +32,9 @@ from app.services.rental_service import (
     get_my_booking,
     list_my_bookings,
 )
+from app.services.user_service import get_or_create_role
+
+from accounts import SEEDED_ACCOUNTS, account_id, seed_accounts
 
 
 NOW = datetime(2030, 1, 1, 0, 0)
@@ -53,6 +56,7 @@ def engine(tmp_path, monkeypatch):
     )
 
     Base.metadata.create_all(engine)
+    seed_accounts(engine, "customer-{}")
 
     monkeypatch.setattr(
         availability_service,
@@ -101,7 +105,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        user_id=1,
+        user_id=account_id(number, role),
         username=f"customer-{number}",
         role=role,
         is_active=is_active,
@@ -200,7 +204,7 @@ def test_query_does_not_create_user(engine):
             select(func.count(User.id))
         )
 
-        assert count == 0
+        assert count == SEEDED_ACCOUNTS
 
 
 # 測試 3：查詢自己的訂單
@@ -736,8 +740,12 @@ def test_username_change_preserves_ownership(engine):
 
     booking = make_booking(engine)
 
+    with Session(engine) as db:
+        db.get(User, account_id(1)).username = "new-username"
+        db.commit()
+
     identity = AuthenticatedUser(
-        user_id=1,
+        user_id=account_id(1),
         username="new-username",
         role=UserRole.CUSTOMER,
         is_active=True,
@@ -760,8 +768,13 @@ def test_same_username_different_identity_denied(engine):
 
     booking = make_booking(engine)
 
+    # Usernames are display names and may repeat; only the account ID owns a booking.
+    with Session(engine) as db:
+        db.get(User, account_id(2)).username = "customer-1"
+        db.commit()
+
     identity = AuthenticatedUser(
-        user_id=1,
+        user_id=account_id(2),
         username="customer-1",
         role=UserRole.CUSTOMER,
         is_active=True,
@@ -795,7 +808,16 @@ def test_other_roles_can_read_own_booking(engine, role):
 
     booking = make_booking(engine)
 
-    identity = make_identity(role=role)
+    with Session(engine) as db:
+        db.get(User, account_id(1)).role_id = get_or_create_role(db, role.value).id
+        db.commit()
+
+    identity = AuthenticatedUser(
+        user_id=account_id(1),
+        username="customer-1",
+        role=role,
+        is_active=True,
+    )
 
     with Session(engine) as db:
 

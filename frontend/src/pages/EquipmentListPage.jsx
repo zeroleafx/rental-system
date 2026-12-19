@@ -30,14 +30,6 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
       terms.every(term => name.includes(term));
   });
   const hasFilters = Boolean(filters.category || terms.length);
-  const canCreateEquipment = hasEquipmentPermission(identity, 'manage_equipment');
-  const createDisclosure = useRef(null);
-  const createTrigger = useRef(null);
-
-  function refreshCatalog(equipment) {
-    if (equipment.is_listed && hasFilters) onFiltersChange({ query: '', category: '' });
-    retry();
-  }
 
   return (
     <section className="equipment-directory" aria-labelledby="equipment-heading">
@@ -47,16 +39,6 @@ export default function EquipmentListPage({ filters, onFiltersChange }) {
       </div>
       {/* 列表開頭說明可用的搜尋方式和租金顯示的意義。
         使用者可以先在這頁找器材，再進詳情頁查看內容。 */}
-
-      {canCreateEquipment && (
-        <details ref={createDisclosure} className="equipment-catalog-create">
-          <summary ref={createTrigger} className="primary">新增器材</summary>
-          <EquipmentCreateForm onCreated={refreshCatalog} onCancel={() => {
-            createDisclosure.current.open = false;
-            createTrigger.current.focus();
-          }} />
-        </details>
-      )}
 
       {items.length > 0 && (
         <div className="catalog-filters" role="search" aria-label="器材篩選">

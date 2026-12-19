@@ -1,6 +1,9 @@
 .my-bookings { max-width: 960px; margin: 0 auto; padding: 22px 0 55px; min-height: 420px; }
 .my-bookings h1 { font-size: clamp(28px, 5vw, 38px); margin: 0; letter-spacing: -.5px; }
 .booking-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin: 16px 0; }
+.booking-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.booking-back { display: inline-flex; align-items: center; color: #254e3d; text-decoration: none; }
+.booking-back:hover { border-color: #254e3d; }
 .booking-muted { font-size: 14px; color: #68776a; }
 .booking-list { display: grid; gap: 16px; }
 .booking-card { border: 1px solid #e0e5dc; border-radius: 10px; background: #fff; padding: clamp(16px, 3vw, 26px); margin-bottom: 16px; overflow-wrap: anywhere; }

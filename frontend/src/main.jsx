@@ -62,13 +62,16 @@ function App() {
   const isAdminSupport = hash === '#admin/support' || hash.startsWith('#admin/support/');
   const supportConversationId = hash.startsWith('#admin/support/') ? hash.slice('#admin/support/'.length) : null;
   const isAdminUnits = hash === '#admin/units' || isUnitDetail;
+  // Earlier inspection links now open the same unit workflow.
+  const riskInspectionPath = '#admin/risks/inspection';
+  const isRiskInspection = hash === riskInspectionPath || hash.startsWith(riskInspectionPath + '/');
   const isRiskUnitDetail = hash.startsWith('#admin/risks/units/');
-  const isUnresolvedAlerts = hash === '#admin/risks/unresolved';
-  const isAdminRisks = hash === '#admin/risks' || isUnresolvedAlerts || hash === '#admin/risks/units'
-    || hash === '#admin/risks/policies' || isRiskUnitDetail;
-  const riskSection = isUnresolvedAlerts ? 'unresolved' : hash === '#admin/risks/policies' ? 'policies'
-    : hash === '#admin/risks/units' || isRiskUnitDetail ? 'units' : 'alerts';
-  const riskUnitId = isRiskUnitDetail ? hash.slice('#admin/risks/units/'.length) : null;
+  const isAdminRisks = hash === '#admin/risks' || hash === '#admin/risks/unresolved' || hash === '#admin/risks/units'
+    || hash === '#admin/risks/policies' || isRiskUnitDetail || isRiskInspection;
+  const riskSection = hash === '#admin/risks/policies' ? 'policies'
+    : hash === '#admin/risks/units' || isRiskUnitDetail || isRiskInspection ? 'units' : 'alerts';
+  const riskUnitId = isRiskUnitDetail ? hash.slice('#admin/risks/units/'.length)
+    : isRiskInspection && hash !== riskInspectionPath ? hash.slice(riskInspectionPath.length + 1) : null;
   const isAccount = ['#account', '#account/permissions', '#login', '#register', '#forgot-password'].includes(hash)
     || hash.startsWith('#reset-password');
   const view = isAccount ? 'account' : hash === '#equipment' || isEquipmentDetail
@@ -152,13 +155,13 @@ function App() {
       </div>}
       {view === 'equipment' && (equipmentId
         ? <EquipmentDetailPage key={equipmentId} equipmentId={equipmentId} />
-        : <EquipmentListPage filters={filters} onFiltersChange={setFilters} identity={identity} />)}
+        : <EquipmentListPage filters={filters} onFiltersChange={setFilters} />)}
       {restricted && <RestrictedPage session={session} accountLink={accountLink} onRetry={refreshSession} />}
       {view === 'bookings' && !restricted && <MyBookingsPage key={sessionKey + (bookingId ?? 'list')} bookingId={bookingId} />}
       {isAccount && !restricted && (hash === '#forgot-password' || hash.startsWith('#reset-password')
         ? <PasswordRecoveryPage key={hash} />
         : <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />)}
-      {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} />}
+      {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} access={access} />}
       {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + hash} bookingId={adminBookingId} identity={identity} todayTask={todayTask} listHash={adminBookingListHash} />}
       {isAdminAccounts && !restricted && <AdminAccountsPage key={sessionKey} identity={identity} />}
       {isAdminUnits && !restricted && <EquipmentUnitsPage key={sessionKey + (unitId ?? 'list')} unitId={unitId} identity={identity} />}

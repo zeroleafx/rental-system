@@ -30,6 +30,7 @@ from app.services.rental_service import (
     return_booking,
 )
 
+from accounts import account_id
 from test_checkout_service import (
     engine,  # noqa: F401
     prepared,  # noqa: F401
@@ -978,7 +979,7 @@ def test_return_operator_recorded(
 
         operator = db.scalar(
             select(User).where(
-                == "external-user-400"
+                User.id == account_id(400, UserRole.ADMIN)
             )
         )
 

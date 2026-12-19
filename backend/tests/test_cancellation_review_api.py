@@ -7,9 +7,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.schemas import AuthenticatedUser, UserRole
-from app.models import Booking, Payment, Rental, RentalEvent
-from app.services import availability_service
+from app.models import Alert, Booking, Payment, Rental, RentalEvent
+from app.services import availability_service, rental_service
 
+from accounts import account_id
 from test_bookings_api import (  # noqa: F401
     BASE_URL, api, assert_error, create_booking, make_identity,
 )
@@ -23,7 +24,7 @@ def mock_mode(monkeypatch):
 
 
 def staff(role=UserRole.ADMIN, permissions=("view_rentals", "cancel_rentals")):
-    return AuthenticatedUser(external_user_id="staff-1", username="staff", role=role,
+    return AuthenticatedUser(user_id=account_id(1, role), username="customer-1", role=role,
                              is_active=True, permissions=frozenset(permissions))
 
 
@@ -65,6 +66,49 @@ def test_approve_refunds_cancels_and_releases_units(api):
     # Reviewing again is rejected.
     provider.identity = staff()
     assert_error(review(client, booking_id, "approve"), 409, "booking_not_reviewable")
+
+
+def add_overlap_alert(engine, booking_id):
+    with Session(engine) as db:
+        rental = db.scalar(select(Rental).where(Rental.booking_id == booking_id))
+        db.add(Alert(alert_type="overlap", severity="medium", unit_id=rental.unit_id, status="open",
+                     rental_id=rental.rental_id, message=f"有效租借時段重疊：{rental.rental_id} / 999"))
+        db.commit()
+
+
+def alert_status(engine):
+    with Session(engine) as db:
+        return db.scalar(select(Alert.status))
+
+
+@pytest.mark.parametrize("decision,expected", [("approve", "resolved"), ("reject", "open")])
+def test_overlap_alert_closes_only_when_refund_cancels(api, decision, expected):
+    client, provider, engine = api
+    booking_id = requested_booking(client, provider)
+    add_overlap_alert(engine, booking_id)
+    provider.identity = staff()
+    assert review(client, booking_id, decision).status_code == 200
+    assert alert_status(engine) == expected
+
+
+def test_overlap_alert_closes_when_unpaid_booking_ends(api):
+    client, provider, engine = api
+    provider.identity = make_identity()
+    canceled = create_booking(client)["booking_id"]
+    add_overlap_alert(engine, canceled)
+    assert client.post(f"{BASE_URL}/{canceled}/cancel").status_code == 200
+    assert alert_status(engine) == "resolved"
+
+    with Session(engine) as db:
+        db.delete(db.scalar(select(Alert)))
+        db.commit()
+    expired = create_booking(client)["booking_id"]
+    add_overlap_alert(engine, expired)
+    with Session(engine) as db:
+        deadline = db.get(Booking, expired).payment_deadline_at
+        assert rental_service.expire_pending_bookings(db, deadline) == 1
+        db.commit()
+    assert alert_status(engine) == "resolved"
 
 
 def test_reject_keeps_booking_and_allows_checkout_and_return(api, monkeypatch):

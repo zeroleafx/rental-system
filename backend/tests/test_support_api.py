@@ -5,6 +5,7 @@ import pytest
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.services import support_service
 
+from accounts import account_id
 from test_bookings_api import api, assert_error, make_identity  # noqa: F401
 
 SUPPORT = "/api/v1/support"
@@ -12,7 +13,7 @@ DESK = "/api/v1/admin/support/conversations"
 
 
 def agent(permissions=("handle_support",), role=UserRole.ADMIN):
-    return AuthenticatedUser(external_user_id="agent-1", username="agent", role=role,
+    return AuthenticatedUser(user_id=account_id(1, role), username="customer-1", role=role,
                              is_active=True, permissions=frozenset(permissions))
 
 
@@ -89,7 +90,7 @@ def test_agent_replies_and_customer_sees_it(api):
     provider.identity = make_identity()
     mine = client.get(f"{SUPPORT}/conversation").json()["conversation"]
     assert mine["status"] == "active"
-    assert (mine["messages"][-1]["sender"], mine["messages"][-1]["agent_name"]) == ("agent", "agent")
+    assert (mine["messages"][-1]["sender"], mine["messages"][-1]["agent_name"]) == ("agent", "customer-1")
     client.post(f"{SUPPORT}/conversation/messages", json={"body": "謝謝"})
 
     provider.identity = agent()

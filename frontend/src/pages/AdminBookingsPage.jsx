@@ -48,10 +48,12 @@ function BookingList({ todayTask, listHash }) {
   const timeHeading = todayTask === 'pickup' ? '預計取件時間'
     : todayTask === 'return' ? '預計歸還時間' : '建立時間';
   return <>
-    <a className="booking-link" href="#admin">← 回到管理概覽</a>
     <div className="booking-heading">
       <h1>{todayTask === 'pickup' ? '今日待取件' : todayTask === 'return' ? '今日待歸還' : '租借管理'}</h1>
-      <button className="booking-secondary" disabled={state.loading} onClick={() => load({ ...params })}>重新整理</button>
+      <div className="booking-heading-actions">
+        <a className="booking-secondary booking-back" href="#admin">← 回到管理概覽</a>
+        <button className="booking-secondary" disabled={state.loading} onClick={() => load({ ...params })}>重新整理</button>
+      </div>
     </div>
     {todayTask && <a className="booking-link" href="#admin/bookings">查看全部租借訂單</a>}
     <p className="booking-muted">可用訂單編號或使用者名稱搜尋。</p>
@@ -239,10 +241,12 @@ function BookingDetail({ bookingId, identity, listHash, todayTask }) {
     }
   }
   return <>
-    <a className="booking-link" href={listHash}>← 返回{todayTask === 'pickup' ? '今日待取件'
-      : todayTask === 'return' ? '今日待歸還' : '租借管理'}</a>
     <div className="booking-heading"><h1>租借訂單詳情</h1>
-      <button className="booking-secondary" disabled={busy || state.loading} onClick={() => reload()}>重新查詢</button>
+      <div className="booking-heading-actions">
+        <a className="booking-secondary booking-back" href={listHash}>← 返回{todayTask === 'pickup' ? '今日待取件'
+          : todayTask === 'return' ? '今日待歸還' : '租借管理'}</a>
+        <button className="booking-secondary" disabled={busy || state.loading} onClick={() => reload()}>重新查詢</button>
+      </div>
     </div>
     {state.loading && <p role="status">正在讀取管理資料…</p>}
     {state.error && <p className="booking-error" role="alert">{adminBookingErrorMessage(state.error)}</p>}

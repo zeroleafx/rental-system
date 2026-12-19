@@ -18,15 +18,18 @@ test('all management routes require their corresponding grants', () => {
     for (const key of options) assert.equal(customer[key], false);
     const admin = routeAccess(session('Admin', [], mode));
     assert.equal(admin.overview, true);
-    for (const key of options.slice(1)) assert.equal(admin[key], key === 'accounts' && mode === 'local');
-    for (const [grant, key] of [['view_rentals','adminBookings'],['view_products_inventory','units'],['view_risks','risks']]) {
+    assert.equal(admin.bookings, false);
+    for (const key of options.slice(1)) assert.equal(admin[key], false);
+    for (const [grant, key] of [['view_users','accounts'],['view_rentals','adminBookings'],['view_products_inventory','units'],['view_risks','risks']]) {
       const limited = routeAccess(session('Admin', [grant], mode));
-      for (const other of options.slice(1)) assert.equal(limited[other], other === key || (other === 'accounts' && mode === 'local'));
+      for (const other of options.slice(1)) assert.equal(limited[other], other === key);
     }
     const owner = routeAccess(session('Owner', [], mode));
+    assert.equal(owner.bookings, false);
+    assert.deepEqual([customer.owner, admin.owner, owner.owner], [false, false, true]);
     for (const key of options) assert.equal(owner[key], !['permissions', 'accounts'].includes(key) || mode === 'local');
-    const orphan = routeAccess(session('Admin', ['checkout_rentals','update_equipment','manage_risks'], mode));
-    for (const key of options.slice(1)) assert.equal(orphan[key], key === 'accounts' && mode === 'local');
+    const orphan = routeAccess(session('Admin', ['checkout_rentals','update_equipment','manage_risks','force_logout'], mode));
+    for (const key of options.slice(1)) assert.equal(orphan[key], false);
   }
   for (const [hash,key] of [
     ['#admin','overview'],['#admin/bookings','adminBookings'],['#admin/bookings/1','adminBookings'],
@@ -58,7 +61,7 @@ test('rendered navigation, management links, and denial messages match verified 
     const entries = render(ManagementEntries,{access:admin});
     assert.match(entries,/href="#admin\/bookings"/);
     assert.doesNotMatch(entries, /#admin\/units|#admin\/risks|#account\/permissions/);
-    assert.ok(render(ManagementEntries,{access:routeAccess(session('Admin'))}).includes('href="#admin/accounts"'));
+    assert.ok(render(ManagementEntries,{access:routeAccess(session('Admin', ['view_users']))}).includes('href="#admin/accounts"'));
     assert.match(render(ManagementEntries,{access:routeAccess(session('Admin'))}),/尚未獲授權/);
     for (const href of ['#admin/bookings','#admin/units','#admin/risks','#admin/accounts','#account/permissions'])
       assert.ok(render(ManagementEntries,{access:routeAccess(session('Owner'))}).includes(href));
@@ -70,6 +73,18 @@ test('rendered navigation, management links, and denial messages match verified 
       assert.ok(detail.includes(`href="${listHash}">← 返回${label}`));
       assert.equal(requiredAccess(`${listHash}/1`), 'adminBookings');
     }
+    const { default: CustomerHome } = await vite.ssrLoadModule('/src/pages/CustomerHome.jsx');
+    const home = s => render(CustomerHome, { accountLink: '#account', access: routeAccess(s) });
+    for (const s of [session('Customer'), { status: 'anonymous', mode: 'local' }, { status: 'loading' }]) {
+      assert.match(home(s), /href="#bookings">前往我的預約/);
+      assert.doesNotMatch(home(s), /準備中|#admin/);
+    }
+    for (const s of [session('Owner'), session('Admin', ['view_rentals'])]) {
+      assert.match(home(s), /href="#admin\/bookings">前往租借管理/);
+      assert.doesNotMatch(home(s), /#bookings/);
+    }
+    assert.match(home(session('Admin')), /href="#admin">前往管理概覽/);
+    assert.doesNotMatch(home(session('Admin')), /#bookings|#admin\/bookings/);
     const denied = render(RestrictedPage,{session:session('Customer'),accountLink:'#account'});
     assert.match(denied,/沒有存取權限/);
     assert.doesNotMatch(denied,/前往登入|href="#account"/);

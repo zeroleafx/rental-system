@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   hasRiskPermission, alertChoices, listAlerts, listPolicies,
   listMaintenanceRecords, getRiskAssessment, buildPolicy, buildMaintenanceRecord,
-  updateAlert, scanAlerts, savePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage, maintenanceReferenceInput,
+  updateAlert, scanAlerts, savePolicy, deletePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage, maintenanceReferenceInput, unitStage,
 } from '../src/api/risksApi.js';
 
 const owner = { status: 'authenticated', role: 'Owner', permissions: [] };
@@ -214,6 +214,17 @@ test('policy mutation addresses an equipment model and never submits identity', 
   assert.deepEqual(await savePolicy(1, { ...policy, updated_by: 123 }, manager), model);
   assert.equal(spy.mock.callCount(), 1);
 });
+test('policy deletion requires manage permission and a confirmed empty policy', async t => {
+  const spy = mock(t, { ...model, policy: null });
+  await assert.rejects(deletePolicy(1, reader), error('permission_denied'));
+  assert.equal(spy.mock.callCount(), 0);
+  assert.equal((await deletePolicy(1, manager)).policy, null);
+  assert.equal(spy.mock.calls[0].arguments[0], '/api/v1/equipment-maintenance-policies/1');
+  assert.equal(spy.mock.calls[0].arguments[1].method, 'DELETE');
+  spy.mock.restore();
+  mock(t, { ...model, equipment_id: 77 });
+  await assert.rejects(deletePolicy(77, manager), { code: 'invalid_response', uncertain: true });
+});
 test('maintenance record sends exact time and notes; conflicts are definite', async t => {
   const fields = { serviced_at: '2026-01-01T08:00', notes: '', performed_by: 123 };
   const spy = t.mock.method(globalThis, 'fetch', async (path, options) => {
@@ -333,4 +344,34 @@ test('local format, server time range and rental conflict feedback are distinct'
   assert.match(riskErrorMessage({code:'invalid_service_time_format'}), /格式/);
   assert.match(riskErrorMessage({code:'invalid_service_time', status:422}), /伺服器/);
   assert.match(riskErrorMessage({code:'invalid_service_time', status:409}), /實際租借活動/);
+});
+
+test('unit alert query sends the unit and rejects rows of other units', async t => {
+  const spy = mock(t, { ...page([alert()]), total: 1 });
+  await listAlerts({ unitId: '1', unresolved: true });
+  assert.equal(spy.mock.calls[0].arguments[0], '/api/v1/alerts?limit=20&unresolved=true&unit_id=1');
+  await assert.rejects(listAlerts({ unitId: '2', unresolved: true }), error('invalid_response'));
+  await assert.rejects(listAlerts({ unitId: 'x' }), error('invalid_unit_id'));
+});
+
+test('unit stage follows inspection, service, re-inspection and release', () => {
+  const at = hour => `2026-01-02T${String(hour).padStart(2, '0')}:00:00Z`;
+  const unit = { unit_status: 'maintenance', maintenance_cycle: 2, maintenance_started_at: at(8) };
+  const check = (hour, damage_level, cycle = 2) => ({ inspected_at: at(hour), damage_level,
+    inspection_result: damage_level >= 2 ? 'failed' : 'passed', maintenance_cycle: cycle });
+  const stage = (inspections, serviced = null, service_due = false, row = unit) =>
+    unitStage(row, inspections, { last_serviced_at: serviced, service_due });
+  assert.equal(stage([], null, false, { ...unit, unit_status: 'available' }), 'available');
+  assert.equal(stage([], null, false, { ...unit, unit_status: 'retired' }), 'retired');
+  assert.equal(stage([]), 'inspect');
+  assert.equal(stage([check(7, 0, 1)]), 'inspect'); // an earlier cycle does not count
+  assert.equal(stage([check(9, 0)]), 'release');
+  assert.equal(stage([check(9, 0)], null, true), 'service'); // over the service threshold
+  assert.equal(stage([check(9, 2)]), 'service');
+  assert.equal(stage([{ ...check(9, 1), inspection_result: 'failed' }]), 'service');
+  assert.equal(stage([check(10, 0), check(9, 2)]), 'service'); // passing alone is not a repair
+  assert.equal(stage([check(9, 2)], at(10)), 'reinspect');
+  assert.equal(stage([check(11, 0), check(9, 2)], at(10)), 'release');
+  assert.equal(stage([check(11, 3), check(9, 2)], at(10)), 'service');
+  assert.equal(stage([check(6, 0, 1)], at(7)), 'inspect'); // serviced before this cycle
 });
