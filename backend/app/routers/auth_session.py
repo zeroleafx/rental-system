@@ -94,20 +94,23 @@ class UsernameCheck(BaseModel):
     username: str = Field(min_length=1, max_length=100)
 
 
-@router.post("/check-username", dependencies=[Depends(require_local_write)])
-def check_username(data: UsernameCheck, db: Session = Depends(get_db)):
-    username = data.username.strip()
+def validated_username(value: str) -> str:
+    username = value.strip()
     if not 3 <= len(username) <= 100:
         raise auth_error(422, "validation_error", "帳號須為 3～100 個字元")
+    return username
+
+
+@router.post("/check-username", dependencies=[Depends(require_local_write)])
+def check_username(data: UsernameCheck, db: Session = Depends(get_db)):
+    username = validated_username(data.username)
     return {"available": db.scalar(select(User.id).where(User.username == username)) is None}
 
 
 @router.post("/register", response_model=AccountRead, status_code=201,
              dependencies=[Depends(require_local_write)])
 def register(data: Credentials, db: Session = Depends(get_db)):
-    username = data.username.strip()
-    if not 3 <= len(username) <= 100:
-        raise auth_error(422, "validation_error", "帳號須為 3～100 個字元")
+    username = validated_username(data.username)
     if not 8 <= len(data.password) <= 16:
         raise auth_error(422, "invalid_password_length", "密碼須為 8～16 個字元")
     encoded = local.hash_password(data.password)
@@ -146,7 +149,7 @@ def login(data: Credentials, request: Request, response: Response,
         raise auth_error(401, "invalid_credentials", "帳號或密碼錯誤")
     user, role_name = row
     role = local.ROLE_NAMES.get(role_name)
-    if (user.password_hash != verified_hash or user.external_user_id is not None
+    if (user.username != data.username.strip() or user.password_hash != verified_hash or user.external_user_id is not None
             or not user.is_active or role is None):
         raise auth_error(401, "invalid_credentials", "帳號或密碼錯誤")
     now = int(time.time())
@@ -175,6 +178,33 @@ def auth_mode(provider: AuthProvider = Depends(get_auth_provider)):
 @router.get("/me", response_model=SessionRead)
 def session_summary(user: AuthenticatedUser = Depends(get_current_user)):
     return SessionRead(username=user.username, role=user.role, permissions=sorted(user.permissions))
+
+
+@router.put("/username", response_model=AccountRead, dependencies=[Depends(require_local_write)])
+def change_username(data: UsernameCheck, request: Request,
+                    identity: AuthenticatedUser = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    if identity.local_user_id is None:
+        raise auth_error(403, "permission_denied", "僅限本機帳號修改使用者名稱")
+    username = validated_username(data.username)
+    begin_write_transaction(db)
+    try:
+        account = local.session_account(db, request)
+        if account is None or not account[0].is_active or account[0].id != identity.local_user_id:
+            raise auth_error(401, "authentication_required", "請重新登入")
+        user, role_name = account
+        if user.username != identity.username or local.ROLE_NAMES.get(role_name) != identity.role:
+            raise auth_error(409, "account_target_changed", "帳號已變更，請重新查詢")
+        if db.scalar(select(User.id).where(User.username == username, User.id != user.id)) is not None:
+            raise auth_error(409, "username_conflict", "帳號已存在")
+        user.username = username
+        result = account_read(user, identity.role)
+        db.commit()
+        return result
+    except Exception:
+        # Release the SQLite write lock immediately on every failure path.
+        db.rollback()
+        raise
 
 
 @router.put("/password", status_code=204, dependencies=[Depends(require_local_write)])

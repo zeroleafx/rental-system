@@ -698,3 +698,29 @@ def test_admin_can_delete_customers_without_an_explicit_grant_and_preserves_hist
         assert db.get(User, 13) is not None
         assert db.scalar(select(Booking.booking_number).where(Booking.user_id == 13)) == "BOOK-HISTORY"
         assert db.scalars(select(AuthSession).where(AuthSession.user_id == 12)).all() == []
+
+
+@pytest.mark.security
+def test_local_username_change_preserves_identity_and_rejects_duplicates(setup):
+    client, engine = setup
+    path = AUTH + "/username"
+    assert client.put(path, json={"username": "新版帳號"}, headers=HEADERS).status_code == 401
+    account = post(client, "/register", CREDENTIALS).json()
+    assert post(client, "/register", {**CREDENTIALS, "username": "已使用名稱"}).status_code == 201
+    assert post(client, "/login", CREDENTIALS).status_code == 200
+    with Session(engine) as db:
+        db.add(Booking(booking_number="KEEP-BOOKING", user_id=account["user_id"], total_amount=100, status="confirmed"))
+        db.commit()
+    for invalid in ("ab", "a" * 101):
+        assert client.put(path, json={"username": invalid}, headers=HEADERS).status_code == 422
+    assert client.put(path, json={"username": "新版帳號"}).status_code == 403
+    duplicate = client.put(path, json={"username": "已使用名稱"}, headers=HEADERS)
+    assert duplicate.status_code == 409 and duplicate.json()["error_code"] == "username_conflict"
+    changed = client.put(path, json={"username": " 新版帳號 "}, headers=HEADERS)
+    assert changed.status_code == 200
+    assert changed.json() == {**account, "username": "新版帳號"}
+    assert client.get(AUTH + "/me").json()["username"] == "新版帳號"
+    assert client.get("/api/v1/bookings/me").json()[0]["booking_number"] == "KEEP-BOOKING"
+    assert post(client, "/logout").status_code == 204
+    assert post(client, "/login", CREDENTIALS).status_code == 401
+    assert post(client, "/login", {**CREDENTIALS, "username": "新版帳號"}).status_code == 200

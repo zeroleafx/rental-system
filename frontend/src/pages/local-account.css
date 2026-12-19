@@ -125,11 +125,11 @@
   font-weight: 600;
 }
 
-.account-password-form {
+.account-settings-form {
   max-width: 25rem;
   margin-top: 14px;
 }
 
-.account-password-form p {
+.account-settings-form p {
   margin: 0;
 }
