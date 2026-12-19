@@ -63,8 +63,13 @@ test('rendered navigation, management links, and denial messages match verified 
     assert.doesNotMatch(entries, /#admin\/units|#admin\/risks|#account\/permissions/);
     assert.ok(render(ManagementEntries,{access:routeAccess(session('Admin', ['view_users']))}).includes('href="#admin/accounts"'));
     assert.match(render(ManagementEntries,{access:routeAccess(session('Admin'))}),/尚未獲授權/);
-    for (const href of ['#admin/bookings','#admin/units','#admin/risks','#admin/accounts','#account/permissions'])
+    for (const href of ['#admin/bookings','#admin/units','#admin/risks','#admin/accounts'])
       assert.ok(render(ManagementEntries,{access:routeAccess(session('Owner'))}).includes(href));
+    const { default: AdminAccountsPage } = await vite.ssrLoadModule('/src/pages/AdminAccountsPage.jsx');
+    const accounts = (role, initialRole) => render(AdminAccountsPage, { identity: { role, permissions: ['view_users'] }, initialRole });
+    assert.match(accounts('Owner', 'Admin'), /aria-pressed="true">管理員</);
+    assert.match(accounts('Owner'), /aria-pressed="true">全部</);
+    assert.doesNotMatch(accounts('Admin'), /帳號分類/);
     for (const [todayTask, route, label] of [
       ['pickup', 'today-pickups', '今日待取件'], ['return', 'today-returns', '今日待歸還'],
     ]) {

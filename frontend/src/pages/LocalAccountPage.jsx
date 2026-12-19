@@ -1,19 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { accountError, changeLocalPassword, changeLocalUsername, getLocalAdmins, getAdminPermissions, loginLocal, registrationErrors, usernameError, checkUsername,
-  registerLocal, saveAdminPermissions, toggleGrant, PERMISSION_GROUPS } from '../api/authApi.js';
+import { accountError, changeLocalPassword, changeLocalUsername, loginLocal, registrationErrors, usernameError, checkUsername, registerLocal } from '../api/authApi.js';
+import { permissionLabels } from './AdminPermissionEditor.jsx';
 import './local-account.css';
 
-const labels = {
-  view_users: '帳號管理', toggle_user_active: '啟用／停用帳號', force_logout: '強制登出',
-  view_rentals: '查看租借', checkout_rentals: '器材出借',
-  cancel_rentals: '取消租借', return_rentals: '器材歸還',
-  view_products_inventory: '查看商品與庫存', manage_equipment: '管理器材', update_equipment: '更新器材',
-  view_risks: '查看風險', manage_risks: '管理風險', view_logs: '查看紀錄',
-  handle_support: '回覆客服對話',
-};
 const roleLabels = { Customer: '顧客', Admin: '管理員', Owner: '系統擁有者' };
 
-export default function LocalAccountPage({ session, refreshSession, permissionsPage = false, initialRegister = false }) {
+export default function LocalAccountPage({ session, refreshSession, initialRegister = false }) {
   const [register, setRegister] = useState(initialRegister);
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -72,8 +64,7 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
     }
   }
   return <section className="local-account">
-    {permissionsPage && <a className="booking-link" href="#admin">← 回到管理概覽</a>}
-    <h1>{permissionsPage ? '管理員權限' : '我的帳戶'}</h1>
+    <h1>我的帳戶</h1>
     {message && <p className="account-feedback" role="status">{message}</p>}
     {error && <p className="account-feedback error" role="alert">{error}</p>}
     {uncertain && <button className="login" onClick={() => window.location.reload()}>重新載入並確認帳號狀態</button>}
@@ -122,11 +113,7 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
       </div>
       {!register && <a href="#forgot-password">忘記密碼？</a>}
     </form>}
-    {session.mode === 'local' && session.status === 'authenticated' && (permissionsPage
-      ? session.role === 'Owner'
-        ? <AdminPermissions key={session.username} />
-        : <p role="alert">僅限系統擁有者管理權限。</p>
-      : <section key={session.username} className="account-panel account-profile" aria-label="帳號資訊">
+    {session.mode === 'local' && session.status === 'authenticated' && <section key={session.username} className="account-panel account-profile" aria-label="帳號資訊">
         <header className="account-profile-header">
           <div className="account-profile-identity">
             <span className="account-profile-avatar" aria-hidden="true">
@@ -154,10 +141,10 @@ export default function LocalAccountPage({ session, refreshSession, permissionsP
         {session.role === 'Admin' && <section className="account-profile-permissions" aria-labelledby="account-grants">
           <h3 id="account-grants">目前權限</h3>
           {session.permissions.length ? <ul className="account-grants" role="list">
-            {session.permissions.map(key => <li key={key}>{labels[key] ?? key}</li>)}
+            {session.permissions.map(key => <li key={key}>{permissionLabels[key] ?? key}</li>)}
           </ul> : <p>尚未授權管理功能。</p>}
         </section>}
-      </section>)}
+      </section>}
   </section>;
 }
 
@@ -301,79 +288,4 @@ function PasswordSettings() {
       </form>
     </details>
   </section>;
-}
-
-function AdminPermissions() {
-  const [admins, setAdmins] = useState(null);
-  const [saving, setSaving] = useState(false);
-  const [selected, setSelected] = useState('');
-  const [error, setError] = useState('');
-  useEffect(() => {
-    const controller = new AbortController();
-    setAdmins(null);
-    setSelected('');
-    setError('');
-    getLocalAdmins({ signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setAdmins(data); })
-      .catch(err => { if (!controller.signal.aborted) setError(accountError(err)); });
-    return () => controller.abort();
-  }, []);
-  return <section className="account-panel">
-    <p>只列出本機管理員。權限依主要項目及子項目設定；部分管理功能仍待整合。新增或升級管理員不在本頁提供。</p>
-    {error && <p role="alert" className="account-feedback error">{error}</p>}
-    {!admins && !error && <p role="status">正在查詢管理員…</p>}
-    {admins?.length === 0 && <p>目前沒有符合條件的本機管理員。</p>}
-    {admins?.length > 0 && <label>選擇管理員<select disabled={saving} value={selected} onChange={e => setSelected(e.target.value)}>
-      <option value="">請選擇</option>
-      {admins.map(admin => <option key={admin.user_id} value={admin.user_id}>{admin.username}（ID {admin.user_id}，{admin.is_active ? '啟用' : '停用'}）</option>)}
-    </select></label>}
-    {selected && <PermissionEditor key={selected} id={Number(selected)} onSaving={setSaving} />}
-  </section>;
-}
-
-function PermissionEditor({ id, onSaving }) {
-  const [original, setOriginal] = useState(null);
-  const [grants, setGrants] = useState([]);
-  const [attempt, setAttempt] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [blocked, setBlocked] = useState(false);
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
-  const lock = useRef(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    setOriginal(null); setGrants([]); setBlocked(false); setError(''); setMessage('');
-    getAdminPermissions(id, { signal: controller.signal }).then(data => {
-      if (!controller.signal.aborted) { setOriginal(data); setGrants(data); }
-    }).catch(err => { if (!controller.signal.aborted) setError(accountError(err)); });
-    return () => controller.abort();
-  }, [id, attempt]);
-  async function save(event) {
-    event.preventDefault();
-    if (lock.current || blocked || !original || JSON.stringify(grants) === JSON.stringify(original)) return;
-    lock.current = true;
-    setBusy(true); onSaving(true); setError(''); setMessage('');
-    try {
-      const data = await saveAdminPermissions(id, grants);
-      setOriginal(data); setGrants(data); setMessage('權限已更新。');
-    } catch (err) {
-      setError(accountError(err));
-      setBlocked(true);
-    } finally { lock.current = false; setBusy(false); onSaving(false); }
-  }
-  return <form onSubmit={save}>
-    <button type="button" className="login" disabled={busy} onClick={() => setAttempt(n => n + 1)}>重新查詢權限（放棄未儲存變更）</button>
-    {error && <p className="account-feedback error" role="alert">{error}</p>}
-    {message && <p className="account-feedback" role="status">{message}</p>}
-    {original && <fieldset disabled={busy || blocked || !original}><legend>管理員 ID {id} 的權限</legend>
-      {Object.entries(PERMISSION_GROUPS).map(([parent, children]) => <div className="permission-group" key={parent}>
-        <label><input type="checkbox" checked={grants.includes(parent)}
-          onChange={e => setGrants(value => toggleGrant(value, parent, e.target.checked))} />{labels[parent]}</label>
-        {children.map(child => <label className="permission-child" key={child}>
-          <input type="checkbox" disabled={!grants.includes(parent)} checked={grants.includes(child)}
-            onChange={e => setGrants(value => toggleGrant(value, child, e.target.checked))} />{labels[child]}</label>)}
-      </div>)}
-      <button className="primary" disabled={JSON.stringify(grants) === JSON.stringify(original)}>{busy ? '儲存中…' : '儲存權限變更'}</button>
-    </fieldset>}
-  </form>;
 }

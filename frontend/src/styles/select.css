@@ -1,0 +1,54 @@
+/* One look for every dropdown. The doubled selector outranks the page styles
+   that also set a select background. */
+:root body select:not([multiple]) {
+  appearance: none;
+  box-sizing: border-box;
+  min-height: 42px;
+  padding: 9px 38px 9px 13px;
+  border: 1px solid #cad2c7;
+  border-radius: 8px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23254e3d' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E") no-repeat right 14px center;
+  color: #254e3d;
+  font: inherit;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: border-color .15s, box-shadow .15s;
+}
+:root body select:not([multiple]):hover:enabled { border-color: #254e3d; }
+:root body select:not([multiple]):focus-visible {
+  outline: none;
+  border-color: #254e3d;
+  box-shadow: 0 0 0 3px #254e3d2e;
+}
+:root body select:not([multiple]):disabled {
+  background-color: #f3f4ef;
+  color: #7b877e;
+  cursor: not-allowed;
+}
+
+/* Browsers that can style the opened list; others keep their native menu. */
+@supports (appearance: base-select) {
+  :root body select:not([multiple]),
+  :root body select:not([multiple])::picker(select) { appearance: base-select; }
+  :root body select:not([multiple])::picker-icon { display: none; }
+  :root body select:not([multiple])::picker(select) {
+    margin: 6px 0;
+    padding: 6px;
+    border: 1px solid #dddcd0;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 12px 32px #29392924;
+  }
+  :root body select:not([multiple]) option {
+    min-height: 38px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    color: #254e3d;
+    font-weight: 400;
+  }
+  :root body select:not([multiple]) option:is(:hover, :focus-visible):enabled { outline: none; background: #edf0e7; }
+  :root body select:not([multiple]) option:checked { background: #e3ebdf; font-weight: 600; }
+  :root body select:not([multiple]) option:disabled { color: #9aa49b; }
+  :root body select:not([multiple]) option::checkmark { order: 1; margin-inline-start: auto; }
+}

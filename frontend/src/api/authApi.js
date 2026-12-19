@@ -165,14 +165,6 @@ export async function logoutLocal() {
   if (data !== null) throw new ApiError('invalid_response', { uncertain: true });
 }
 
-export async function getLocalAdmins({ signal } = {}) {
-  const data = await requestJson('/api/v1/auth/admin-permissions', { signal });
-  if (!Array.isArray(data) || !data.every(row => validId(row?.user_id)
-    && validName(row.username) && typeof row.is_active === 'boolean')
-    || new Set(data.map(row => row.user_id)).size !== data.length) throw new ApiError('invalid_response');
-  return data.map(({ user_id, username, is_active }) => ({ user_id, username, is_active }));
-}
-
 async function adminGrants(id, grants, signal) {
   const writing = grants !== undefined;
   if (!validId(id) || (writing && !validGrants(grants))) throw new ApiError('validation_error');

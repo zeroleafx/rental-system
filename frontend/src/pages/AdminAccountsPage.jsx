@@ -2,15 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { accountRoles, changeAccountRole, deleteAccount, forceLogoutAccount, listAccounts, setAccountStatus } from '../api/adminAccountsApi.js';
 import { accountError } from '../api/authApi.js';
 import { PAGE_SIZE } from '../api/myBookingsApi.js';
+import AdminPermissionEditor from './AdminPermissionEditor.jsx';
 import './my-bookings.css';
 import './admin-bookings.css';
 
 const initialQuery = { keyword: '', role: '', active: '', offset: 0 };
 
-export default function AdminAccountsPage({ identity }) {
-  const [query, setQuery] = useState(initialQuery);
+export default function AdminAccountsPage({ identity, initialRole = '' }) {
+  const [query, setQuery] = useState({ ...initialQuery, role: initialRole });
   const [state, setState] = useState({ loading: true });
   const [confirmation, setConfirmation] = useState(null);
+  const [permissionsId, setPermissionsId] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -36,14 +38,27 @@ export default function AdminAccountsPage({ identity }) {
   function load(next) {
     setState({ loading: true });
     setConfirmation(null);
+    setPermissionsId(null);
     setQuery(next);
+  }
+
+  function ask(next) {
+    setFeedback(null);
+    setPermissionsId(null);
+    setConfirmation(next);
+  }
+
+  function togglePermissions(account) {
+    setFeedback(null);
+    setConfirmation(null);
+    setPermissionsId(current => current === account.user_id ? null : account.user_id);
   }
 
   function search(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     setFeedback(null);
-    load({ keyword: fields.get('keyword'), role: fields.get('role') ?? '',
+    load({ ...query, keyword: fields.get('keyword'),
       active: fields.get('active'), offset: 0 });
   }
 
@@ -81,17 +96,17 @@ export default function AdminAccountsPage({ identity }) {
       <h1>帳號管理</h1>
       <div className="booking-heading-actions">
         <a className="booking-secondary booking-back" href="#admin">← 回到管理概覽</a>
-        {owner && <a className="primary" href="#account/permissions">管理員權限</a>}
         <button className="booking-secondary" type="button" disabled={busy || state.loading}
           onClick={() => load({ ...query })}>重新整理</button>
       </div>
     </div>
+    {owner && <nav className="account-categories" aria-label="帳號分類">
+      {[['', '全部'], ...Object.entries(accountRoles)].map(([role, label]) => <button key={role} type="button"
+        aria-pressed={query.role === role} disabled={busy}
+        onClick={() => { setFeedback(null); load({ ...query, role, offset: 0 }); }}>{label}</button>)}
+    </nav>}
     <form className="booking-card admin-filters" onSubmit={search}>
       <label>使用者名稱或 Email<input name="keyword" type="search" placeholder="輸入名稱或 Email" maxLength={254} disabled={busy} /></label>
-      {owner && <label>角色<select name="role" disabled={busy}>
-        <option value="">全部角色</option>
-        {Object.entries(accountRoles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select></label>}
       <label>狀態<select name="active" disabled={busy}>
         <option value="">全部狀態</option>
         <option value="true">啟用中</option>
@@ -113,30 +128,39 @@ export default function AdminAccountsPage({ identity }) {
           const writable = account.role === 'Customer' || (owner && account.role === 'Admin');
           return <React.Fragment key={account.user_id}>
             <tr>
-              <td>{account.username}</td><td>{account.email || '—'}</td><td>{accountRoles[account.role]}</td>
+              <td>{owner && account.role === 'Admin'
+                ? <button className="account-permission-toggle" type="button" disabled={busy}
+                  aria-expanded={permissionsId === account.user_id} title="設定權限"
+                  onClick={() => togglePermissions(account)}>{account.username}</button>
+                : account.username}</td><td>{account.email || '—'}</td><td>{accountRoles[account.role]}</td>
               <td><span className={`booking-status account-status ${account.is_active ? 'is-active' : 'is-inactive'}`}>
                 {account.is_active ? '啟用中' : '已停用'}
               </span></td>
               <td>
                 {writable ? <div className="booking-actions">
                   {canEdit && <button className="booking-secondary" type="button" disabled={busy}
-                    onClick={() => { setFeedback(null); setConfirmation({ account, action: 'status' }); }}>
+                    onClick={() => ask({ account, action: 'status' })}>
                     {account.is_active ? '停用' : '啟用'}
                   </button>}
                   {owner && <select aria-label={`變更 ${account.username} 的角色`} value={account.role}
-                    disabled={busy} onChange={event => { setFeedback(null); setConfirmation({ account, action: 'role', role: event.target.value }); }}>
+                    disabled={busy} onChange={event => ask({ account, action: 'role', role: event.target.value })}>
                     <option value={account.role}>{accountRoles[account.role]}</option>
                     <option value={account.role === 'Admin' ? 'Customer' : 'Admin'}>{accountRoles[account.role === 'Admin' ? 'Customer' : 'Admin']}</option>
                   </select>}
                   {(owner || identity.permissions.includes('force_logout')) && account.is_active && <button className="booking-secondary" type="button" disabled={busy}
-                    onClick={() => { setFeedback(null); setConfirmation({ account, action: 'force-logout' }); }}>強制登出</button>}
+                    onClick={() => ask({ account, action: 'force-logout' })}>強制登出</button>}
                   <button className="booking-danger" type="button" disabled={busy}
-                    onClick={() => { setFeedback(null); setConfirmation({ account, action: 'delete' }); }}>
+                    onClick={() => ask({ account, action: 'delete' })}>
                     刪除
                   </button>
                 </div> : '—'}
               </td>
             </tr>
+            {permissionsId === account.user_id && <tr>
+              <td colSpan={5}>
+                <AdminPermissionEditor account={account} onSaving={setBusy} onClose={() => setPermissionsId(null)} />
+              </td>
+            </tr>}
             {confirmation?.account.user_id === account.user_id && <tr>
               <td colSpan={5}>
                 <section aria-label="確認帳號操作">

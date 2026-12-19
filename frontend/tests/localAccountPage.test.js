@@ -9,8 +9,8 @@ test('account initial rendering distinguishes anonymous, inactive, unavailable a
   try {
     const { default: Page } = await vite.ssrLoadModule('/src/pages/LocalAccountPage.jsx');
     const { default: Controls } = await vite.ssrLoadModule('/src/pages/AccountControls.jsx');
-    const page = (session, permissionsPage = false) => renderToStaticMarkup(React.createElement(Page, {
-      session, permissionsPage, refreshSession: () => {},
+    const page = session => renderToStaticMarkup(React.createElement(Page, {
+      session, refreshSession: () => {},
     }));
     const controls = session => renderToStaticMarkup(React.createElement(Controls, { session }));
     const anonymous = { mode: 'local', status: 'anonymous' };
@@ -26,9 +26,9 @@ test('account initial rendering distinguishes anonymous, inactive, unavailable a
     const owner = { mode: 'local', status: 'authenticated', role: 'Owner', username: 'owner', permissions: [] };
     const customer = { ...owner, role: 'Customer' };
     assert.match(page({ ...owner, email: 'owner@example.com' }), /owner@example\.com/);
-    assert.match(page(customer, true), /僅限系統擁有者/);
-    assert.doesNotMatch(page(customer, true), /正在查詢管理員/);
-    assert.match(page(owner, true), /正在查詢管理員/);
+    const admin = { ...owner, role: 'Admin', permissions: ['handle_support'] };
+    assert.match(page(admin), /回覆客服對話/);
+    assert.doesNotMatch(page(customer), /目前權限/);
     assert.match(page({ mode: 'local', status: 'inactive' }), /帳號已停用/);
   } finally { await vite.close(); }
 });

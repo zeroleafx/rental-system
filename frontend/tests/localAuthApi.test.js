@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getBrowserSession, loginLocal, registerLocal, logoutLocal, getLocalAdmins,
+import { getBrowserSession, loginLocal, registerLocal, logoutLocal,
   getAdminPermissions, saveAdminPermissions, toggleGrant, validGrants } from '../src/api/authApi.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
 
@@ -66,9 +66,8 @@ test('permission dependencies are enforced and parent removal clears children', 
   assert.deepEqual(toggleGrant(grants, 'view_risks', false), []);
 });
 
-test('admin selector and update validate target, grants and response', async t => {
+test('admin permission reads and updates validate target, grants and response', async t => {
   const spy = t.mock.method(globalThis, 'fetch', async (url, options) => {
-    if (url.endsWith('/admin-permissions')) return json([{ user_id: 2, username: 'admin', is_active: true }]);
     assert.equal(url, '/api/v1/auth/admin-permissions/2');
     if (options.method === 'PUT') {
       assert.equal(options.headers['X-Auth-Request'], '1');
@@ -77,12 +76,11 @@ test('admin selector and update validate target, grants and response', async t =
     }
     return json({ user_id: 2, permissions: [] });
   });
-  assert.deepEqual(await getLocalAdmins(), [{ user_id: 2, username: 'admin', is_active: true }]);
   assert.deepEqual(await getAdminPermissions(2), []);
   await assert.rejects(saveAdminPermissions(2, ['manage_risks']), { code: 'validation_error' });
   await assert.rejects(getAdminPermissions('2'), { code: 'validation_error' });
   assert.deepEqual(await saveAdminPermissions(2, ['view_risks']), ['view_risks']);
-  assert.equal(spy.mock.callCount(), 3);
+  assert.equal(spy.mock.callCount(), 2);
   spy.mock.mockImplementation(async () => json({ user_id: 3, permissions: [] }));
   await assert.rejects(saveAdminPermissions(2, ['view_risks']), { code: 'invalid_response', uncertain: true });
 });

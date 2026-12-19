@@ -17,6 +17,7 @@ import SupportWidget from './pages/SupportWidget.jsx';
 import { routeAccess, requiredAccess } from './api/routeAccess.js';
 import { Navigation, RestrictedPage } from './pages/RouteAccess.jsx';
 import './rental-theme.css';
+import './styles/select.css';
 // 載入器材租借頁使用的共用主題。
 // 首頁和器材頁會一起使用其中的顏色、間距和篩選樣式。
 import AccountControls from './pages/AccountControls.jsx';
@@ -58,7 +59,9 @@ function App() {
   const isAdminBookings = hash === '#admin/bookings' || Boolean(todayBookingRoute) || adminBookingId !== null;
   const isUnitDetail = hash.startsWith('#admin/units/');
   const unitId = isUnitDetail ? hash.slice('#admin/units/'.length) : null;
-  const isAdminAccounts = hash === '#admin/accounts';
+  // The former permission page is now the admin category of account management.
+  const isAdminPermissions = hash === '#account/permissions';
+  const isAdminAccounts = hash === '#admin/accounts' || isAdminPermissions;
   const isAdminSupport = hash === '#admin/support' || hash.startsWith('#admin/support/');
   const supportConversationId = hash.startsWith('#admin/support/') ? hash.slice('#admin/support/'.length) : null;
   const isAdminUnits = hash === '#admin/units' || isUnitDetail;
@@ -72,7 +75,7 @@ function App() {
     : hash === '#admin/risks/units' || isRiskUnitDetail || isRiskInspection ? 'units' : 'alerts';
   const riskUnitId = isRiskUnitDetail ? hash.slice('#admin/risks/units/'.length)
     : isRiskInspection && hash !== riskInspectionPath ? hash.slice(riskInspectionPath.length + 1) : null;
-  const isAccount = ['#account', '#account/permissions', '#login', '#register', '#forgot-password'].includes(hash)
+  const isAccount = ['#account', '#login', '#register', '#forgot-password'].includes(hash)
     || hash.startsWith('#reset-password');
   const view = isAccount ? 'account' : hash === '#equipment' || isEquipmentDetail
     ? 'equipment'
@@ -160,10 +163,10 @@ function App() {
       {view === 'bookings' && !restricted && <MyBookingsPage key={sessionKey + (bookingId ?? 'list')} bookingId={bookingId} />}
       {isAccount && !restricted && (hash === '#forgot-password' || hash.startsWith('#reset-password')
         ? <PasswordRecoveryPage key={hash} />
-        : <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />)}
+        : <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} />)}
       {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} access={access} />}
       {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + hash} bookingId={adminBookingId} identity={identity} todayTask={todayTask} listHash={adminBookingListHash} />}
-      {isAdminAccounts && !restricted && <AdminAccountsPage key={sessionKey} identity={identity} />}
+      {isAdminAccounts && !restricted && <AdminAccountsPage key={sessionKey + hash} identity={identity} initialRole={isAdminPermissions ? 'Admin' : ''} />}
       {isAdminUnits && !restricted && <EquipmentUnitsPage key={sessionKey + (unitId ?? 'list')} unitId={unitId} identity={identity} />}
       {isAdminRisks && !restricted && <RisksPage key={sessionKey + hash} session={session} section={riskSection} unitId={riskUnitId}
         onRetry={refreshSession} />}
