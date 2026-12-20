@@ -22,3 +22,13 @@ for suffix in ("", "-journal", "-wal", "-shm"):
         restrict(directory / ("orders.db" + suffix), 0o600, stat.S_ISREG)
     except FileNotFoundError:
         continue
+
+if os.getenv("SQLITE_ENCRYPTION") == "true":
+    restrict(Path("/keys"), 0o700, stat.S_ISDIR)
+    os.umask(0o077)
+    os.setgroups([])
+    os.setgid(account.pw_gid)
+    os.setuid(account.pw_uid)
+    from app.cipher_store import initialize
+
+    initialize(Path("/source/orders.db"), directory / "orders.db")

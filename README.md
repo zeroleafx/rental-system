@@ -313,7 +313,7 @@ git merge origin/main
 
 ## 7. 資料庫在哪裡？
 
-SQLite 位於後端容器的 `/data/orders.db`，由 `sqlite_data` volume 保存，沒有獨立的資料庫容器。每個人第一次啟動時都會建立自己的資料表。
+Docker 預設使用 SQLCipher。後端容器的 `/data/orders.db` 位於 `sqlite_encrypted`，每台電腦的金鑰分開保存在 `sqlite_keys`。
 
 ```sh
 # 查看目前資料庫版本
@@ -323,14 +323,11 @@ docker compose exec backend alembic current
 docker compose exec backend python -c "from sqlalchemy import inspect; from app.database import engine; print(inspect(engine).get_table_names())"
 ```
 
-如需用 SQLite 圖形工具查看，可先透過 SQLite 備份功能建立一致的快照，再複製到本機：
+查看資料請透過後端的資料庫連線。例如查詢器材型號數量，可執行以下指令。
 
 ```sh
-docker compose exec backend python -c "import sqlite3; src=sqlite3.connect('/data/orders.db'); dst=sqlite3.connect('/tmp/orders-view.db'); src.backup(dst); dst.close(); src.close()"
-docker compose cp backend:/tmp/orders-view.db ./orders-view.db
+docker compose exec backend python -c "from app.database import SessionLocal; from app.models import Equipment; print(SessionLocal().query(Equipment).count())"
 ```
-
-`orders-view.db` 是副本，修改它不會改到系統使用的資料庫；要看最新資料，請重新執行上述步驟。不要把資料庫檔案提交到 Git。
 
 資料表欄位、設計假設與 migration 操作請看 [資料庫設計與操作說明](docs/DATABASE.md)。目前仍需討論角色權限、訂單所屬顧客、扣庫存時機、取消回補及金額單位。
 
@@ -419,3 +416,12 @@ docker compose exec backend python -m app.auth.reset_mailbox
 - 查看本機最近 20 筆稽核紀錄可執行 `docker compose exec backend tail -n 20 /data/security.log`。每檔 5 MiB，保留 4 份輪替檔。記錄 API 寫入請求及權限拒絕等事件，時間使用 UTC，actor_id 為已確認的帳號 ID。未驗證的請求可能沒有 ID。紀錄只供本機管理員查閱。
 
 一般請求的內容上限為 256 KiB。新增器材時，含 Base64 照片的整份請求上限為 3 MiB，照片本身仍限 2 MiB。超過請求上限會收到 HTTP 413。
+
+### SQLCipher 預設加密（每台電腦獨立）
+
+第一次更新前請備份本機資料，接著執行 `docker compose up -d --build`。金鑰由初始化容器自動產生。先前透過 `compose.cipher.yaml` 啟用的組員可移除本機 `.env` 中對應的 `COMPOSE_FILE` 設定，原有設定也可繼續使用。
+
+- 第一次啟動時，初始化容器會在 `sqlite_keys` 產生 32 位元組隨機金鑰，唯讀開啟 `sqlite_data` 原始卷，將資料匯入 `sqlite_encrypted`。完成完整性、外鍵、各表內容核對後才啟用新檔。沒有舊資料時會初始化空資料庫並執行 Alembic。
+- 之後重建會沿用加密資料與金鑰。遇到金鑰遺失、資料庫無法開啟或已完成初始化但缺少資料庫時，請停止服務並還原匹配的備份。
+- 原始卷和轉換前備份仍是明文，請限制存取。兩個版本的資料各自獨立，日後新增的資料不會同步。切回只支援一般 SQLite 的舊分支時，該分支會使用原始卷的舊資料。
+- 備份時先停止後端，將加密資料卷與金鑰卷分開備份，金鑰備份放在受保護的位置。持有這兩者即可讀取資料。請勿提交金鑰、刪除 volume 或執行 `docker compose down -v`。若兩個卷一起遺失，重新初始化僅能取得原始卷的舊資料。

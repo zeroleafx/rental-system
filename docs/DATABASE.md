@@ -40,7 +40,7 @@ docker compose exec backend alembic current
 ```
 
 後端啟動時先執行 `alembic upgrade head`，成功後才啟動 API。第一次建立資料表，之後只執行尚未套用的版本，不會在每次登入時重新建表。
-資料存於 Docker 的 sqlite_data volume，容器內路徑為 /data/orders.db。
+Docker 預設將 SQLCipher 加密資料存於 `sqlite_encrypted`，容器內路徑為 `/data/orders.db`。金鑰存於 `sqlite_keys`，首次匯入時唯讀掛載舊的 `sqlite_data`。
 每位組員有自己的本機資料庫；Git 分享的是模型與 migration，不是 .db 檔案。
 `docker compose down` 保留資料，`docker compose down -v` 會刪除資料。
 有既存且同名、未納入 Alembic 的資料表時，先備份並檢查，不能直接 stamp 或刪除。

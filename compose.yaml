@@ -1,13 +1,25 @@
 services:
   sqlite-init:
-    build: ./backend
+    image: ${COMPOSE_PROJECT_NAME}-cipher-init:local
+    build:
+      context: ./backend
+      args:
+        SQLITE_ENCRYPTION: "true"
     user: "0:0"
     command: ["python", "prepare_data.py"]
     network_mode: none
+    environment:
+      SQLITE_ENCRYPTION: "true"
     volumes:
-      - sqlite_data:/data
+      - sqlite_data:/source:ro
+      - sqlite_encrypted:/data
+      - sqlite_keys:/keys
   backend:
-    build: ./backend
+    image: ${COMPOSE_PROJECT_NAME}-cipher-backend:local
+    build:
+      context: ./backend
+      args:
+        SQLITE_ENCRYPTION: "true"
     depends_on:
       sqlite-init:
         condition: service_completed_successfully
@@ -17,6 +29,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
+      SQLITE_ENCRYPTION: "true"
       RENTAL_PROXY_HOST: frontend
       SECURITY_AUDIT_FILE: /data/security.log
       DATABASE_URL: sqlite:////data/orders.db
@@ -37,7 +50,8 @@ services:
       - ./backend/app:/app/app:ro
       - ./backend/alembic.ini:/app/alembic.ini:ro
       - ./backend/migrations:/app/migrations:ro
-      - sqlite_data:/data
+      - sqlite_encrypted:/data
+      - sqlite_keys:/keys:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
       interval: 5s
@@ -56,3 +70,5 @@ services:
         condition: service_healthy
 volumes:
   sqlite_data:
+  sqlite_encrypted:
+  sqlite_keys:

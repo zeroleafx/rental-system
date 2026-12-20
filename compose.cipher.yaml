@@ -1,0 +1,2 @@
+# Compatibility for existing COMPOSE_FILE settings. Encryption is now in compose.yaml.
+services: {}
