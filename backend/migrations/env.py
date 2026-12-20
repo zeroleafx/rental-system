@@ -1,5 +1,6 @@
 
 from alembic import context
+from migrations.legacy_merge import reconcile_merge
 
 from app.database import Base, engine
 from app import models  # noqa: F401
@@ -43,6 +44,9 @@ def run_sqlite_migrations(connection):
             render_as_batch=True,
             transactional_ddl=True,
         )
+
+        if context.get_context().opts.get("destination_rev") == "head":
+            reconcile_merge(connection, context.script)
 
         with context.begin_transaction():
             context.run_migrations()
