@@ -17,6 +17,8 @@ def make_engine(url):
         def enable_foreign_keys(connection, _):
             cursor = connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA trusted_schema=OFF")
+            cursor.execute("PRAGMA secure_delete=ON")
             cursor.close()
     return engine
 

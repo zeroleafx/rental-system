@@ -1,6 +1,19 @@
 services:
+  sqlite-init:
+    build: ./backend
+    user: "0:0"
+    command: ["python", "prepare_data.py"]
+    network_mode: none
+    volumes:
+      - sqlite_data:/data
   backend:
     build: ./backend
+    depends_on:
+      sqlite-init:
+        condition: service_completed_successfully
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
     ports:
       - "127.0.0.1:8000:8000"
     environment:

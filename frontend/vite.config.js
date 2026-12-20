@@ -7,7 +7,7 @@ export default defineConfig({
     headers: {
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
-      'Content-Security-Policy': "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+      'Content-Security-Policy': "script-src 'self'; script-src-attr 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
       'Referrer-Policy': 'no-referrer',
     },
     strictPort: true,

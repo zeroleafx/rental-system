@@ -1,5 +1,7 @@
 
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -27,12 +29,35 @@ from app.routers import (
 )
 
 
+def check_sqlite_integrity():
+    with engine.connect() as connection:
+        if connection.exec_driver_sql("PRAGMA integrity_check").scalars().all() != ["ok"]:
+            raise RuntimeError("SQLite integrity check failed")
+        if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:
+            raise RuntimeError("SQLite foreign key check failed")
+    logging.getLogger("uvicorn.error").info("SQLite integrity check passed")
+
+
+async def daily_integrity_check():
+    while True:
+        await asyncio.sleep(86400)
+        try:
+            await asyncio.to_thread(check_sqlite_integrity)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Scheduled SQLite check failed")
+
+
 @asynccontextmanager
 async def lifespan(app):
 
     with engine.connect() as connection:
 
         connection.execute(text("SELECT 1"))
+
+    integrity_task = None
+    if engine.dialect.name == "sqlite":
+        await asyncio.to_thread(check_sqlite_integrity)
+        integrity_task = asyncio.create_task(daily_integrity_check())
 
     scheduler = RiskScanScheduler(SessionLocal, configured_interval())
     scheduler.start()
@@ -43,6 +68,10 @@ async def lifespan(app):
             app.state.attempts = AttemptLimits()
             yield
     finally:
+        if integrity_task:
+            integrity_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await integrity_task
         scheduler.stop()
         engine.dispose()
 
