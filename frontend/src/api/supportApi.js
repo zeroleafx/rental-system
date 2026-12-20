@@ -91,6 +91,7 @@ export async function closeSupport(value, { signal } = {}) {
 export function supportErrorMessage(error) {
   if (error?.uncertain) return '無法確認訊息是否送出，請重新整理對話後再試。';
   return ({
+    too_many_attempts: '操作過於頻繁，請稍候一分鐘再試。',
     authentication_required: '請先登入才能使用真人客服。',
     account_inactive: '此帳號已停用。',
     permission_denied: '你沒有使用這個功能的權限。',

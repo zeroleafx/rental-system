@@ -740,3 +740,57 @@ def test_password_change_invalidates_reset_code(setup, monkeypatch):
     assert client.put(AUTH + "/password", json=data, headers=HEADERS).status_code == 204
     reset = {"email": email, "code": code, "new_password": "another-pass"}
     assert post(client, "/password-reset/confirm", reset).status_code == 400
+
+
+@pytest.mark.security
+def test_activity_extends_idle_only_and_polling_cannot_revive_session(setup, monkeypatch):
+    client, engine = setup
+    assert post(client, "/register", CREDENTIALS).status_code == 201
+    assert post(client, "/login", CREDENTIALS).status_code == 200
+    with Session(engine) as db:
+        session = db.scalar(select(AuthSession))
+        start = session.last_active_at
+        deadline = session.expires_at
+    now = start + 1700
+    monkeypatch.setattr(time, "time", lambda: now)
+    assert post(client, "/activity").status_code == 204
+    now += 1799
+    assert client.get(AUTH + "/me").status_code == 200
+    now += 1
+    assert client.get(AUTH + "/me").status_code == 401
+    assert post(client, "/activity").status_code == 401
+    with Session(engine) as db:
+        assert db.scalar(select(AuthSession.expires_at)) == deadline
+
+
+@pytest.mark.security
+def test_public_limits_are_separate_and_audit_omits_payloads(setup, caplog):
+    client, _ = setup
+    for _ in range(30):
+        assert post(client, "/check-email", CREDENTIALS).status_code == 200
+    assert post(client, "/check-email", CREDENTIALS).status_code == 429
+    assert post(client, "/login", CREDENTIALS).status_code == 401
+    events = [r.message for r in caplog.records if r.name == "rental.security"]
+    assert any("/login" in e and "401" in e for e in events)
+    assert any("429" in e for e in events)
+    for value in CREDENTIALS.values():
+        assert all(value not in e for e in events)
+
+
+@pytest.mark.security
+def test_photo_decoder_rejects_header_only_and_strips_trailing_data():
+    from base64 import b64encode
+    from io import BytesIO
+
+    from fastapi import HTTPException
+    from PIL import Image
+    from app.routers.equipment import decode_photo
+
+    with pytest.raises(HTTPException) as error:
+        decode_photo(b64encode(b"\x89PNG\r\n\x1a\ninvalid").decode())
+    assert error.value.status_code == 422
+    picture = BytesIO()
+    Image.new("RGB", (10, 10)).save(picture, format="PNG")
+    clean, media_type = decode_photo(b64encode(picture.getvalue() + b"extra-data").decode())
+    assert media_type == "image/png"
+    assert b"extra-data" not in clean

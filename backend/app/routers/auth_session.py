@@ -9,13 +9,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth import local, reset_mailbox
-from app.auth.attempts import AttemptLimits
+from app.auth.attempts import attempt_limits
 from app.auth.dependencies import auth_error, get_current_user
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
@@ -93,14 +93,6 @@ class SessionRoute(APIRoute):
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"], route_class=SessionRoute)
 
 
-# Standalone apps can mount this router without the main lifespan.
-_standalone_limits = AttemptLimits()
-
-
-def attempt_limits(request: Request):
-    return getattr(request.app.state, "attempts", _standalone_limits)
-
-
 def require_local_write(request: Request) -> str:
     origin = local.configured_origin()
     supplied_origins = request.headers.getlist("origin")
@@ -142,14 +134,16 @@ def email_taken(db: Session, email: str) -> bool:
 
 
 @router.post("/check-email", dependencies=[Depends(require_local_write)])
-def check_email(data: EmailCheck, db: Session = Depends(get_db)):
+def check_email(request: Request, data: EmailCheck, db: Session = Depends(get_db)):
+    attempt_limits(request).check("check_email", request.client.host if request.client else "local", 30)
     # Display names may repeat, so only the email has to be unique.
     return {"available": not email_taken(db, validated_email(data.email))}
 
 
 @router.post("/register", response_model=AccountRead, status_code=201,
              dependencies=[Depends(require_local_write)])
-def register(data: Registration, db: Session = Depends(get_db)):
+def register(request: Request, data: Registration, db: Session = Depends(get_db)):
+    attempt_limits(request).check("register", request.client.host if request.client else "local", 8)
     username = validated_username(data.username)
     email = validated_email(data.email)
     if not 8 <= len(data.password) <= 16:
@@ -171,6 +165,7 @@ def register(data: Registration, db: Session = Depends(get_db)):
         raise
     user_id = user.id
     db.commit()
+    request.state.actor_id = user_id
     return AccountRead(user_id=user_id, username=username, email=email, role="customer")
 
 
@@ -206,10 +201,30 @@ def login(data: Credentials, request: Request, response: Response,
     token = secrets.token_urlsafe(32)
     db.add(AuthSession(token_hash=local.token_digest(token), user_id=user.id,
                        expires_at=now + local.SESSION_SECONDS))
+    request.state.actor_id = user.id
     account = account_read(user, role)
     db.commit()
     local.set_session_cookie(response, token, local.SESSION_SECONDS, origin)
     return account
+
+
+@router.post("/activity", status_code=204, dependencies=[Depends(require_local_write)])
+def record_activity(request: Request, identity: AuthenticatedUser = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    now = int(time.time())
+    token = local.request_token(request)
+    if not token:
+        raise auth_error(401, "authentication_required", "請重新登入")
+    result = db.execute(update(AuthSession).where(
+        AuthSession.token_hash == local.token_digest(token),
+        AuthSession.user_id == identity.user_id,
+        AuthSession.expires_at > now,
+        AuthSession.last_active_at > now - local.IDLE_SECONDS,
+    ).values(last_active_at=func.max(now, AuthSession.last_active_at)))
+    if not result.rowcount:
+        raise auth_error(401, "authentication_required", "請重新登入")
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/me", response_model=SessionRead)
@@ -391,7 +406,9 @@ def logout(request: Request, origin: str = Depends(require_local_write),
            db: Session = Depends(get_db)):
     token = local.request_token(request)
     if token:
-        db.execute(delete(AuthSession).where(AuthSession.token_hash == local.token_digest(token)))
+        request.state.actor_id = db.scalar(
+            delete(AuthSession).where(AuthSession.token_hash == local.token_digest(token)).returning(AuthSession.user_id)
+        )
         db.commit()
     response = Response(status_code=204)
     local.set_session_cookie(response, "", 0, origin)

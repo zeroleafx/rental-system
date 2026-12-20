@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from app import security_audit
 from app.auth.attempts import AttemptLimits
 
 from fastapi import FastAPI
@@ -60,6 +61,7 @@ async def lifespan(app):
         integrity_task = asyncio.create_task(daily_integrity_check())
 
     scheduler = RiskScanScheduler(SessionLocal, configured_interval())
+    audit_handler = security_audit.open_audit_log()
     scheduler.start()
 
     try:
@@ -72,6 +74,9 @@ async def lifespan(app):
             integrity_task.cancel()
             with suppress(asyncio.CancelledError):
                 await integrity_task
+        if audit_handler:
+            security_audit.logger.removeHandler(audit_handler)
+            audit_handler.close()
         scheduler.stop()
         engine.dispose()
 
@@ -84,7 +89,12 @@ app = FastAPI(
 
 @app.middleware("http")
 async def protect_responses(request, call_next):
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        security_audit.record(request, 500)
+        raise
+    security_audit.record(request, response.status_code)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"

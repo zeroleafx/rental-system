@@ -62,6 +62,7 @@ def get_current_user(
             "請先登入",
         )
 
+    request.state.actor_id = user.user_id
     if not user.is_active:
         raise auth_error(
             403,

@@ -16,6 +16,7 @@ from app.auth.schemas import UserRole
 from app.models import AdminPermission, AuthSession, Role, User
 
 COOKIE_NAME = "rental_session"
+IDLE_SECONDS = 30 * 60
 SESSION_SECONDS = 8 * 60 * 60
 SESSION_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 SCRYPT_PATTERN = re.compile(r"scrypt\$([0-9a-f]{32})\$([0-9a-f]{128})")
@@ -124,6 +125,7 @@ def session_account(db: Session, request: Request):
         .join(AuthSession, AuthSession.user_id == User.id)
         .where(AuthSession.token_hash == token_digest(token),
                AuthSession.expires_at > int(time.time()),
+               AuthSession.last_active_at > int(time.time()) - IDLE_SECONDS,
                User.password_hash.is_not(None))
     ).one_or_none()
 

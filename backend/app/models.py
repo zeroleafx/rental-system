@@ -1,5 +1,6 @@
 """Shared database models for orders and the equipment catalog."""
 
+import time
 from datetime import datetime
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, func, text
@@ -57,6 +58,7 @@ class AuthSession(Base):
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    last_active_at: Mapped[int] = mapped_column(Integer, default=lambda: int(time.time()), server_default="0")
     expires_at: Mapped[int] = mapped_column(Integer, index=True)
 
 

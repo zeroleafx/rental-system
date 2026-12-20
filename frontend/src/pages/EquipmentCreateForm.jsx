@@ -93,7 +93,7 @@ export default function EquipmentCreateForm({ onCancel }) {
       } else if (failure.message === 'photo_read_failed') {
         setError('無法讀取照片，請重新選擇檔案。');
       } else if (failure.code === 'validation_error') {
-        setError('請確認器材欄位與照片格式。');
+        setError(failure.detail?.startsWith('請使用有效的靜態') ? failure.detail : '請確認器材欄位與照片格式。');
       } else {
         setError('無法確認新增結果，請先核對資料，再重新開啟本頁。');
         setBlocked(true);
@@ -125,7 +125,7 @@ export default function EquipmentCreateForm({ onCancel }) {
               <input name="photo" type="file" accept="image/jpeg,image/png,image/webp"
                 aria-describedby={photoHint} onChange={event => setPhotoFile(event.target.files[0] ?? null)} />
             </label>
-            <p id={photoHint}>選填。JPEG、PNG 或 WebP，最多 2 MB。</p>
+            <p id={photoHint}>選填。靜態 JPEG、PNG 或 WebP，最多 2 MB、1,600 萬畫素。</p>
             {previewUrl && <img className="equipment-create-preview" src={previewUrl} alt="待上傳的器材照片預覽" />}
           </div>
         </div>

@@ -23,6 +23,7 @@ import './styles/select.css';
 import AccountControls from './pages/AccountControls.jsx';
 import LocalAccountPage from './pages/LocalAccountPage.jsx';
 import PasswordRecoveryPage from './pages/PasswordRecoveryPage.jsx';
+import { requestJson } from './api/apiClient.js';
 import { getBrowserSession, managementIdentity } from './api/authApi.js';
 
 function App() {
@@ -138,6 +139,55 @@ function App() {
       window.removeEventListener('focus', refresh);
     };
   }, [sessionAttempt]);
+  useEffect(() => {
+    if (session.status !== 'authenticated') return;
+    const controller = new AbortController();
+    let lastSent = 0;
+    let pending;
+    let expiry;
+    function checkSession() {
+      if (!controller.signal.aborted) refreshSession();
+    }
+    function sendActivity() {
+      pending = undefined;
+      lastSent = Date.now();
+      requestJson('/api/v1/auth/activity', {
+        method: 'POST', authRequest: true, allowNoContent: true, signal: controller.signal,
+      }).catch(error => {
+        if (error.status === 401) checkSession();
+      });
+    }
+    function onActivity(event) {
+      if (!event.isTrusted || document.hidden) return;
+      clearTimeout(expiry);
+      expiry = setTimeout(checkSession, 30 * 60 * 1000 + 1000);
+      if (pending === undefined) {
+        const delay = Math.max(0, 15000 - (Date.now() - lastSent));
+        if (delay) pending = setTimeout(sendActivity, delay);
+        else sendActivity();
+      }
+    }
+    // A page reload or a second tab may start midway through the idle window.
+    const poll = setInterval(async () => {
+      if (document.hidden || Date.now() - lastSent < 60000) return;
+      try {
+        const current = await getBrowserSession({ signal: controller.signal });
+        if (current.status === 'anonymous' || current.status === 'inactive') checkSession();
+      } catch {
+        if (!controller.signal.aborted) checkSession();
+      }
+    }, 60000);
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
+    for (const event of events) window.addEventListener(event, onActivity, { passive: true });
+    expiry = setTimeout(checkSession, 30 * 60 * 1000 + 1000);
+    return () => {
+      controller.abort();
+      clearTimeout(expiry);
+      clearInterval(poll);
+      clearTimeout(pending);
+      for (const event of events) window.removeEventListener(event, onActivity);
+    };
+  }, [session.status, session.username]);
   const access = routeAccess(session);
   const required = requiredAccess(hash);
   const restricted = required !== null && !access[required];

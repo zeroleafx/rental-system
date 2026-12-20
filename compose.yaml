@@ -17,6 +17,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
+      SECURITY_AUDIT_FILE: /data/security.log
       DATABASE_URL: sqlite:////data/orders.db
       WATCHFILES_FORCE_POLLING: "true"
       RENTAL_BROWSER_ORIGIN: "${RENTAL_BROWSER_ORIGIN:-http://127.0.0.1:5173}"
@@ -31,9 +32,9 @@ services:
       RENTAL_PUBLIC_BASE_URL: "${RENTAL_PUBLIC_BASE_URL:-}"
       RISK_SCAN_INTERVAL_SECONDS: "${RISK_SCAN_INTERVAL_SECONDS:-300}"
     volumes:
-      - ./backend/app:/app/app
-      - ./backend/alembic.ini:/app/alembic.ini
-      - ./backend/migrations:/app/migrations
+      - ./backend/app:/app/app:ro
+      - ./backend/alembic.ini:/app/alembic.ini:ro
+      - ./backend/migrations:/app/migrations:ro
       - sqlite_data:/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
@@ -45,9 +46,9 @@ services:
     ports:
       - "127.0.0.1:5173:5173"
     volumes:
-      - ./frontend/src:/app/src
-      - ./frontend/index.html:/app/index.html
-      - ./frontend/vite.config.js:/app/vite.config.js
+      - ./frontend/src:/app/src:ro
+      - ./frontend/index.html:/app/index.html:ro
+      - ./frontend/vite.config.js:/app/vite.config.js:ro
     depends_on:
       backend:
         condition: service_healthy
