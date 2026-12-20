@@ -1,5 +1,9 @@
 
 from contextlib import asynccontextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from app.auth.attempts import AttemptLimits
 
 from fastapi import FastAPI
 from sqlalchemy import text
@@ -34,7 +38,10 @@ async def lifespan(app):
     scheduler.start()
 
     try:
-        yield
+        with TemporaryDirectory(prefix="rental-reset-") as directory:
+            app.state.reset_directory = Path(directory)
+            app.state.attempts = AttemptLimits()
+            yield
     finally:
         scheduler.stop()
         engine.dispose()
@@ -44,6 +51,17 @@ app = FastAPI(
     title="Order and Inventory Anomaly Detection",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def protect_responses(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 app.include_router(auth_session.router)

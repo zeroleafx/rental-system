@@ -14,7 +14,8 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.auth import local
+from app.auth import local, reset_mailbox
+from app.auth.attempts import AttemptLimits
 from app.auth.dependencies import auth_error, get_current_user
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
@@ -90,6 +91,14 @@ class SessionRoute(APIRoute):
 
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"], route_class=SessionRoute)
+
+
+# Standalone apps can mount this router without the main lifespan.
+_standalone_limits = AttemptLimits()
+
+
+def attempt_limits(request: Request):
+    return getattr(request.app.state, "attempts", _standalone_limits)
 
 
 def require_local_write(request: Request) -> str:
@@ -168,6 +177,7 @@ def register(data: Registration, db: Session = Depends(get_db)):
 @router.post("/login", response_model=AccountRead)
 def login(data: Credentials, request: Request, response: Response,
           origin: str = Depends(require_local_write), db: Session = Depends(get_db)):
+    attempt_limits(request).check("login", data.email, 10)
     row = db.execute(select(User, Role.name).join(Role, Role.id == User.role_id)
                      .where(func.lower(User.email) == data.email.strip().casefold())).one_or_none()
     user, role_name = row if row else (None, None)
@@ -256,6 +266,7 @@ def change_password(data: PasswordChange, request: Request,
             or user.password_hash != verified_hash):
         raise auth_error(401, "authentication_required", "請重新登入")
     user.password_hash = encoded
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
     db.execute(delete(AuthSession).where(
         AuthSession.user_id == user.id,
         AuthSession.token_hash != local.token_digest(local.request_token(request)),
@@ -265,8 +276,10 @@ def change_password(data: PasswordChange, request: Request,
 
 
 @router.post("/password-reset/request", dependencies=[Depends(require_local_write)])
-def request_password_reset(data: PasswordResetRequest, db: Session = Depends(get_db)):
+def request_password_reset(data: PasswordResetRequest, request: Request, db: Session = Depends(get_db)):
+    attempt_limits(request).check("request", data.email, 3)
     email = data.email.strip().casefold()
+    begin_write_transaction(db)
     user = db.scalar(select(User).where(func.lower(User.email) == email, User.is_active.is_(True),
                                         User.password_hash.is_not(None)))
     if user is not None:
@@ -277,13 +290,17 @@ def request_password_reset(data: PasswordResetRequest, db: Session = Depends(get
         token_hash = hashlib.sha256(f"{email}\0{code}".encode("utf-8")).hexdigest()
         db.add(PasswordResetToken(token_hash=token_hash,
                                   user_id=user.id, expires_at=now + 15 * 60))
+        try:
+            reset_mailbox.deliver(request.app.state.reset_directory, token_hash, code)
+        except OSError as exc:
+            raise local.LocalAuthUnavailable() from exc
         db.commit()
-        print(f"Password reset verification code for {email}: {code}", flush=True)
-    return {"message": "\u82e5\u6b64 Email \u5c0d\u61c9\u6709\u6548\u5e33\u865f\uff0c\u9a57\u8b49\u78bc\u6703\u986f\u793a\u5728 backend terminal\u3002"}
+    return {"message": "若帳號有效，請聯絡本機管理員取得驗證碼，15 分鐘內有效。"}
 
 
 @router.post("/password-reset/confirm", dependencies=[Depends(require_local_write)])
-def confirm_password_reset(data: PasswordReset, db: Session = Depends(get_db)):
+def confirm_password_reset(data: PasswordReset, request: Request, db: Session = Depends(get_db)):
+    attempt_limits(request).check("confirm", data.email, 5)
     now = int(time.time())
     email = data.email.strip().casefold()
     token_hash = hashlib.sha256(f"{email}\0{data.code}".encode("utf-8")).hexdigest()

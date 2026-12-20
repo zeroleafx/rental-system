@@ -18,6 +18,7 @@ const knownRejections = new Map([
     'account_status_changed', 'account_target_changed', 'account_has_history'])],
   [422, new Set(['validation_error', 'invalid_password_length', 'password_reuse', 'invalid_quantity', 'invalid_rental_period',
     'rental_start_in_past', 'rental_hour_required', 'timezone_required', 'booking_amount_too_large'])],
+  [429, new Set(['too_many_attempts'])],
   [503, new Set(['authentication_unavailable'])],
 ]);
 

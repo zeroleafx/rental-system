@@ -10,7 +10,7 @@ from app.auth import local
 from app.auth.dependencies import auth_error, require_permission, require_roles
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
-from app.models import AdminPermission, AuthSession, Role, User
+from app.models import AdminPermission, AuthSession, PasswordResetToken, Role, User
 from app.routers.auth_session import SessionRoute, require_local_write
 from app.services.transaction_service import begin_write_transaction
 
@@ -124,6 +124,7 @@ def set_account_status(data: AccountStatusChange, user_id: AccountId, request: R
         raise auth_error(409, "account_status_changed", "帳號狀態已變更，請重新查詢")
     user.is_active = data.is_active
     if not data.is_active:
+        db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
         db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
     result = account_read(user, role_name)
     db.commit()
@@ -164,6 +165,7 @@ def change_account_role(data: RoleChange, user_id: AccountId, request: Request, 
         db.add(role)
         db.flush()
     user.role_id = role.id
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
     # Any role transition starts with no inherited grants. Owner assigns Admin
     # permissions explicitly after promotion.
     db.execute(delete(AdminPermission).where(AdminPermission.user_id == user.id))

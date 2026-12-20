@@ -184,6 +184,7 @@ export const saveAdminPermissions = (id, grants) => adminGrants(id, grants);
 export function accountError(error) {
   if (error?.uncertain) return '無法確認操作結果。請先重新查詢帳號或權限狀態，不要直接重送。';
   return ({
+    too_many_attempts: '操作過於頻繁，請稍候一分鐘再試。',
     invalid_credentials: 'Email 或密碼錯誤。',
     email_conflict: '此 Email 已註冊。',
     invalid_reset_token: '重設連結已失效，請重新申請。',

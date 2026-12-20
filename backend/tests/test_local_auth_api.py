@@ -690,7 +690,9 @@ def test_password_reset_code_is_single_use_and_revokes_sessions(setup, capsys):
     assert post(client, "/login", CREDENTIALS).status_code == 200
     email = CREDENTIALS["email"]
     known = post(client, "/password-reset/request", {"email": email})
-    code = capsys.readouterr().out.strip().rsplit(" ", 1)[-1]
+    code = next(app.state.reset_directory.iterdir()).read_text()
+    output = capsys.readouterr().out
+    assert code not in output and email not in output
     unknown = post(client, "/password-reset/request", {"email": "nobody@example.com"})
     assert known.json() == unknown.json() and code not in known.text
     reset = {"email": email, "code": code, "new_password": "reset-pass-1"}
@@ -701,3 +703,40 @@ def test_password_reset_code_is_single_use_and_revokes_sessions(setup, capsys):
     assert post(client, "/password-reset/confirm", reset).status_code == 400
     assert post(client, "/login", CREDENTIALS).status_code == 401
     assert post(client, "/login", {**CREDENTIALS, "password": "reset-pass-1"}).status_code == 200
+
+
+@pytest.mark.security
+def test_reset_limits_and_response_headers(setup, monkeypatch):
+    client, _ = setup
+    now = 100
+    monkeypatch.setattr("app.auth.attempts.monotonic", lambda: now)
+    path = "/password-reset/request"
+    for _ in range(3):
+        assert post(client, path, CREDENTIALS).status_code == 200
+    limited = post(client, path, {"email": CREDENTIALS["email"].upper()})
+    assert limited.status_code == 429
+    assert limited.json()["error_code"] == "too_many_attempts"
+    assert post(client, path, {"email": "other@example.com"}).status_code == 200
+    now += 60
+    assert post(client, path, CREDENTIALS).status_code == 200
+    for response in (limited, client.get("/api/v1/alerts")):
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+
+
+@pytest.mark.security
+def test_password_change_invalidates_reset_code(setup, monkeypatch):
+    client, engine = setup
+    from app.auth import reset_mailbox
+    monkeypatch.setattr(reset_mailbox, "SessionLocal", lambda: Session(engine))
+    assert post(client, "/register", CREDENTIALS).status_code == 201
+    assert post(client, "/login", CREDENTIALS).status_code == 200
+    email = CREDENTIALS["email"]
+    assert post(client, "/password-reset/request", {"email": email}).status_code == 200
+    code = reset_mailbox.read_code(email)
+    assert len(code) == 6
+    data = {"current_password": CREDENTIALS["password"], "new_password": "new-password-12"}
+    assert client.put(AUTH + "/password", json=data, headers=HEADERS).status_code == 204
+    reset = {"email": email, "code": code, "new_password": "another-pass"}
+    assert post(client, "/password-reset/confirm", reset).status_code == 400

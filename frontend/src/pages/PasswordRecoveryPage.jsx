@@ -67,7 +67,7 @@ export default function PasswordRecoveryPage() {
         </label>
       </>}
       <button className="primary" disabled={busy}>
-        {busy ? '處理中…' : codeSent ? '確認重設密碼' : '寄送驗證碼'}
+        {busy ? '處理中…' : codeSent ? '確認重設密碼' : '申請驗證碼'}
       </button>
       </>}
       <p><a href="#account">返回登入</a></p>
