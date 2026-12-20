@@ -318,7 +318,7 @@ def upgraded_database(legacy_database):
 def make_owner():
 
     return AuthenticatedUser(
-        external_user_id="legacy-owner-001",
+        user_id=1,
         username="legacy_owner",
         role=UserRole.OWNER,
         is_active=True,
@@ -474,7 +474,6 @@ def test_legacy_user_identity_preserved(
             WHERE id = 1
         """)).one()
 
-    assert row.external_user_id == "legacy-owner-001"
     assert row.username == "legacy_owner"
     assert row.password_hash is None
     assert row.role_id == 1
@@ -725,6 +724,10 @@ def test_new_inspection_after_migration(
         lambda: test_now,
     )
 
+    # Only accounts with a password can sign in and inspect.
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE users SET password_hash = 'test-only' WHERE id = 1"))
+
     with Session(engine) as db:
 
         inspection = create_inspection(
@@ -878,7 +881,7 @@ def test_empty_database_round_trip(
                 text("PRAGMA foreign_key_check")
             ).all()
 
-        assert revision == "0014_support_chat"
+        assert revision == "0017_session_activity"
         assert integrity == "ok"
         assert violations == []
 
@@ -912,7 +915,7 @@ def test_hourly_migration_preserves_legacy_amounts(legacy_database):
         command.downgrade(config, "0006_maintenance_records")
     with engine.connect() as c:
         assert c.scalar(text("SELECT rental_hours FROM rentals")) == 25
-        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0014_support_chat"
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0017_session_activity"
         assert c.exec_driver_sql("PRAGMA integrity_check").scalar_one() == "ok"
 
 

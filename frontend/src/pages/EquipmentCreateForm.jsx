@@ -15,7 +15,7 @@ function readPhoto(file) {
   });
 }
 
-export default function EquipmentCreateForm({ onCreated, onCancel }) {
+export default function EquipmentCreateForm({ onCancel }) {
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
@@ -34,14 +34,6 @@ export default function EquipmentCreateForm({ onCreated, onCancel }) {
     setPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [photoFile]);
-
-  function cancel(event) {
-    event.currentTarget.form.reset();
-    setPhotoFile(null);
-    setError('');
-    setResult(null);
-    onCancel();
-  }
 
   async function submit(event) {
     event.preventDefault();
@@ -90,7 +82,6 @@ export default function EquipmentCreateForm({ onCreated, onCancel }) {
       if (!Number.isSafeInteger(row?.equipment_id) || row.equipment_id < 1 || row.units_created !== quantity) {
         throw new Error('invalid_response');
       }
-      onCreated(row);
       setResult(row);
       form.reset();
       setPhotoFile(null);
@@ -102,7 +93,7 @@ export default function EquipmentCreateForm({ onCreated, onCancel }) {
       } else if (failure.message === 'photo_read_failed') {
         setError('無法讀取照片，請重新選擇檔案。');
       } else if (failure.code === 'validation_error') {
-        setError('請確認器材欄位與照片格式。');
+        setError(failure.detail?.startsWith('請使用有效的靜態') ? failure.detail : '請確認器材欄位與照片格式。');
       } else {
         setError('無法確認新增結果，請先核對資料，再重新開啟本頁。');
         setBlocked(true);
@@ -114,7 +105,6 @@ export default function EquipmentCreateForm({ onCreated, onCancel }) {
   }
 
   return <section className="booking-card equipment-create">
-    <h2>新增租借器材</h2>
     {result && <p className="equipment-create-success" role="status">已新增「{result.name}」，已建立 {result.units_created} 台實體器材。</p>}
     {error && <p className="booking-error" role="alert">{error}</p>}
     <form onSubmit={submit}>
@@ -135,7 +125,7 @@ export default function EquipmentCreateForm({ onCreated, onCancel }) {
               <input name="photo" type="file" accept="image/jpeg,image/png,image/webp"
                 aria-describedby={photoHint} onChange={event => setPhotoFile(event.target.files[0] ?? null)} />
             </label>
-            <p id={photoHint}>選填。JPEG、PNG 或 WebP，最多 2 MB。</p>
+            <p id={photoHint}>選填。靜態 JPEG、PNG 或 WebP，最多 2 MB、1,600 萬畫素。</p>
             {previewUrl && <img className="equipment-create-preview" src={previewUrl} alt="待上傳的器材照片預覽" />}
           </div>
         </div>
@@ -146,7 +136,7 @@ export default function EquipmentCreateForm({ onCreated, onCancel }) {
           <span>立即上架<small>讓顧客在瀏覽器材時看見此型號。</small></span>
         </label>
         <div className="equipment-create-buttons">
-          <button type="button" className="booking-secondary" disabled={busy} onClick={cancel}>取消</button>
+          <button type="button" className="booking-secondary" disabled={busy} onClick={onCancel}>取消</button>
           <button type="submit" className="primary" disabled={busy || blocked}>{busy ? '新增中…' : '新增器材'}</button>
         </div>
       </div>

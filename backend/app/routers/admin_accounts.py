@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from app.auth import local
 from app.auth.dependencies import auth_error, require_permission, require_roles
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
-from app.models import AuthSession, Role, User
+from app.models import AdminPermission, AuthSession, PasswordResetToken, Role, User
 from app.routers.auth_session import SessionRoute, require_local_write
 from app.services.transaction_service import begin_write_transaction
 
@@ -22,6 +22,7 @@ Database = Annotated[Session, Depends(get_db)]
 class ManagedAccount(BaseModel):
     user_id: int
     username: str
+    email: str | None = None
     role: UserRole
     is_active: bool
 
@@ -42,14 +43,20 @@ class AccountDeletion(BaseModel):
     expected_username: str = Field(min_length=1, max_length=100)
 
 
+class RoleChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: UserRole
+    expected_role: UserRole
+
+
 def local_accounts():
     return select(User, Role.name).join(Role, Role.id == User.role_id).where(
-        User.external_user_id.is_(None), User.password_hash.is_not(None),
+        User.password_hash.is_not(None),
     )
 
 
 def account_read(user: User, role_name: str) -> ManagedAccount:
-    return ManagedAccount(user_id=user.id, username=user.username,
+    return ManagedAccount(user_id=user.id, username=user.username, email=user.email,
                           role=local.ROLE_NAMES[role_name], is_active=user.is_active)
 
 
@@ -88,8 +95,10 @@ def list_accounts(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0, le=2**53 - 1)] = 0,
 ):
-    if identity.local_user_id is None:
+    if identity.user_id is None:
         raise auth_error(403, "permission_denied", "僅限本機帳號管理")
+    if identity.role == UserRole.ADMIN and "view_users" not in identity.permissions:
+        raise auth_error(403, "permission_denied", "沒有帳號管理權限")
     permitted_roles = set(UserRole) if identity.role == UserRole.OWNER else {UserRole.CUSTOMER}
     if role is not None:
         permitted_roles.intersection_update({role})
@@ -97,7 +106,9 @@ def list_accounts(
         name for name, mapped_role in local.ROLE_NAMES.items() if mapped_role in permitted_roles
     ]))
     if keyword.strip():
-        query = query.where(User.username.contains(keyword.strip(), autoescape=True))
+        term = keyword.strip()
+        query = query.where(or_(User.username.contains(term, autoescape=True),
+                                User.email.contains(term, autoescape=True)))
     if is_active is not None:
         query = query.where(User.is_active == is_active)
     rows = db.execute(query.order_by(User.id).limit(limit + 1).offset(offset)).all()
@@ -113,6 +124,7 @@ def set_account_status(data: AccountStatusChange, user_id: AccountId, request: R
         raise auth_error(409, "account_status_changed", "帳號狀態已變更，請重新查詢")
     user.is_active = data.is_active
     if not data.is_active:
+        db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
         db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
     result = account_read(user, role_name)
     db.commit()
@@ -120,7 +132,7 @@ def set_account_status(data: AccountStatusChange, user_id: AccountId, request: R
 
 
 @router.delete("/{user_id}", status_code=204,
-               dependencies=[Depends(require_local_write), Depends(require_roles(UserRole.ADMIN, UserRole.OWNER))])
+               dependencies=[Depends(require_local_write), Depends(require_roles(UserRole.OWNER))])
 def delete_account(data: AccountDeletion, user_id: AccountId, request: Request, db: Database):
     user, _ = writable_account(db, request, user_id)
     if user.username != data.expected_username:
@@ -133,4 +145,42 @@ def delete_account(data: AccountDeletion, user_id: AccountId, request: Request, 
         if getattr(exc.orig, "sqlite_errorname", None) == "SQLITE_CONSTRAINT_FOREIGNKEY":
             raise auth_error(409, "account_has_history", "帳號已有歷史紀錄，可停用但無法刪除") from exc
         raise
+    return Response(status_code=204)
+
+
+@router.patch("/{user_id}/role", response_model=ManagedAccount,
+              dependencies=[Depends(require_local_write), Depends(require_roles(UserRole.OWNER))])
+def change_account_role(data: RoleChange, user_id: AccountId, request: Request, db: Database):
+    user, role_name = writable_account(db, request, user_id)
+    current_role = local.ROLE_NAMES[role_name]
+    if current_role != data.expected_role:
+        raise auth_error(409, "account_target_changed", "帳號角色已變更，請重新查詢")
+    if data.role not in (UserRole.CUSTOMER, UserRole.ADMIN):
+        raise auth_error(422, "validation_error", "Owner 角色只能由初始設定指令建立")
+    if current_role == data.role:
+        return account_read(user, role_name)
+    role = db.scalar(select(Role).where(Role.name == data.role.value.lower()))
+    if role is None:
+        role = Role(name=data.role.value.lower())
+        db.add(role)
+        db.flush()
+    user.role_id = role.id
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
+    # Any role transition starts with no inherited grants. Owner assigns Admin
+    # permissions explicitly after promotion.
+    db.execute(delete(AdminPermission).where(AdminPermission.user_id == user.id))
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    db.commit()
+    return account_read(user, role.name)
+
+
+@router.post("/{user_id}/force-logout", status_code=204,
+             dependencies=[Depends(require_local_write), Depends(require_permission("force_logout"))])
+def force_logout(user_id: AccountId, request: Request, db: Database):
+    user, _ = writable_account(db, request, user_id, "force_logout")
+    actor = local.session_account(db, request)
+    if actor is None or actor[0].id == user.id:
+        raise auth_error(403, "permission_denied", "不能強制登出自己的帳號")
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    db.commit()
     return Response(status_code=204)

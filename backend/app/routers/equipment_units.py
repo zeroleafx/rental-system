@@ -311,7 +311,7 @@ def create_inspection_endpoint(
             actor = json.loads(unquote(inspection_actor[0], errors="strict"))
         except (ValueError, UnicodeError):
             raise InspectionServiceError(422, "invalid_inspection_actor", "檢查操作者識別不正確") from None
-        mode = "local" if identity.local_user_id is not None else "django"
+        mode = "local"
         if actor != [mode, identity.username]:
             raise InspectionServiceError(409, "inspection_actor_mismatch", "登入帳號已變更")
     cycle = None

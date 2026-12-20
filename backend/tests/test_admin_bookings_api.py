@@ -39,6 +39,8 @@ from app.models import (
 
 from app.services import availability_service
 
+from accounts import SEEDED_ACCOUNTS, account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 1, 0, 0)
 
@@ -61,7 +63,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id=f"external-user-{number}",
+        user_id=account_id(number, role),
         username=f"customer-{number}",
         role=role,
         permissions=frozenset(
@@ -113,6 +115,7 @@ def api(tmp_path, monkeypatch):
     )
 
     Base.metadata.create_all(engine)
+    seed_accounts(engine, "customer-{}")
 
     monkeypatch.setattr(
         availability_service,
@@ -1166,8 +1169,6 @@ def test_admin_response_hides_credentials(api):
 
         assert "password_hash" not in data
 
-        assert "external_user_id" not in data
-
         assert "token" not in data
 
         assert "permissions" not in data
@@ -1267,7 +1268,7 @@ def test_admin_queries_are_read_only(
 
         assert event_count == 0
 
-        assert user_count == 1
+        assert user_count == SEEDED_ACCOUNTS
 
 # 管理員借出器材 API 測試
 

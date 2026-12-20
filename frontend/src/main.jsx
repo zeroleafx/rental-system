@@ -17,11 +17,14 @@ import SupportWidget from './pages/SupportWidget.jsx';
 import { routeAccess, requiredAccess } from './api/routeAccess.js';
 import { Navigation, RestrictedPage } from './pages/RouteAccess.jsx';
 import './rental-theme.css';
+import './styles/select.css';
 // 載入器材租借頁使用的共用主題。
 // 首頁和器材頁會一起使用其中的顏色、間距和篩選樣式。
 import AccountControls from './pages/AccountControls.jsx';
 import LocalAccountPage from './pages/LocalAccountPage.jsx';
-import { getBrowserSession, managementIdentity, LOGIN_URL, PROFILE_URL } from './api/authApi.js';
+import PasswordRecoveryPage from './pages/PasswordRecoveryPage.jsx';
+import { requestJson } from './api/apiClient.js';
+import { getBrowserSession, managementIdentity } from './api/authApi.js';
 
 function App() {
   const [hash, setHash] = useState(() => window.location.hash);
@@ -40,9 +43,7 @@ function App() {
   }
   const sessionKey = JSON.stringify(session);
   const identity = managementIdentity(session);
-  const accountLink = session.mode === 'local' ? '#account'
-    : session.status === 'authenticated' ? PROFILE_URL
-    : session.status === 'anonymous' ? LOGIN_URL : null;
+  const accountLink = '#account';
   const [filters, setFilters] = useState({ query: '', category: '' });
   const isEquipmentDetail = hash.startsWith('#equipment/');
   const equipmentId = isEquipmentDetail ? hash.slice('#equipment/'.length) : '';
@@ -59,7 +60,9 @@ function App() {
   const isAdminBookings = hash === '#admin/bookings' || Boolean(todayBookingRoute) || adminBookingId !== null;
   const isUnitDetail = hash.startsWith('#admin/units/');
   const unitId = isUnitDetail ? hash.slice('#admin/units/'.length) : null;
-  const isAdminAccounts = hash === '#admin/accounts';
+  // The former permission page is now the admin category of account management.
+  const isAdminPermissions = hash === '#account/permissions';
+  const isAdminAccounts = hash === '#admin/accounts' || isAdminPermissions;
   const isAdminSupport = hash === '#admin/support' || hash.startsWith('#admin/support/');
   const supportConversationId = hash.startsWith('#admin/support/') ? hash.slice('#admin/support/'.length) : null;
   const isAdminUnits = hash === '#admin/units' || isUnitDetail;
@@ -73,7 +76,8 @@ function App() {
     : hash === '#admin/risks/units' || isRiskUnitDetail || isRiskInspection ? 'units' : 'alerts';
   const riskUnitId = isRiskUnitDetail ? hash.slice('#admin/risks/units/'.length)
     : isRiskInspection && hash !== riskInspectionPath ? hash.slice(riskInspectionPath.length + 1) : null;
-  const isAccount = ['#account', '#account/permissions', '#login', '#register'].includes(hash);
+  const isAccount = ['#account', '#login', '#register', '#forgot-password'].includes(hash)
+    || hash.startsWith('#reset-password');
   const view = isAccount ? 'account' : hash === '#equipment' || isEquipmentDetail
     ? 'equipment'
     : hash === '#bookings' || isBookingDetail ? 'bookings'
@@ -135,6 +139,55 @@ function App() {
       window.removeEventListener('focus', refresh);
     };
   }, [sessionAttempt]);
+  useEffect(() => {
+    if (session.status !== 'authenticated') return;
+    const controller = new AbortController();
+    let lastSent = 0;
+    let pending;
+    let expiry;
+    function checkSession() {
+      if (!controller.signal.aborted) refreshSession();
+    }
+    function sendActivity() {
+      pending = undefined;
+      lastSent = Date.now();
+      requestJson('/api/v1/auth/activity', {
+        method: 'POST', authRequest: true, allowNoContent: true, signal: controller.signal,
+      }).catch(error => {
+        if (error.status === 401) checkSession();
+      });
+    }
+    function onActivity(event) {
+      if (!event.isTrusted || document.hidden) return;
+      clearTimeout(expiry);
+      expiry = setTimeout(checkSession, 30 * 60 * 1000 + 1000);
+      if (pending === undefined) {
+        const delay = Math.max(0, 15000 - (Date.now() - lastSent));
+        if (delay) pending = setTimeout(sendActivity, delay);
+        else sendActivity();
+      }
+    }
+    // A page reload or a second tab may start midway through the idle window.
+    const poll = setInterval(async () => {
+      if (document.hidden || Date.now() - lastSent < 60000) return;
+      try {
+        const current = await getBrowserSession({ signal: controller.signal });
+        if (current.status === 'anonymous' || current.status === 'inactive') checkSession();
+      } catch {
+        if (!controller.signal.aborted) checkSession();
+      }
+    }, 60000);
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
+    for (const event of events) window.addEventListener(event, onActivity, { passive: true });
+    expiry = setTimeout(checkSession, 30 * 60 * 1000 + 1000);
+    return () => {
+      controller.abort();
+      clearTimeout(expiry);
+      clearInterval(poll);
+      clearTimeout(pending);
+      for (const event of events) window.removeEventListener(event, onActivity);
+    };
+  }, [session.status, session.username]);
   const access = routeAccess(session);
   const required = requiredAccess(hash);
   const restricted = required !== null && !access[required];
@@ -155,15 +208,15 @@ function App() {
       </div>}
       {view === 'equipment' && (equipmentId
         ? <EquipmentDetailPage key={equipmentId} equipmentId={equipmentId} />
-        : <EquipmentListPage filters={filters} onFiltersChange={setFilters} identity={identity} />)}
-      {/* 網址有器材編號就開單件詳情，通常的器材入口則開列表。
-        列表接收篩選狀態和目前帳號身分，用於搜尋及新增器材入口。 */}
+        : <EquipmentListPage filters={filters} onFiltersChange={setFilters} />)}
       {restricted && <RestrictedPage session={session} accountLink={accountLink} onRetry={refreshSession} />}
       {view === 'bookings' && !restricted && <MyBookingsPage key={sessionKey + (bookingId ?? 'list')} bookingId={bookingId} />}
-      {isAccount && !restricted && <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} permissionsPage={hash === '#account/permissions'} />}
+      {isAccount && !restricted && (hash === '#forgot-password' || hash.startsWith('#reset-password')
+        ? <PasswordRecoveryPage key={hash} />
+        : <LocalAccountPage key={hash} initialRegister={hash === '#register'} session={session} refreshSession={refreshSession} />)}
       {view === 'customer' && !restricted && <CustomerHome onPending={pending} accountLink={accountLink} access={access} />}
       {isAdminBookings && !restricted && <AdminBookingsPage key={sessionKey + hash} bookingId={adminBookingId} identity={identity} todayTask={todayTask} listHash={adminBookingListHash} />}
-      {isAdminAccounts && !restricted && <AdminAccountsPage key={sessionKey} identity={identity} />}
+      {isAdminAccounts && !restricted && <AdminAccountsPage key={sessionKey + hash} identity={identity} initialRole={isAdminPermissions ? 'Admin' : ''} />}
       {isAdminUnits && !restricted && <EquipmentUnitsPage key={sessionKey + (unitId ?? 'list')} unitId={unitId} identity={identity} />}
       {isAdminRisks && !restricted && <RisksPage key={sessionKey + hash} session={session} section={riskSection} unitId={riskUnitId}
         onRetry={refreshSession} />}

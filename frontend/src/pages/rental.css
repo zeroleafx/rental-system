@@ -80,6 +80,8 @@
   background: #edf0e7;
   font-size: 14px;
 }
+.rental-stock.status-positive { background: #e4f3e8; color: #21643a; }
+.rental-stock.status-negative { background: #fde8e7; color: #9b302c; }
 
 .rental-stock dd {
   font-weight: 600;

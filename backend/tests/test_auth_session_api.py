@@ -26,7 +26,7 @@ def make_app(identity):
 
 def identity(role=UserRole.ADMIN, active=True):
     return AuthenticatedUser(
-        external_user_id="private-id", username="demo", role=role,
+        user_id=1, username="demo", role=role,
         is_active=active, permissions=frozenset({"view_rentals", "checkout_rentals"}),
     )
 
@@ -39,7 +39,7 @@ def test_session_summary_output(role):
     assert result.status_code == 200
     assert result.headers["cache-control"] == "no-store"
     assert result.json() == {
-        "username": "demo", "role": role.value,
+        "username": "demo", "email": None, "role": role.value,
         "permissions": ["checkout_rentals", "view_rentals"],
     }
 

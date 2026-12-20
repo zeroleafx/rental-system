@@ -1,10 +1,11 @@
-"""Background scheduler that runs the persisted risk scan periodically.
+"""Background scheduler for the persisted risk scan and the payment sweep.
 
 Overdue rentals, overlapping occupancy and service-due units are only
 detected by ``scan_risks``. Without a schedule they would stay invisible
 until someone pressed the manual scan button, so the app runs the same
 scan in a daemon thread. Alert deduplication makes repeated or concurrent
-scans (manual + scheduled, or several processes) safe.
+scans (manual + scheduled, or several processes) safe. Abandoned ECPay
+checkouts are released the same way, in a thread of their own.
 """
 import logging
 import os
@@ -16,26 +17,29 @@ logger = logging.getLogger(__name__)
 
 INTERVAL_ENV = "RISK_SCAN_INTERVAL_SECONDS"
 DEFAULT_INTERVAL_SECONDS = 300
+PAYMENT_INTERVAL_ENV = "PAYMENT_SWEEP_INTERVAL_SECONDS"
+DEFAULT_PAYMENT_INTERVAL_SECONDS = 60
 
 
-def configured_interval() -> int:
-    """Seconds between scans; 0 or a negative value disables the scheduler."""
-    raw = os.getenv(INTERVAL_ENV, "").strip()
+def configured_interval(env: str = INTERVAL_ENV, default: int = DEFAULT_INTERVAL_SECONDS) -> int:
+    """Seconds between runs; 0 or a negative value disables the scheduler."""
+    raw = os.getenv(env, "").strip()
     if not raw:
-        return DEFAULT_INTERVAL_SECONDS
+        return default
     try:
         return max(int(raw), 0)
     except ValueError:
-        logger.warning("Invalid %s=%r; using %s seconds", INTERVAL_ENV, raw,
-                       DEFAULT_INTERVAL_SECONDS)
-        return DEFAULT_INTERVAL_SECONDS
+        logger.warning("Invalid %s=%r; using %s seconds", env, raw, default)
+        return default
 
 
 class RiskScanScheduler:
-    def __init__(self, session_factory, interval_seconds: int, scan=scan_risks):
+    def __init__(self, session_factory, interval_seconds: int, scan=scan_risks,
+                 name: str = "risk scan"):
         self.session_factory = session_factory
         self.interval_seconds = interval_seconds
         self.scan = scan
+        self.name = name
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -49,12 +53,12 @@ class RiskScanScheduler:
             with self.session_factory() as db:
                 result = self.scan(db)
             if any(result.values()):
-                logger.info("Scheduled risk scan created alerts: %s", result)
+                logger.info("Scheduled %s: %s", self.name, result)
             return result
         except Exception:
             # e.g. SQLite busy because another writer holds the lock:
             # the next tick retries.
-            logger.exception("Scheduled risk scan failed")
+            logger.exception("Scheduled %s failed", self.name)
             return None
 
     def _loop(self):
@@ -67,10 +71,10 @@ class RiskScanScheduler:
         if self.interval_seconds <= 0 or self.running:
             return False
         self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, name="risk-scan-scheduler",
+        self._thread = threading.Thread(target=self._loop, name=f"{self.name.replace(' ', '-')}-scheduler",
                                         daemon=True)
         self._thread.start()
-        logger.info("Risk scan scheduler started; interval %s seconds", self.interval_seconds)
+        logger.info("Scheduled %s started; interval %s seconds", self.name, self.interval_seconds)
         return True
 
     def stop(self, timeout: float = 10.0):

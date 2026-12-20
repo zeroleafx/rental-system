@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getSessionStatus, managementIdentity, LOGIN_URL, PROFILE_URL, LOGOUT_URL } from '../src/api/authApi.js';
+import { emailError, getSessionStatus, managementIdentity } from '../src/api/authApi.js';
 
 import { hasRentalPermission } from '../src/api/adminBookingsApi.js';
 import { hasEquipmentPermission } from '../src/api/equipmentUnitsApi.js';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
-const identity = { username: 'demo', role: 'Admin', permissions: ['view_rentals'] };
+const identity = { username: 'demo', email: 'demo@example.com', role: 'Admin', permissions: ['view_rentals'] };
 
 test('session request is same origin, read only, and uses cookie without a client identity', async t => {
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -48,12 +48,6 @@ test('network failure remains unavailable', async t => {
   assert.deepEqual(await getSessionStatus(), { status: 'unavailable' });
 });
 
-test('account links stay on the same origin and logout is confirmation only', () => {
-  assert.equal(LOGIN_URL, '/account/login/?next=%2F');
-  assert.equal(PROFILE_URL, '/account/profile/');
-  assert.equal(LOGOUT_URL, '/account/rental-logout/');
-});
-
 test('server-confirmed session enables the existing rental and equipment management permission contracts', async t => {
   const grants = ['view_rentals', 'checkout_rentals', 'return_rentals',
     'view_products_inventory', 'manage_equipment', 'update_equipment'];
@@ -78,5 +72,12 @@ test('missing, rejected, inactive and customer sessions cannot activate manageme
     assert.equal(active, null);
     assert.equal(hasRentalPermission(active, 'checkout_rentals'), false);
     assert.equal(hasEquipmentPermission(active, 'update_equipment'), false);
+  }
+});
+
+test('registration validates email structure before checking availability', () => {
+  assert.equal(emailError(' User+tag@Camera.Example.com '), '');
+  for (const value of ['a@b', 'a@bad domain.com', 'a..b@example.com', 'a@-test.com', 'a@@example.com']) {
+    assert.ok(emailError(value));
   }
 });

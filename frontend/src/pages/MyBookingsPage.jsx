@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  PAGE_SIZE, bookingStatusLabel, rentalStatusLabel, cancellationAction,
+  PAGE_SIZE, bookingStatusLabel, rentalStatusLabel, bookingStatusTone, rentalStatusTone, cancellationAction,
   cancellationBlocked, cancelMyBooking, getMyBooking, listMyBookings, myBookingErrorMessage,
   paymentAction, paymentBlocked, payMyBookingMock,
   getPaymentSettings, ecpayTestCard, startEcpayCheckout, submitEcpayForm, refreshEcpayPayment,
@@ -13,7 +13,9 @@ const money = value => `NT$${value.toLocaleString('zh-TW')}`;
 const time = value => value === null ? '未提供' : formatTaipeiTime(value);
 
 function Status({ status, rental = false }) {
-  return <span className="booking-status">{rental ? rentalStatusLabel(status) : bookingStatusLabel(status)}</span>;
+  const label = rental ? rentalStatusLabel(status) : bookingStatusLabel(status);
+  const tone = rental ? rentalStatusTone(status) : bookingStatusTone(status);
+  return <span className={`booking-status status-${tone}`}>{label}</span>;
 }
 
 function BookingHeader({ booking }) {
@@ -48,7 +50,7 @@ function BookingListSummary({ booking }) {
           : Object.hasOwn(nextSteps, booking.status) ? nextSteps[booking.status] : '查看預約詳情。';
 
   return <>
-    <span className="booking-status">{status}</span>
+    <span className={`booking-status status-${bookingStatusTone(booking.status)}`}>{status}</span>
     <dl className="booking-facts booking-list-progress">
       <div><dt>下一步</dt><dd>{next}</dd></div>
       {awaitingPayment && <div><dt>付款截止時間</dt><dd>{time(booking.payment_deadline_at)}</dd></div>}

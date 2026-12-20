@@ -40,6 +40,8 @@ from app.services.transaction_service import (
     begin_write_transaction,
 )
 
+from accounts import account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 10, 2, 0)
 
@@ -75,7 +77,6 @@ def engine(tmp_path, monkeypatch):
 
         user = User(
             id=1,
-            external_user_id="owner-001",
             username="owner001",
             password_hash=None,
             role_id=role.id,
@@ -129,6 +130,8 @@ def engine(tmp_path, monkeypatch):
 
         db.commit()
 
+    seed_accounts(engine, "owner001")
+
     yield engine
 
     engine.dispose()
@@ -142,7 +145,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id="owner-001",
+        user_id=account_id(1, role),
         username="owner001",
         role=role,
         is_active=is_active,

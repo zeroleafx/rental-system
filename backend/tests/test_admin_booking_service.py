@@ -33,6 +33,8 @@ from app.services.rental_service import (
     get_admin_booking,
 )
 
+from accounts import SEEDED_ACCOUNTS, account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 1, 0, 0)
 
@@ -53,6 +55,7 @@ def engine(tmp_path, monkeypatch):
     )
 
     Base.metadata.create_all(engine)
+    seed_accounts(engine, "customer-{}")
 
     monkeypatch.setattr(
         availability_service,
@@ -106,7 +109,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id=f"external-user-{number}",
+        user_id=account_id(number, role),
         username=f"customer-{number}",
         role=role,
         permissions=frozenset(
@@ -986,7 +989,7 @@ def test_admin_query_is_read_only(engine, monkeypatch):
 
         assert event_count == 0
 
-        assert user_count == 1
+        assert user_count == SEEDED_ACCOUNTS
 
 
 # 測試 39：不回傳敏感資料
@@ -1005,8 +1008,6 @@ def test_admin_response_hides_credentials(engine):
     for data in (summary, detail):
 
         assert "password_hash" not in data
-
-        assert "external_user_id" not in data
 
         assert "token" not in data
 

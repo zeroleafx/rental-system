@@ -13,6 +13,9 @@ State machine for one checkout attempt
 
 Results arrive from three places and are all idempotent: the server-side
 notification, the browser's OrderResultURL post, and QueryTradeInfo.
+
+``release_stale_checkouts`` runs on a schedule, so a customer who leaves the
+payment page without paying does not hold the equipment forever.
 """
 import logging
 from datetime import timedelta
@@ -239,6 +242,50 @@ def abandon_checkout(db: Session, identity: AuthenticatedUser, booking_id: int, 
         return build_booking_detail(db, booking, availability_service.utc_now())
     finally:
         db.rollback()
+
+
+def release_stale_checkouts(db: Session, *, client=None) -> dict[str, int]:
+    """Settle open checkouts whose payment deadline has passed.
+
+    ECPay is asked about each one: a payment that went through is confirmed,
+    anything else is marked failed so the booking expires. When ECPay cannot
+    answer, the booking is kept and the next run tries again.
+    """
+    result = {"paid": 0, "released": 0}
+    if payment_mode() != "ecpay":
+        return result
+    try:
+        config = ecpay.load_config()
+    except ecpay.ECPayConfigError:
+        return result
+    now = availability_service.utc_now()
+    try:
+        trades = db.scalars(
+            select(Payment.merchant_trade_no)
+            .join(Booking, Booking.booking_id == Payment.booking_id)
+            .where(Payment.provider == PROVIDER, Payment.status == "pending",
+                   Payment.created_at <= now - ABANDON_AFTER,
+                   Booking.status == "payment_verifying", Booking.payment_deadline_at <= now)
+            .order_by(Payment.payment_id)).all()
+    finally:
+        # No open transaction during the network calls below.
+        db.rollback()
+
+    for merchant_trade_no in trades:
+        try:
+            answer = ecpay.query_trade(config, merchant_trade_no, client=client)
+            paid = answer.get("TradeStatus") == PAID
+            _settle(db, merchant_trade_no, paid=paid, trade_no=answer.get("TradeNo", "") if paid else "",
+                    amount=_amount(answer.get("TradeAmt")), source="sweep")
+        except ecpay.ECPayQueryError as exc:
+            logger.warning("ECPay query failed for %s: %s", merchant_trade_no, exc)
+            continue
+        except Exception:
+            # One bad trade must not keep the others from being released.
+            logger.exception("Could not settle stale checkout %s", merchant_trade_no)
+            continue
+        result["paid" if paid else "released"] += 1
+    return result
 
 
 def _amount(value) -> int | None:

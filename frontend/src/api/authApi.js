@@ -1,8 +1,5 @@
 import { ApiError, requestJson } from './apiClient.js';
 
-export const LOGIN_URL = '/account/login/?next=%2F';
-export const PROFILE_URL = '/account/profile/';
-export const LOGOUT_URL = '/account/rental-logout/';
 
 export async function getSessionStatus({ signal } = {}) {
   try {
@@ -13,7 +10,8 @@ export async function getSessionStatus({ signal } = {}) {
         || new Set(data.permissions).size !== data.permissions.length) {
       return { status: 'unavailable' };
     }
-    return { status: 'authenticated', username: data.username, role: data.role,
+    if (data.email !== null && data.email !== undefined && typeof data.email !== 'string') return { status: 'unavailable' };
+    return { status: 'authenticated', username: data.username, email: data.email ?? null, role: data.role,
       permissions: [...data.permissions].sort() };
   } catch (error) {
     if (error instanceof ApiError) {
@@ -38,7 +36,7 @@ export function managementIdentity(session) {
       || !session.permissions.every(p => typeof p === 'string')) return null;
   const permissions = session.permissions;
   const parents = {
-    toggle_user_active: 'view_users',
+    toggle_user_active: 'view_users', force_logout: 'view_users',
     checkout_rentals: 'view_rentals', return_rentals: 'view_rentals',
     manage_equipment: 'view_products_inventory', update_equipment: 'view_products_inventory',
   };
@@ -47,19 +45,12 @@ export function managementIdentity(session) {
 }
 
 export async function getBrowserSession({ signal } = {}) {
-  try {
-    const data = await requestJson('/api/v1/auth/mode', { signal, timeoutMs: 8000 });
-    if (!['local', 'django'].includes(data?.mode)) return { status: 'unavailable' };
-    return { ...await getSessionStatus({ signal }), mode: data.mode };
-  } catch (error) {
-    if (error?.code === 'request_aborted') throw error;
-    return { status: 'unavailable' };
-  }
+  return { ...await getSessionStatus({ signal }), mode: 'local' };
 }
 
 export const PERMISSION_GROUPS = Object.freeze({
-  view_users: ['toggle_user_active'],
-  view_rentals: ['edit_rentals', 'checkout_rentals', 'cancel_rentals', 'return_rentals'],
+  view_users: ['toggle_user_active', 'force_logout'],
+  view_rentals: ['checkout_rentals', 'cancel_rentals', 'return_rentals'],
   view_products_inventory: ['manage_equipment', 'update_equipment'],
   view_risks: ['manage_risks'],
   view_logs: [],
@@ -95,40 +86,57 @@ export function usernameError(username) {
   return length < 3 || length > 100 ? '帳號須為 3～100 個字元。' : '';
 }
 
-export function registrationErrors(username, password) {
+export function emailError(email) {
+  const address = email.trim().toLowerCase();
+  const [name, domain, extra] = address.split('@');
+  const labels = domain?.split('.') ?? [];
+  const validName = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}$/.test(name)
+    && !name.startsWith('.') && !name.endsWith('.') && !name.includes('..');
+  const validDomain = labels.length >= 2 && !/^[0-9]+$/.test(labels.at(-1))
+    && labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+  return address.length <= 254 && extra === undefined && validName && validDomain ? '' : '請輸入有效的 Email。';
+}
+
+export function registrationErrors(username, email, password) {
   const length = Array.from(password).length;
+  const usernameLength = Array.from(username.trim()).length;
   return {
-    username: usernameError(username),
+    username: !usernameLength ? '請輸入使用者名稱。'
+      : usernameLength < 3 || usernameLength > 100 ? '使用者名稱須為 3～100 個字元。' : '',
+    email: emailError(email),
     password: !length ? '請輸入密碼。'
       : length >= 8 && length <= 16 ? '' : '密碼須為 8～16 個字元。',
   };
 }
 
-export async function checkUsername(username, { signal } = {}) {
-  const result = await requestJson('/api/v1/auth/check-username', {
-    method: 'POST', body: { username: username.trim() }, authRequest: true, signal,
+export async function checkEmail(email, { signal } = {}) {
+  const result = await requestJson('/api/v1/auth/check-email', {
+    method: 'POST', body: { email: email.trim().toLowerCase() }, authRequest: true, signal,
   });
   if (typeof result?.available !== 'boolean') throw new ApiError('invalid_response');
   return result.available;
 }
 
-async function writeCredentials(action, username, password) {
+async function writeCredentials(action, email, password, username) {
+  const address = typeof email === 'string' ? email.trim().toLowerCase() : '';
   const name = typeof username === 'string' ? username.trim() : '';
-  if (!validName(name) || typeof password !== 'string' || !password.length || password.length > 128
-      || (action === 'register' && Object.values(registrationErrors(name, password)).some(Boolean))) {
+  if (!address || address.length > 254 || typeof password !== 'string' || !password.length || password.length > 128
+      || (action === 'register' && (!name || Array.from(name).length > 100
+        || Object.values(registrationErrors(name, address, password)).some(Boolean)))) {
     throw new ApiError('validation_error');
   }
   const data = await requestJson('/api/v1/auth/' + action, {
-    method: 'POST', body: { username: name, password }, authRequest: true,
+    method: 'POST', body: { email: address, password, ...(action === 'register' ? { username: name } : {}) }, authRequest: true,
   });
-  if (!validId(data?.user_id) || data.username !== name
+  if (!validId(data?.user_id) || data.email !== address || (action === 'register' && data.username !== name)
     || !(action === 'register' ? ['customer'] : ['customer', 'admin', 'owner']).includes(data.role)) {
     throw new ApiError('invalid_response', { uncertain: true });
   }
+  return data;
 }
 
-export const loginLocal = (username, password) => writeCredentials('login', username, password);
-export const registerLocal = (username, password) => writeCredentials('register', username, password);
+export const loginLocal = (email, password) => writeCredentials('login', email, password);
+export const registerLocal = (username, email, password) => writeCredentials('register', email, password, username);
 export async function changeLocalUsername(username) {
   if (typeof username !== 'string' || usernameError(username)) throw new ApiError('validation_error');
   const name = username.trim();
@@ -148,19 +156,24 @@ export async function changeLocalPassword(currentPassword, newPassword) {
   });
 }
 
+export async function requestPasswordReset(email) {
+  return requestJson('/api/v1/auth/password-reset/request', {
+    method: 'POST', authRequest: true, body: { email: email.trim().toLowerCase() },
+  });
+}
+
+export async function confirmPasswordReset(email, code, newPassword) {
+  return requestJson('/api/v1/auth/password-reset/confirm', {
+    method: 'POST', authRequest: true,
+    body: { email: email.trim().toLowerCase(), code, new_password: newPassword },
+  });
+}
+
 export async function logoutLocal() {
   const data = await requestJson('/api/v1/auth/logout', {
     method: 'POST', authRequest: true, allowNoContent: true,
   });
   if (data !== null) throw new ApiError('invalid_response', { uncertain: true });
-}
-
-export async function getLocalAdmins({ signal } = {}) {
-  const data = await requestJson('/api/v1/auth/admin-permissions', { signal });
-  if (!Array.isArray(data) || !data.every(row => validId(row?.user_id)
-    && validName(row.username) && typeof row.is_active === 'boolean')
-    || new Set(data.map(row => row.user_id)).size !== data.length) throw new ApiError('invalid_response');
-  return data.map(({ user_id, username, is_active }) => ({ user_id, username, is_active }));
 }
 
 async function adminGrants(id, grants, signal) {
@@ -180,10 +193,13 @@ export const saveAdminPermissions = (id, grants) => adminGrants(id, grants);
 export function accountError(error) {
   if (error?.uncertain) return '無法確認操作結果。請先重新查詢帳號或權限狀態，不要直接重送。';
   return ({
-    invalid_credentials: '帳號或密碼錯誤。',
+    too_many_attempts: '操作過於頻繁，請稍候一分鐘再試。',
+    invalid_credentials: 'Email 或密碼錯誤。',
+    email_conflict: '此 Email 已註冊。',
+    invalid_reset_token: '重設連結已失效，請重新申請。',
+    invalid_reset_code: '驗證碼無效或已過期，請重新申請。',
+    password_reuse: '新密碼不得與舊密碼重複',
     incorrect_current_password: '目前密碼不正確。',
-    authentication_required: '請重新登入後再操作。',
-    username_conflict: '此帳號已存在。',
     validation_error: '資料格式不符，請確認輸入內容。',
     authentication_required: '請重新登入。',
     account_inactive: '帳號已停用。',

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import require_permission, require_roles
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
+from app.auth.attempts import attempt_limits, source_ip
 from app.services import support_service
 from app.services.rental_service import BookingServiceError
 
@@ -106,7 +107,8 @@ admin_router = APIRouter(prefix="/api/v1/admin/support", tags=["support"], route
 
 
 @router.post("/bot", response_model=BotAnswer, summary="詢問客服機器人（公開）")
-def ask_bot(payload: BotQuestion):
+def ask_bot(payload: BotQuestion, request: Request):
+    attempt_limits(request).check("support_bot", source_ip(request), 30)
     return support_service.answer(payload.message)
 
 
@@ -121,12 +123,14 @@ def my_conversation(identity: CustomerIdentity, db: DatabaseSession):
 
 
 @router.post("/conversation", response_model=ConversationRead, summary="轉真人客服")
-def handoff(payload: HandoffRequest, identity: CustomerIdentity, db: DatabaseSession):
+def handoff(request: Request, payload: HandoffRequest, identity: CustomerIdentity, db: DatabaseSession):
+    attempt_limits(request).check("handoff", str(identity.user_id), 6)
     return support_service.start_conversation(db, identity, payload.transcript, payload.message)
 
 
 @router.post("/conversation/messages", response_model=ConversationRead, summary="傳訊息給客服")
-def send_message(payload: MessageRequest, identity: CustomerIdentity, db: DatabaseSession):
+def send_message(request: Request, payload: MessageRequest, identity: CustomerIdentity, db: DatabaseSession):
+    attempt_limits(request).check("send_message", str(identity.user_id), 30)
     return support_service.customer_message(db, identity, payload.body)
 
 
@@ -148,8 +152,9 @@ def get_conversation(conversation_id: ConversationId, identity: AgentIdentity, d
 
 @admin_router.post("/conversations/{conversation_id}/messages", response_model=ConversationRead,
                    summary="客服回覆")
-def reply(conversation_id: ConversationId, payload: MessageRequest, identity: AgentIdentity,
+def reply(request: Request, conversation_id: ConversationId, payload: MessageRequest, identity: AgentIdentity,
           db: DatabaseSession):
+    attempt_limits(request).check("reply", str(identity.user_id), 60)
     return support_service.agent_message(db, identity, conversation_id, payload.body)
 
 

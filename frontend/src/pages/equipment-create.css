@@ -2,10 +2,6 @@
   padding: clamp(18px, 4vw, 32px);
 }
 
-.equipment-create h2 {
-  margin-bottom: 20px;
-}
-
 .equipment-create-fields {
   border: 0;
   margin: 0;

@@ -95,7 +95,7 @@ export default function AdminOverviewPage({ access }) {
   return <section className="dashboard overview-page">
     <div className="overview-heading">
       <div>
-        <h1>營運概覽</h1>
+        <h1>{access.owner ? '系統擁有者儀表板' : '營運概覽'}</h1>
         {data?.date && <p><time dateTime={data.date}>{data.date}</time> · 台灣時間</p>}
       </div>
       {canRead && <button className="booking-secondary" type="button" disabled={loading}

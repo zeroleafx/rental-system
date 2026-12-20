@@ -656,7 +656,6 @@ def test_private_data_not_exposed(client, engine):
     private_fields = {
         "user_id",
         "username",
-        "external_user_id",
         "password_hash",
         "booking_id",
         "booking_number",

@@ -186,23 +186,6 @@
   font-weight: 600;
 }
 
-.risk-page .risk-unit-maintenance,
-.risk-alert-table .risk-alert-open {
-  background: #fff1cf;
-  color: #755015;
-}
-
-.risk-alert-table .risk-alert-investigating {
-  background: #e7edf6;
-  color: #244e79;
-}
-
-.risk-page .risk-unit-available,
-.risk-alert-table .risk-alert-resolved {
-  background: #e6f3e9;
-  color: #245a36;
-}
-
 .risk-page .risk-steps {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -248,11 +231,6 @@
 
 .risk-page .risk-handle {
   border-color: #254e3d;
-}
-
-.risk-page .risk-unit-retired {
-  background: #ebedf0;
-  color: #4b5563;
 }
 
 .risk-page .risk-detail {

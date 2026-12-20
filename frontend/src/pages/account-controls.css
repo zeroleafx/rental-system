@@ -100,3 +100,9 @@
   font-size: .875rem;
   white-space: nowrap;
 }
+
+.account-controls .account-register {
+  border-color: #254e3d;
+  background: #254e3d;
+  color: #fff;
+}

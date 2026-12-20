@@ -21,7 +21,6 @@
 
 ## 2. HTTP API 權限矩陣
 
-表中「本人」代表有效身分經 external_user_id 映射後，僅能存取自己的 Booking；「指定權限」代表 Admin 必須持有該列所列的 permission。所有受保護端點皆需要啟用中的可信身分。
 
 | Method | Path | 訪客 | Customer | Admin | Owner | Admin 所需 permission |
 |---|---|---|---|---|---|---|
@@ -102,7 +101,6 @@
 
 主權限本身也用於對應讀取 API。帳號分支的管理頁面提供 `confirm_rentals` 測試操作，以 view_rentals 檢查該操作；這不代表 FastAPI 有付款確認 HTTP 端點，也不代表僅有查看權就能確認付款。
 
-Django 私有身分 API 從 AdminPermissions 讀取授權，僅輸出允許清單中的有效租借及風險權限：次權限須同時具有所屬主權限，撤銷主權限則次權限不再有效。FastAPI 仍僅比對可信回應中的各端點指定權限，不自行推導階層。
 
 帳號分支的 view_users、view_logs 等其他模組權限，不在本租借 API 權限矩陣內，不推論其完整定義。
 
@@ -130,7 +128,6 @@ confirm_orders、approve_orders 不應自動映射成付款確認、取消審核
 
 | 欄位 | 型別及限制 | 意義 |
 |---|---|---|
-| external_user_id | str，1–100 字元 | 帳號服務提供的穩定唯一識別 |
 | username | str，1–100 字元 | 使用者名稱，不作永久資料歸屬鍵 |
 | role | UserRole | Customer / Admin / Owner |
 | is_active | bool | 是否啟用 |
@@ -138,12 +135,9 @@ confirm_orders、approve_orders 不應自動映射成付款確認、取消審核
 
 模型為 frozen；空權限集合不代表管理員具有全部權限。
 
-後端不得信任 client 自行提供的 user_id、role、permissions、username、external_user_id 或自訂身分 header。選用帳號 overlay 的 DjangoAuthProvider 透過私有 session API 解析身分；Django 使用 server-side session、CSRF 表單保護、token_version 及即時帳號／權限查詢，FastAPI cookie 寫入要求精確 Origin。真實 Sheets 及正式部署仍待驗收。
 
 ### 4.2 外部／本地使用者映射
 
-- 本地 users.id 為資料庫主鍵；external_user_id 為可空、唯一的外部識別欄位。新外部帳號使用可信的 external_user_id 對應，不可以 username 相同直接綁定既有帳號。
-- sync_authenticated_user 先拒絕停用身分，再查 external_user_id 與 username 衝突，建立／更新角色、名稱及啟用狀態。新映射的 password_hash 為 null，不複製外部憑證或密碼。
 - username 已被不同本地帳號占用時，拒絕映射，HTTP 對應 user_identity_conflict（409）；不得自動接管或合併帳號。
 - 映射寫入由服務交易管理；sync_authenticated_user 本身 flush 而非 commit。建立預約、借出、歸還與建立檢查等流程可能同步本地身分。
 - 本人查詢不為尚未映射的帳號新增 users 紀錄：列表回 []，單筆查詢與取消回 404。
@@ -167,7 +161,6 @@ confirm_orders、approve_orders 不應自動映射成付款確認、取消審核
 
 ```mermaid
 flowchart TD
-    A[受保護 API] --> B[AuthProvider]
     B --> C{可信身分可用}
     C -->|服務不可用| D[503]
     C -->|未登入| E[401]
@@ -181,13 +174,11 @@ flowchart TD
 
 實作來源：
 
-- backend/app/auth/provider.py：AuthProvider.authenticate、DjangoAuthProvider 與未配置的 UnavailableAuthProvider。
 - backend/app/auth/dependencies.py：get_current_user、require_roles、require_permission、get_current_local_user。
 - backend/app/routers/bookings.py、admin_bookings.py、equipment_units.py：HTTP dependency 契約。
 - backend/app/services/rental_service.py、inspection_service.py、maintenance_service.py：相關身分操作再次驗證及業務條件。
-- backend/app/services/user_service.py：外部身分映射。
 
-get_current_user：provider 不可用 → 503；provider 回 None → 401；identity.is_active 為 false → 403。其餘才進入角色、權限及業務檢查。get_auth_provider 在未配置或無效配置時回 UnavailableAuthProvider，正確配置則建立 DjangoAuthProvider。cookie 寫入來源錯誤回 403 permission_denied。測試中的 dependency override 只用於測試，不是正式登入方式。
+
 
 並非所有 service 都自行接收 identity，例如器材新增和狀態修改的 service 由 router 先驗權限。日後新增其他 HTTP 入口或跨模組呼叫時，必須保留可信授權邊界，不能因可直接 import service 就將其公開。
 
@@ -226,26 +217,16 @@ Owner 也必須遵守這些條件。權限不等於資料庫任意更新能力�
 - 未知登入狀態不得預設為 Admin 或 Owner；頁面 hash、URL、localStorage 或隱藏按鈕不是授權憑據。
 - 401 提示登入；403 提示權限不足／停用；503 提示驗證服務不可用；404 本人資源統一提示找不到；409 提示衝突並依 error_code 處理。操作失敗不顯示虛假的已借出／已歸還／已付款狀態。
 - 登出、帳號停用或權限變更後，應清除前端敏感資料並重新驗證。後端每次受保護請求仍須獨立檢查。
-- 不自行新增假 token、固定管理員或測試認證捷徑。實際 cookie 與 private API 契約見 [帳號整合文件](../../account-service/INTEGRATION.md)。
 
 ## 8. 驗證及回歸檢查
 
-下列為持續回歸清單。Phase 9.8 已完成全部既有 CI 測試及模擬 Sheets 的 191 項 HTTP E2E 斷言；本清單不代表真實 Sheets 已驗收：
 
-- [ ] 公開 API 不需要 AuthProvider，且不揭露隱藏器材或私人租借資料。
 - [ ] provider 不可用、未登入、停用、角色不符及缺權限各回對應的錯誤。
 - [ ] Customer 無法使用管理端點，即使 identity 帶有管理權限。
 - [ ] Admin 無指定權限被拒絕；具有指定權限可進入業務檢查；不同權限不可互相替代。
 - [ ] Owner 通過 permission 檢查，但不能建立 Customer 專屬預約，也不能繞過業務限制。
 - [ ] 每個角色的本人查詢及取消均只能操作自己的訂單；別人的訂單與不存在一致回 404。
-- [ ] 新外部身分映射不儲存外部密碼，username 衝突時拒絕。
+
 - [ ] 檢查人、租借人及需記錄的操作者由可信身分取得，不接受 client 偽造。
-- [x] 模擬 Sheets 的 Django 登入、停用、登出、權限撤銷與主次權限行為端對端驗證。
-- [ ] 真實 Sheets 及正式部署驗收。
 
 既有測試位置：backend/tests/test_auth.py、test_equipment_units_api.py、test_bookings_api.py、test_admin_bookings_api.py、test_booking_service.py、test_booking_query_service.py、test_booking_cancel_service.py、test_admin_booking_service.py、test_checkout_service.py、test_return_service.py、test_inspection_service.py、test_maintenance_service.py。
-
-文件維護時需比對 API.md、OpenAPI 路由及實際 dependency/service；新增端點或調整 permission 時同步更新矩陣與測試。模擬 Sheets 的實際登入流程已驗證，不代表真實 Sheets 或正式部署驗收完成。
-
-
-Phase 10.7：Django 私有身分 API 與 React session 摘要已串接風險權限；撤銷 view_risks 時 manage_risks 不再有效。新增保養紀錄同時跨風險與庫存權限，不可僅以 manage_risks 授權。管理頁的操作按鈕以可信管理摘要判斷，但每次 HTTP 請求仍由後端獨立驗證。權限計數可能重疊（單一端點同時要求多個 permission）。

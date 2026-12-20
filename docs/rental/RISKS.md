@@ -84,7 +84,7 @@ POST alerts/scan 既有 overdue_created、overlap_created 保留，新增 servic
 
 ## 驗收範圍
 
-Phase 10.7 隔離後端、Django、前端及 305 項 HTTP E2E 檢查通過；使用真實 Django session 與模擬 Google Sheets，非正式資料。Alembic head 為 0006_maintenance_records，alembic check 無新操作；已驗證程式碼樹為 d7743d51633bea9d7a8ef0a9a63fa343b819d302。此記錄不代表真實 Sheets、真實金流或正式資料庫已升版。未來需對真實分類設定門檻、確認排程策略與正式操作權限。
+Phase 10.7 的風險與維護流程完成隔離回歸；該記錄不代表正式資料庫已升版。
 
 Phase 12.7.5：維護週期與開始時間同實體器材回應；as_of 是伺服器評估當下的 UTC 時間，前端可重新 GET 後以台灣時間帶入秒級參考值，不代表已實際完成或自動寫入。完成時間合法性仍由後端判斷。
 

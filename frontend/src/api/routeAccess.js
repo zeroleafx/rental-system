@@ -4,16 +4,17 @@ import { hasRiskPermission } from './risksApi.js';
 // Visibility only. Every protected backend operation still requires server authorization.
 export function routeAccess(session) {
   const authenticated = session?.status === 'authenticated'
-    && ['local', 'django'].includes(session.mode)
+    && session.mode === 'local'
     && ['Customer', 'Admin', 'Owner'].includes(session.role)
     && Array.isArray(session.permissions);
   const identity = authenticated ? managementIdentity(session) : null;
   const can = key => !!identity && (identity.role === 'Owner' || identity.permissions.includes(key));
   return {
+    owner: identity?.role === 'Owner',
     bookings: authenticated && session.role === 'Customer',
     overview: !!identity,
     adminBookings: can('view_rentals'),
-    accounts: session?.mode === 'local' && Boolean(identity),
+    accounts: session?.mode === 'local' && can('view_users'),
     units: can('view_products_inventory'),
     risks: !!identity && hasRiskPermission(session),
     support: can('handle_support'),

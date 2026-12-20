@@ -1,6 +1,5 @@
-"""Opt-in local FastAPI account/session primitives, adapted from upstream PR #7."""
+"""SQLite-backed account sessions, password hashing and permission helpers."""
 
-import base64
 import hashlib
 import os
 import re
@@ -17,16 +16,16 @@ from app.auth.schemas import UserRole
 from app.models import AdminPermission, AuthSession, Role, User
 
 COOKIE_NAME = "rental_session"
+IDLE_SECONDS = 30 * 60
 SESSION_SECONDS = 8 * 60 * 60
 SESSION_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 SCRYPT_PATTERN = re.compile(r"scrypt\$([0-9a-f]{32})\$([0-9a-f]{128})")
-PBKDF2_PATTERN = re.compile(r"pbkdf2_sha256\$([1-9][0-9]{0,6})\$([A-Za-z0-9]{1,64})\$([A-Za-z0-9+/]{43}=)")
 ROLE_NAMES = {
     "customer": UserRole.CUSTOMER, "Customer": UserRole.CUSTOMER,
     "admin": UserRole.ADMIN, "Admin": UserRole.ADMIN,
     "Owner": UserRole.OWNER,
 }
-# The upstream scrypt parameters use about 128 MiB per operation.
+# Scrypt uses about 128 MiB per operation.
 # Bound simultaneous work within each application process.
 _PASSWORD_SLOTS = BoundedSemaphore(2)
 
@@ -35,14 +34,8 @@ class LocalAuthUnavailable(Exception):
     pass
 
 
-def local_mode():
-    return os.getenv("RENTAL_AUTH_MODE", "django") == "local"
-
-
 def configured_origin():
     """Only explicit HTTPS origins or loopback HTTP development origins."""
-    if not local_mode():
-        raise LocalAuthUnavailable()
     value = os.getenv("RENTAL_BROWSER_ORIGIN", "")
     try:
         origin = urlsplit(value)
@@ -93,17 +86,12 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, encoded: str | None) -> bool:
     """Never treat NULL, unknown formats or malformed hashes as credentials."""
-    upstream = SCRYPT_PATTERN.fullmatch(encoded or "")
-    legacy = PBKDF2_PATTERN.fullmatch(encoded or "")
+    encoded_hash = SCRYPT_PATTERN.fullmatch(encoded or "")
 
     def check():
-        if legacy and 100_000 <= int(legacy[1]) <= 2_000_000:
-            digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
-                                        legacy[2].encode("ascii"), int(legacy[1]))
-            return secrets.compare_digest(base64.b64encode(digest).decode("ascii"), legacy[3])
-        salt = bytes.fromhex(upstream[1]) if upstream else bytes(16)
+        salt = bytes.fromhex(encoded_hash[1]) if encoded_hash else bytes(16)
         digest = password_digest(password, salt)
-        return bool(upstream and secrets.compare_digest(digest, upstream[2]))
+        return bool(encoded_hash and secrets.compare_digest(digest, encoded_hash[2]))
 
     return _password_work(check)
 
@@ -127,7 +115,7 @@ def set_session_cookie(response: Response, token: str, max_age: int, origin: str
 
 
 def session_account(db: Session, request: Request):
-    """Return the exact local row and stored role, never an external identity."""
+    """Return the local account row and stored role for this session."""
     token = request_token(request)
     if not token:
         return None
@@ -137,15 +125,16 @@ def session_account(db: Session, request: Request):
         .join(AuthSession, AuthSession.user_id == User.id)
         .where(AuthSession.token_hash == token_digest(token),
                AuthSession.expires_at > int(time.time()),
-               User.external_user_id.is_(None), User.password_hash.is_not(None))
+               AuthSession.last_active_at > int(time.time()) - IDLE_SECONDS,
+               User.password_hash.is_not(None))
     ).one_or_none()
 
 
 # Preserve the existing account service permission groups. Unknown stored keys
 # never authorize operations, and secondary grants require the primary grant.
 PERMISSION_GROUPS = {
-    "view_users": ("toggle_user_active",),
-    "view_rentals": ("edit_rentals", "checkout_rentals", "cancel_rentals", "return_rentals"),
+    "view_users": ("toggle_user_active", "force_logout"),
+    "view_rentals": ("checkout_rentals", "cancel_rentals", "return_rentals"),
     "view_products_inventory": ("manage_equipment", "update_equipment"),
     "view_risks": ("manage_risks",),
     "view_logs": (),

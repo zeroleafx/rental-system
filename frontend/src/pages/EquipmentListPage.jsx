@@ -1,6 +1,4 @@
-import React, { useMemo, useRef } from 'react';
-import { hasEquipmentPermission } from '../api/equipmentUnitsApi.js';
-import EquipmentCreateForm from './EquipmentCreateForm.jsx';
+import React, { useMemo } from 'react';
 import { EquipmentPhoto } from './EquipmentPhoto.jsx';
 import { formatRate, useEquipment } from './equipmentData.js';
 import './equipment.css';
@@ -15,7 +13,7 @@ function searchText(value) {
 // searchText 先統一全形半形、英文字母大小寫和破折號。
 // 使用者的關鍵字和器材名稱都套用同樣規則，再做比對。
 
-export default function EquipmentListPage({ filters, onFiltersChange, identity }) {
+export default function EquipmentListPage({ filters, onFiltersChange }) {
   const { result, retry } = useEquipment();
   const items = result.items ?? EMPTY_ITEMS;
   const categories = useMemo(
@@ -32,20 +30,6 @@ export default function EquipmentListPage({ filters, onFiltersChange, identity }
       terms.every(term => name.includes(term));
   });
   const hasFilters = Boolean(filters.category || terms.length);
-  // 把空白分隔的字拆成多個搜尋條件，且每個字都要在器材名稱裡。
-  // 有選分類時也要同時符合該分類，hasFilters 則供清除按鈕與結果數量使用。
-  const canCreateEquipment = hasEquipmentPermission(identity, 'manage_equipment');
-  // 沿用帳號的「管理器材」權限來判斷是否提供新增入口。
-  // 取得管理身分後，畫面才會顯示展開新增表單的按鈕。
-  const createDisclosure = useRef(null);
-  const createTrigger = useRef(null);
-
-  function refreshCatalog(equipment) {
-    if (equipment.is_listed && hasFilters) onFiltersChange({ query: '', category: '' });
-    retry();
-  }
-  // 新增成功後重新讀取器材清單。
-  // 若器材有立即上架，就清除目前的搜尋和分類，避免剛新增的項目被篩掉。
 
   return (
     <section className="equipment-directory" aria-labelledby="equipment-heading">
@@ -55,18 +39,6 @@ export default function EquipmentListPage({ filters, onFiltersChange, identity }
       </div>
       {/* 列表開頭說明可用的搜尋方式和租金顯示的意義。
         使用者可以先在這頁找器材，再進詳情頁查看內容。 */}
-
-      {canCreateEquipment && (
-        <details ref={createDisclosure} className="equipment-catalog-create">
-          <summary ref={createTrigger} className="primary">新增器材</summary>
-          <EquipmentCreateForm onCreated={refreshCatalog} onCancel={() => {
-            createDisclosure.current.open = false;
-            createTrigger.current.focus();
-          }} />
-        </details>
-      )}
-      {/* 新增入口使用可展開的區塊，表單沿用管理頁的元件。
-        建立完成時透過 refreshCatalog 更新列表，讓新上架的器材直接出現。 */}
 
       {items.length > 0 && (
         <div className="catalog-filters" role="search" aria-label="器材篩選">

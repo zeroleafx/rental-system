@@ -30,6 +30,7 @@ from app.services.rental_service import (
     return_booking,
 )
 
+from accounts import account_id
 from test_checkout_service import (
     engine,  # noqa: F401
     prepared,  # noqa: F401
@@ -405,7 +406,7 @@ def test_return_operator_identity_conflict(
     booking_id, _ = checked_out_booking
 
     identity = AuthenticatedUser(
-        external_user_id="different-external-id",
+        user_id=1,
         username="user-1",
         role=UserRole.ADMIN,
         is_active=True,
@@ -978,8 +979,7 @@ def test_return_operator_recorded(
 
         operator = db.scalar(
             select(User).where(
-                User.external_user_id
-                == "external-user-400"
+                User.id == account_id(400, UserRole.ADMIN)
             )
         )
 

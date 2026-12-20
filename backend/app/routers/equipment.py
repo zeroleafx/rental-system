@@ -1,6 +1,10 @@
 from base64 import b64decode
 from binascii import Error as Base64Error
+from io import BytesIO
+from threading import BoundedSemaphore
 from typing import Annotated
+
+from PIL import Image, ImageOps
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -38,25 +42,37 @@ class EquipmentListing(BaseModel):
     is_listed: bool = Field(strict=True)
 
 
+PHOTO_FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
+PHOTO_SLOTS = BoundedSemaphore(2)
+
+
 def decode_photo(encoded: str) -> tuple[bytes, str]:
     try:
         content = b64decode(encoded, validate=True)
-    except (ValueError, Base64Error):
-        content = b""
-    media_type = None
-    if content.startswith(b"\xff\xd8\xff"):
-        media_type = "image/jpeg"
-    elif content.startswith(b"\x89PNG\r\n\x1a\n"):
-        media_type = "image/png"
-    elif content.startswith(b"RIFF") and content[8:12] == b"WEBP":
-        media_type = "image/webp"
-    if not media_type or len(content) > MAX_PHOTO_BYTES:
+        if len(content) > MAX_PHOTO_BYTES:
+            raise ValueError
+        with PHOTO_SLOTS, Image.open(BytesIO(content), formats=list(PHOTO_FORMATS)) as image:
+            if image.width * image.height > 16_000_000 or getattr(image, "is_animated", False):
+                raise ValueError
+            format_name = image.format
+            image.load()
+            clean = ImageOps.exif_transpose(image)
+            if format_name == "JPEG" and clean.mode not in ("RGB", "L"):
+                clean = clean.convert("RGB")
+            if "transparency" in clean.info:
+                clean = clean.convert("RGBA")
+            clean.info.clear()
+            output = BytesIO()
+            clean.save(output, format=format_name)
+            if output.tell() > MAX_PHOTO_BYTES:
+                raise ValueError
+            return output.getvalue(), PHOTO_FORMATS[format_name]
+    except (ValueError, Base64Error, OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise HTTPException(422, {
             "error_code": "validation_error",
-            "message": "照片須為 JPEG、PNG 或 WebP，且不得超過 2 MB",
+            "message": "請使用有效的靜態 JPEG、PNG 或 WebP，限 1,600 萬畫素，處理前後皆須在 2 MB 內",
             "details": {},
-        })
-    return content, media_type
+        }) from exc
 
 
 class EquipmentCreate(BaseModel):

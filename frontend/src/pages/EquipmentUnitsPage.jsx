@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  UNIT_STATUSES, unitStatusLabel, listEquipmentUnits, getEquipmentUnit, listInspections,
+  UNIT_STATUSES, unitStatusLabel, unitStatusTone, listEquipmentUnits, getEquipmentUnit, listInspections,
   hasEquipmentPermission, statusChoices, mayRequestRelease, createEquipmentUnit, restockEquipment, restockBlocked,
   deleteEquipmentUnit, changeUnitStatus, createInspection, releaseEquipmentUnit, unitWriteBlocked, creationBlocked,
   equipmentUnitErrorMessage, formatTaipeiSeconds, retryInspection, canRetryInspection, inspectionRetryRequired,
 } from '../api/equipmentUnitsApi.js';
 import { requestJson } from '../api/apiClient.js';
+import EquipmentCreateForm from './EquipmentCreateForm.jsx';
 import { PAGE_SIZE } from '../api/myBookingsApi.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
 import './my-bookings.css';
@@ -175,8 +176,9 @@ function UnitList({ identity }) {
   return <>
     <div className="booking-heading"><h1>實體器材管理</h1>
       <div className="booking-heading-actions">
-        <a className="booking-secondary booking-back" href="#admin">← 管理概覽</a>
+        <a className="booking-secondary booking-back" href="#admin">← 回到管理概覽</a>
         <button className="booking-secondary" disabled={state.loading || busy} onClick={() => { refreshUnits(); refreshCatalog(); }}>重新整理</button>
+        {allowed && <a className="primary" href="#admin/units/new">新增器材</a>}
       </div>
     </div>
     <p className="booking-muted">每筆為一件實體器材。可供分配不代表任意時段均可出租，實際占用由租借紀錄決定。</p>
@@ -212,7 +214,9 @@ function UnitList({ identity }) {
               <h2>{model?.name ?? `器材型號 #${id}`}</h2>
               <div className="equipment-unit-actions">
                 <span>可供分配 <strong>{available}</strong>／{units.length} 台</span>
-                <span className="booking-status">{model ? (model.is_listed ? '已上架' : '已下架') : '上架狀態未取得'}</span>
+                <span className={`booking-status equipment-listing-status ${model ? (model.is_listed ? 'is-listed' : 'is-unlisted') : ''}`}>
+                  {model ? (model.is_listed ? '已上架' : '已下架') : '上架狀態未取得'}
+                </span>
               </div>
             </div>
           </div>
@@ -228,7 +232,7 @@ function UnitList({ identity }) {
               <thead><tr><th scope="col">資產編號</th><th scope="col">狀態</th><th scope="col">維護開始（台灣時間）</th><th scope="col">操作</th></tr></thead>
               <tbody>{shownUnits.map(row => <tr key={row.unit_id}>
                 <td>{row.asset_tag}</td>
-                <td><span className="booking-status">{unitStatusLabel(row.unit_status)}</span></td>
+                <td><span className={`booking-status status-${unitStatusTone(row.unit_status)}`}>{unitStatusLabel(row.unit_status)}</span></td>
                 <td>{row.unit_status === 'maintenance' ? formatTaipeiSeconds(row.maintenance_started_at) : '—'}</td>
                 <td><div className="equipment-unit-actions">
                   <a className="booking-link" href={`#admin/units/${row.unit_id}`}>詳情與檢查</a>
@@ -435,7 +439,8 @@ export function InspectionHistory({ detail: d }) {
     {state.history.map((row, index) => <article className="booking-item" key={row.inspection_id}>
       <h3>檢查 #{row.inspection_id} {params.offset === 0 && index === 0 && <span className="booking-status">最新</span>}</h3>
       <dl className="booking-facts">
-        <div><dt>檢查結果</dt><dd>{row.inspection_result === 'passed' ? '通過' : '未通過'}</dd></div>
+        <div><dt>檢查結果</dt><dd><span className={`booking-status status-${row.inspection_result === 'passed' ? 'positive' : 'negative'}`}>
+          {row.inspection_result === 'passed' ? '通過' : '未通過'}</span></dd></div>
         <div><dt>損壞程度</dt><dd>{row.damage_level}</dd></div>
         <div><dt>維護週期</dt><dd>{row.maintenance_cycle ?? '未提供'}</dd></div>
         <div><dt>檢查時間</dt><dd>{formatTaipeiTime(row.inspected_at)}</dd></div>
@@ -470,7 +475,7 @@ function UnitDetail({ unitId, identity }) {
         <dl className="booking-facts">
           <div><dt>實體器材 ID</dt><dd>{unit.unit_id}</dd></div>
           <div><dt>器材型號 ID</dt><dd>{unit.equipment_id}</dd></div>
-          <div><dt>目前狀態</dt><dd><span className="booking-status">{unitStatusLabel(unit.unit_status)}</span></dd></div>
+          <div><dt>目前狀態</dt><dd><span className={`booking-status status-${unitStatusTone(unit.unit_status)}`}>{unitStatusLabel(unit.unit_status)}</span></dd></div>
           <div><dt>維護週期</dt><dd>{unit.maintenance_cycle ?? '未提供'}</dd></div>
           <div><dt>本次維護開始（UTC+8）</dt><dd>{unit.maintenance_started_at === null && unit.unit_status !== 'maintenance' ? '目前無維護' : formatTaipeiSeconds(unit.maintenance_started_at)}</dd></div>
         </dl>
@@ -487,9 +492,24 @@ function UnitDetail({ unitId, identity }) {
   </>;
 }
 
+function CreateEquipment({ identity }) {
+  const allowed = hasEquipmentPermission(identity, 'manage_equipment');
+  return <>
+    <div className="booking-heading"><h1>新增器材</h1>
+      <div className="booking-heading-actions">
+        <a className="booking-secondary booking-back" href="#admin/units">← 返回實體器材管理</a>
+      </div>
+    </div>
+    <PermissionNotice identity={identity} allowed={allowed} />
+    {allowed && <EquipmentCreateForm onCancel={() => { window.location.hash = '#admin/units'; }} />}
+  </>;
+}
+
 export default function EquipmentUnitsPage({ unitId, identity = null }) {
   return <section className="my-bookings admin-bookings equipment-units" aria-label="實體器材管理">
     <p className="booking-muted">管理作業 · 所有時間以台灣時間（UTC+8）顯示</p>
-    {unitId === null ? <UnitList identity={identity} /> : <UnitDetail unitId={unitId} identity={identity} />}
+    {unitId === null ? <UnitList identity={identity} />
+      : unitId === 'new' ? <CreateEquipment identity={identity} />
+      : <UnitDetail unitId={unitId} identity={identity} />}
   </section>;
 }

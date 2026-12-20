@@ -13,9 +13,8 @@ export function Navigation({ view, access }) {
 export function ManagementEntries({ access }) {
   return <p className="admin-bookings-entry">
     {access.adminBookings && <a className="primary" href="#admin/bookings">進入租借管理</a>}
-    {access.units && <a className="primary" href="#admin/units">進入實體器材管理</a>}
+    {access.units && <a className="primary" href="#admin/units">{'\u9032\u5165\u5668\u6750\u7ba1\u7406'}</a>}
     {access.accounts && <a className="primary" href="#admin/accounts">帳號管理</a>}
-    {access.permissions && <a className="primary" href="#account/permissions">管理員權限</a>}
     {access.risks && <a className="primary" href="#admin/risks">進入風險管理</a>}
     {access.support && <a className="primary" href="#admin/support">客服對話</a>}
     {!access.adminBookings && !access.units && !access.permissions && !access.risks && !access.accounts && !access.support

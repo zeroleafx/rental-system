@@ -16,6 +16,17 @@ const rentalLabels = {
 };
 export const bookingStatusLabel = status => Object.hasOwn(bookingLabels, status) ? bookingLabels[status] : '未知狀態';
 export const rentalStatusLabel = status => Object.hasOwn(rentalLabels, status) ? rentalLabels[status] : '未知狀態';
+const bookingStatusTones = {
+  pending_payment: 'warning', payment_verifying: 'warning', confirmed: 'positive',
+  cancel_requested: 'warning', cancel_rejected: 'positive', refunding: 'warning',
+  canceled: 'neutral', expired: 'negative', completed: 'positive',
+};
+const rentalStatusTones = {
+  pending: 'warning', confirmed: 'positive', checked_out: 'positive',
+  returned: 'positive', canceled: 'negative',
+};
+export const bookingStatusTone = status => bookingStatusTones[status] ?? 'neutral';
+export const rentalStatusTone = status => rentalStatusTones[status] ?? 'neutral';
 
 export function parseBookingId(value) {
   const id = typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : value;

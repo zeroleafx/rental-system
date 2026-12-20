@@ -5,9 +5,9 @@ import {
 import { managementIdentity } from '../api/authApi.js';
 import { requestJson } from '../api/apiClient.js';
 import { formatTaipeiTime } from '../api/rentalApi.js';
-import { parseUnitId, listEquipmentUnits, unitStatusLabel, formatTaipeiSeconds } from '../api/equipmentUnitsApi.js';
+import { parseUnitId, listEquipmentUnits, unitStatusLabel, unitStatusTone, formatTaipeiSeconds } from '../api/equipmentUnitsApi.js';
 import {
-  ALERT_TYPES, ALERT_STATUSES, LEVELS, alertChoices, hasRiskPermission, listAlerts,
+  ALERT_TYPES, ALERT_STATUSES, alertStatusTone, LEVELS, alertChoices, hasRiskPermission, listAlerts,
   listPolicies, listMaintenanceRecords, getRiskAssessment, unitStage,
   updateAlert, scanAlerts, savePolicy, deletePolicy, addMaintenanceRecord, riskWriteBlocked, riskErrorMessage, maintenanceReferenceInput,
 } from '../api/risksApi.js';
@@ -113,7 +113,7 @@ function Severity({ value, assessment = false }) {
 }
 
 function UnitStatus({ value }) {
-  return <span className={`booking-status risk-unit-${value}`}>{unitStatusLabel(value)}</span>;
+  return <span className={`booking-status status-${unitStatusTone(value)}`}>{unitStatusLabel(value)}</span>;
 }
 
 // Unresolved totals for the whole system; selecting a card filters the list below.
@@ -212,7 +212,7 @@ function AlertsPanel({ session, unitId = null, tabs = null }) {
             <td>{row.rental_id === null ? '—' : `#${row.rental_id}`}</td>
             <td>{ALERT_TYPES[row.alert_type]}</td><td><Severity value={row.severity}/></td>
             <td>{row.message}<small>{time(row.created_at)}</small></td>
-            <td><span className={`booking-status risk-alert-${row.status}`}>{ALERT_STATUSES[row.status]}</span></td>
+            <td><span className={`booking-status status-${alertStatusTone(row.status)}`}>{ALERT_STATUSES[row.status]}</span></td>
             <td><div className="risk-actions">
               {unitId === null && row.unit_id !== null && row.status !== 'resolved' && ['damage', 'service_due'].includes(row.alert_type)
                 && <a className="booking-secondary risk-handle" href={`#admin/risks/units/${row.unit_id}`}>處理這台器材</a>}
@@ -636,7 +636,7 @@ function PoliciesPanel({ session }) {
 
 export default function RisksPage({ session, section, unitId, onRetry }) {
   if (!hasRiskPermission(session)) return <section className="my-bookings admin-bookings">
-    <div className="booking-heading"><h1>風險管理</h1><a className="booking-secondary booking-back" href="#admin">← 管理概覽</a></div>
+    <div className="booking-heading"><h1>風險管理</h1><a className="booking-secondary booking-back" href="#admin">← 回到管理概覽</a></div>
     <p role="status">{session?.status === 'loading' ? '正在確認登入權限…'
       : session?.status === 'anonymous' ? '請先登入管理帳號。'
         : session?.status === 'unavailable' ? '帳號驗證服務暫時無法使用。'

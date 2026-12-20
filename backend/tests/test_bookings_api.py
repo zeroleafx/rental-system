@@ -37,6 +37,8 @@ from app.models import (
 
 from app.services import availability_service
 
+from accounts import account_id, seed_accounts
+
 
 NOW = datetime(2030, 1, 1, 0, 0)
 
@@ -56,7 +58,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id=f"external-user-{number}",
+        user_id=account_id(number, role),
         username=f"customer-{number}",
         role=role,
         is_active=is_active,
@@ -88,6 +90,7 @@ def api(tmp_path, monkeypatch):
     )
 
     Base.metadata.create_all(engine)
+    seed_accounts(engine, "customer-{}")
 
     monkeypatch.setattr(
         availability_service,

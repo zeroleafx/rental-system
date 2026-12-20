@@ -44,9 +44,9 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 - 公開端點：器材目錄、器材詳情、可租查詢、健康檢查。
 - 私人端點使用 `get_current_user`；建立預約另限定角色 `Customer`。
 - 權限端點使用 `require_permission`：有效且啟用的 `Owner` 通過權限檢查，`Admin` 必須具備該端點指定的 permission，`Customer` 不通過管理權限。
-- 訂單「我的」端點依可信身分的 `external_user_id` 找到本地使用者，再限制僅能存取自己的訂單；不因 Owner 身分而跳過。
-- 預設兩服務架構保留 `UnavailableAuthProvider`（503）；選用三服務架構啟用 DjangoAuthProvider，透過私有 session API 驗證。無有效 cookie 回 401，服務無法驗證回 503。
-- Django 提供 /account/login/、/account/profile/、/account/rental-logout/；FastAPI 提供 GET /api/v1/auth/me。Cookie 寫入要求精確 Origin，Django 表單採 CSRF 保護。不以自行提供的 user_id、role、permissions 或前端自訂 header 作為身分證明。詳見 [帳號整合文件](../../account-service/INTEGRATION.md)。
+- 訂單「我的」端點使用已驗證 Session 對應的 SQLite user_id，只能存取自己的訂單。
+- FastAPI 使用 SQLite Session 驗證；無有效 Cookie 回 401，驗證服務無法使用時回 503。
+- React 提供帳號操作介面，FastAPI 提供 GET /api/v1/auth/me；Cookie 寫入要求精確 Origin，不接受客戶端自行提供的身分或權限。詳見 [系統整合文件](INTEGRATION.md)。
 
 ## 2. API 總覽
 
@@ -91,7 +91,7 @@ SQLite ID 上限超過 JavaScript Number 的安全整數範圍。若未來 ID �
 | POST | `/api/v1/equipment-units/{unit_id}/maintenance-records` | view_risks, manage_risks, view_products_inventory, update_equipment | 200 | RecordRead |
 | GET | `/api/v1/equipment-units/{unit_id}/risk-assessment` | view_risks | 200 | RiskAssessment |
 
-權限字串大小寫與拼字需完全一致。借出與歸還端點各自檢查指定權限，不在此額外假定必須同時具有 `view_rentals`。Django 私有身分 API 依主次權限規則回傳有效權限；FastAPI 不自行推導其他權限。
+FastAPI 依主次權限規則計算有效權限，並逐端點檢查。
 
 ## 3. 健康檢查與公開器材目錄
 
@@ -357,6 +357,7 @@ Body：`{"outcome": "success" | "failure"}`，不接受其他欄位。
 核准綠界付款的取消申請（`POST /api/v1/admin/bookings/{booking_id}/cancellation`，`approve`）會直接向綠界退刷：先把 Booking 與 Payment 標為 `refunding` 並提交，再呼叫綠界，避免連線等待時鎖住資料庫，也防止重複退款。退款成功後改為 canceled / refunded 並釋放器材；綠界明確拒絕時回到 cancel_requested / paid，回 409 `refund_failed`（message 帶綠界原因）；結果不明時維持 refunding，回 503 `refund_uncertain`，可再次核准重試（此時不能駁回）。
 
 4. `POST /api/v1/bookings/{booking_id}/payments/ecpay/abandon`（本人 Customer）：顧客放棄進行中的付款（例如關掉付款頁）。先向綠界查詢：已付款就直接確認；否則 Payment 改 failed、Booking 立即回到 pending_payment，可重新付款或取消。查詢失敗為 503 `payment_query_unavailable`，不會盲目釋放；沒有進行中的付款為 409 `payment_not_in_progress`。
+5. 背景排程依 `PAYMENT_SWEEP_INTERVAL_SECONDS`（預設 60 秒，0 為停用）處理顧客離開付款頁後留下的付款：超過付款期限且建立滿 10 分鐘時向綠界查詢，已付款就確認，否則 Payment 改 failed、訂單逾期並釋放器材。查詢失敗時保留訂單，下一輪再試。
 
 已放棄或已釋放的付款若之後仍在舊付款頁完成，會先記錄綠界交易編號（防止重送通知時重複退款），再自動向綠界退款；退款失敗時 Payment 標為 `refund_failed`，需人工處理。
 
@@ -618,7 +619,7 @@ details 可為 null 或物件；多數租借 service 錯誤使用 {}，器材目
 | frontend/src/pages/EquipmentListPage.jsx | 真實器材列表、前端搜尋／分類 | 保留 |
 | frontend/src/pages/EquipmentDetailPage.jsx | 真實詳情、照片、租金顯示、傳入 equipment_id | 保留 |
 | frontend/src/pages/EquipmentAvailability.jsx | 可租查詢、台灣時區、數量及預約建立 | 真實帳號及金流驗收 |
-| frontend/src/pages/CustomerHome.jsx | 首頁及租借流程、帳號入口 | 真實 Sheets 驗收 |
+- 首頁帳號入口連至 React 帳號頁面，由 SQLite 帳號服務處理。
 
 現有器材列表與詳情直接以 NT$ 顯示 daily_rate（未做比例轉換）。新金流介面仍需明確確認整數金額的幣別和單位，不可從既有 UI 標籤推論所有新交易介面的貨幣契約。前端使用 React 原生 fetch 與 hash 導覽，無需為本次文件引入額外套件。
 

@@ -10,6 +10,7 @@ from app.auth.schemas import AuthenticatedUser, UserRole
 from app.models import Alert, Booking, Payment, Rental, RentalEvent
 from app.services import availability_service, rental_service
 
+from accounts import account_id
 from test_bookings_api import (  # noqa: F401
     BASE_URL, api, assert_error, create_booking, make_identity,
 )
@@ -23,7 +24,7 @@ def mock_mode(monkeypatch):
 
 
 def staff(role=UserRole.ADMIN, permissions=("view_rentals", "cancel_rentals")):
-    return AuthenticatedUser(external_user_id="staff-1", username="staff", role=role,
+    return AuthenticatedUser(user_id=account_id(1, role), username="customer-1", role=role,
                              is_active=True, permissions=frozenset(permissions))
 
 

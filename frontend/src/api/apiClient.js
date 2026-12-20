@@ -10,14 +10,16 @@ export class ApiError extends Error {
 }
 
 const knownRejections = new Map([
-  [400, new Set(['incorrect_current_password'])],
+  [400, new Set(['incorrect_current_password', 'invalid_reset_token', 'invalid_reset_code'])],
   [401, new Set(['authentication_required', 'invalid_credentials'])],
   [403, new Set(['permission_denied', 'account_inactive'])],
   [404, new Set(['equipment_not_found', 'admin_not_found', 'account_not_found'])],
-  [409, new Set(['insufficient_inventory', 'user_identity_conflict', 'username_conflict',
+  [409, new Set(['insufficient_inventory', 'user_identity_conflict', 'username_conflict', 'email_conflict',
     'account_status_changed', 'account_target_changed', 'account_has_history'])],
-  [422, new Set(['validation_error', 'invalid_password_length', 'invalid_quantity', 'invalid_rental_period',
+  [413, new Set(['request_too_large'])],
+  [422, new Set(['validation_error', 'invalid_password_length', 'password_reuse', 'invalid_quantity', 'invalid_rental_period',
     'rental_start_in_past', 'rental_hour_required', 'timezone_required', 'booking_amount_too_large'])],
+  [429, new Set(['too_many_attempts'])],
   [503, new Set(['authentication_unavailable'])],
 ]);
 

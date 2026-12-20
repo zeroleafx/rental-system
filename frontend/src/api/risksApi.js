@@ -7,6 +7,8 @@ export const ALERT_TYPES = Object.freeze({
   overlap: '租借時段重疊', overdue: '逾期未還', damage: '器材損耗', service_due: '超過保養門檻',
 });
 export const ALERT_STATUSES = Object.freeze({ open: '待處理', investigating: '處理中', resolved: '已解決' });
+const alertStatusTones = { open: 'negative', investigating: 'warning', resolved: 'positive' };
+export const alertStatusTone = status => alertStatusTones[status] ?? 'neutral';
 export const LEVELS = Object.freeze({ low: '低', medium: '中', high: '高' });
 const transitions = { open: ['investigating', 'resolved'], investigating: ['resolved'], resolved: [] };
 export const alertChoices = status => Object.hasOwn(transitions, status) ? [...transitions[status]] : [];

@@ -33,6 +33,8 @@ from app.auth.provider import UnavailableAuthProvider
 from app.main import app
 from app.models import Equipment
 
+from accounts import account_id, seed_accounts
+
 
 BASE_URL = "/api/v1/equipment-units"
 
@@ -54,7 +56,7 @@ def make_identity(
 ):
 
     return AuthenticatedUser(
-        external_user_id="test-user-001",
+        user_id=account_id(1, role),
         username="test_user",
         role=role,
         is_active=True,
@@ -70,6 +72,7 @@ def client(tmp_path):
     engine = make_engine(url)
 
     Base.metadata.create_all(engine)
+    seed_accounts(engine, "test_user")
 
     with Session(engine) as db:
 
@@ -759,10 +762,7 @@ def test_create_inspection_api_success(client):
             unit_id,
         )
 
-        assert inspector.external_user_id == (
-            "test-user-001"
-        )
-
+        assert inspector.id == account_id(1, UserRole.ADMIN)
         assert inspector.username == "test_user"
 
         assert inspection.maintenance_cycle == 1
@@ -3071,7 +3071,7 @@ def test_stale_browser_actor_cannot_create_inspection_under_new_account(client):
     response = client.post(inspection_url(unit_id), json=inspection_payload(), headers={
         "Idempotency-Key": str(uuid4()),
         "X-Inspection-Cycle": "1",
-        "X-Inspection-Actor": "%5B%22django%22%2C%22different-user%22%5D",
+        "X-Inspection-Actor": "%5B%22local%22%2C%22different-user%22%5D",
     })
     assert response.status_code == 409
     assert response.json()["error_code"] == "inspection_actor_mismatch"

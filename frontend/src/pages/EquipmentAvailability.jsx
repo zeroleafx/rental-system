@@ -188,7 +188,7 @@ export default function EquipmentAvailability({ equipmentId }) {
       </form>
 
       {result && (
-        <p className="rental-stock" role="status">
+        <p className={`rental-stock ${maxQuantity ? 'status-positive' : 'status-negative'}`} role="status">
           {maxQuantity ? `所選時段可借 ${result.available_quantity} 台` : '所選時段已無可借器材，請調整取件或歸還時間。'}
         </p>
       )}

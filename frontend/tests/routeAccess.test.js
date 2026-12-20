@@ -8,7 +8,7 @@ import { routeAccess, requiredAccess } from '../src/api/routeAccess.js';
 const session = (role, permissions = [], mode = 'local') => ({ status: 'authenticated', mode, role, permissions, username: 'demo' });
 const options = ['overview', 'adminBookings', 'units', 'risks', 'permissions', 'accounts'];
 test('all management routes require their corresponding grants', () => {
-  for (const mode of ['local', 'django']) {
+  for (const mode of ['local']) {
     for (const status of ['anonymous', 'loading', 'inactive', 'unavailable']) {
       const access = routeAccess({ mode, status, role: 'Owner', permissions: [] });
       for (const key of [...options, 'bookings']) assert.equal(access[key], false);
@@ -19,16 +19,17 @@ test('all management routes require their corresponding grants', () => {
     const admin = routeAccess(session('Admin', [], mode));
     assert.equal(admin.overview, true);
     assert.equal(admin.bookings, false);
-    for (const key of options.slice(1)) assert.equal(admin[key], key === 'accounts' && mode === 'local');
-    for (const [grant, key] of [['view_rentals','adminBookings'],['view_products_inventory','units'],['view_risks','risks']]) {
+    for (const key of options.slice(1)) assert.equal(admin[key], false);
+    for (const [grant, key] of [['view_users','accounts'],['view_rentals','adminBookings'],['view_products_inventory','units'],['view_risks','risks']]) {
       const limited = routeAccess(session('Admin', [grant], mode));
-      for (const other of options.slice(1)) assert.equal(limited[other], other === key || (other === 'accounts' && mode === 'local'));
+      for (const other of options.slice(1)) assert.equal(limited[other], other === key);
     }
     const owner = routeAccess(session('Owner', [], mode));
     assert.equal(owner.bookings, false);
+    assert.deepEqual([customer.owner, admin.owner, owner.owner], [false, false, true]);
     for (const key of options) assert.equal(owner[key], !['permissions', 'accounts'].includes(key) || mode === 'local');
-    const orphan = routeAccess(session('Admin', ['checkout_rentals','update_equipment','manage_risks'], mode));
-    for (const key of options.slice(1)) assert.equal(orphan[key], key === 'accounts' && mode === 'local');
+    const orphan = routeAccess(session('Admin', ['checkout_rentals','update_equipment','manage_risks','force_logout'], mode));
+    for (const key of options.slice(1)) assert.equal(orphan[key], false);
   }
   for (const [hash,key] of [
     ['#admin','overview'],['#admin/bookings','adminBookings'],['#admin/bookings/1','adminBookings'],
@@ -60,10 +61,15 @@ test('rendered navigation, management links, and denial messages match verified 
     const entries = render(ManagementEntries,{access:admin});
     assert.match(entries,/href="#admin\/bookings"/);
     assert.doesNotMatch(entries, /#admin\/units|#admin\/risks|#account\/permissions/);
-    assert.ok(render(ManagementEntries,{access:routeAccess(session('Admin'))}).includes('href="#admin/accounts"'));
-    assert.match(render(ManagementEntries,{access:routeAccess(session('Admin', [], 'django'))}),/尚未獲授權/);
-    for (const href of ['#admin/bookings','#admin/units','#admin/risks','#admin/accounts','#account/permissions'])
+    assert.ok(render(ManagementEntries,{access:routeAccess(session('Admin', ['view_users']))}).includes('href="#admin/accounts"'));
+    assert.match(render(ManagementEntries,{access:routeAccess(session('Admin'))}),/尚未獲授權/);
+    for (const href of ['#admin/bookings','#admin/units','#admin/risks','#admin/accounts'])
       assert.ok(render(ManagementEntries,{access:routeAccess(session('Owner'))}).includes(href));
+    const { default: AdminAccountsPage } = await vite.ssrLoadModule('/src/pages/AdminAccountsPage.jsx');
+    const accounts = (role, initialRole) => render(AdminAccountsPage, { identity: { role, permissions: ['view_users'] }, initialRole });
+    assert.match(accounts('Owner', 'Admin'), /aria-pressed="true">管理員</);
+    assert.match(accounts('Owner'), /aria-pressed="true">全部</);
+    assert.doesNotMatch(accounts('Admin'), /帳號分類/);
     for (const [todayTask, route, label] of [
       ['pickup', 'today-pickups', '今日待取件'], ['return', 'today-returns', '今日待歸還'],
     ]) {

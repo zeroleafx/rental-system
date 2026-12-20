@@ -6,6 +6,8 @@
 .admin-booking-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
 .admin-booking-table th, .admin-booking-table td { padding: 13px 12px; border-bottom: 1px solid #e0e5dc; vertical-align: top; overflow-wrap: anywhere; }
 .admin-booking-table th { background: #edf0e7; white-space: nowrap; }
+.account-status.is-active { background: #e4f3e8; color: #21643a; }
+.account-status.is-inactive { background: #fde8e7; color: #9b302c; }
 .admin-booking-table td:first-child { min-width: 150px; max-width: 260px; }
 .admin-booking-table td:last-child { white-space: nowrap; }
 .admin-events { padding-left: 23px; }
@@ -16,3 +18,19 @@
 .booking-review { border-color: #b07624; }
 .booking-review-options { border: 0; padding: 0; margin: 8px 0; }
 .booking-review-options legend { padding: 0; }
+
+.account-categories { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.account-categories button { min-height: 42px; padding: 9px 18px; border: 1px solid #b8c4b7; border-radius: 7px; background: #fff; color: #254e3d; font-size: 14px; font-weight: 600; }
+.account-categories button[aria-pressed="true"] { border-color: #254e3d; background: #254e3d; color: #fff; }
+.account-permission-toggle { padding: 0; border: 0; background: none; color: #254e3d; font-size: inherit; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.account-permission-toggle::after { content: " ▾"; }
+.account-permission-toggle[aria-expanded="true"]::after { content: " ▴"; }
+.permission-editor { display: grid; gap: 14px; white-space: normal; }
+.permission-editor fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.permission-editor legend { margin-bottom: 12px; padding: 0; font-weight: 600; }
+.permission-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+.permission-group { display: grid; align-content: start; gap: 10px; padding: 14px; border: 1px solid #e0e5dc; border-radius: 8px; }
+.permission-group label { display: flex; align-items: center; gap: 10px; }
+.permission-group label:first-child { font-weight: 600; }
+.permission-group input { flex-shrink: 0; width: 18px; height: 18px; accent-color: #254e3d; }
+.permission-child { margin-inline-start: 22px; }

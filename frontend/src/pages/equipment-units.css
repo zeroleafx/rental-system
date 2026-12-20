@@ -6,6 +6,8 @@
 .equipment-units .unit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 0 14px; }
 .equipment-units .unit-form { margin-top: 14px; }
 .equipment-units .unit-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+.equipment-listing-status.is-listed { background: #e4f3e8; color: #21643a; }
+.equipment-listing-status.is-unlisted { background: #fde8e7; color: #9b302c; }
 .admin-bookings-entry { display: flex; flex-wrap: wrap; gap: 12px; }
 
 .equipment-unit-group > summary {
