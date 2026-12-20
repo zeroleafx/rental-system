@@ -86,7 +86,16 @@ export function usernameError(username) {
   return length < 3 || length > 100 ? '帳號須為 3～100 個字元。' : '';
 }
 
-export const emailError = email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? '' : '請輸入有效的 Email。';
+export function emailError(email) {
+  const address = email.trim().toLowerCase();
+  const [name, domain, extra] = address.split('@');
+  const labels = domain?.split('.') ?? [];
+  const validName = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}$/.test(name)
+    && !name.startsWith('.') && !name.endsWith('.') && !name.includes('..');
+  const validDomain = labels.length >= 2 && !/^[0-9]+$/.test(labels.at(-1))
+    && labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+  return address.length <= 254 && extra === undefined && validName && validDomain ? '' : '請輸入有效的 Email。';
+}
 
 export function registrationErrors(username, email, password) {
   const length = Array.from(password).length;

@@ -797,3 +797,47 @@ def test_photo_decoder_rejects_header_only_and_strips_trailing_data():
     clean, media_type = decode_photo(b64encode(picture.getvalue() + b"extra-data").decode())
     assert media_type == "image/png"
     assert b"extra-data" not in clean
+
+
+@pytest.mark.security
+@pytest.mark.parametrize("address", ["a@b", "a@invalid domain.com", "a@.com", "a..b@example.com",
+                                     "a@-example.com", "a@@example.com", "a@example..org"])
+def test_new_email_validation(setup, address):
+    client, _ = setup
+    for path in ("/check-email", "/register"):
+        assert post(client, path, {**CREDENTIALS, "email": address}).status_code == 422
+
+
+@pytest.mark.security
+def test_login_limit_is_scoped_to_source_not_email(setup, monkeypatch):
+    from app.auth import attempts
+    client, _ = setup
+    monkeypatch.setenv("RENTAL_PROXY_HOST", "frontend")
+    monkeypatch.setattr(attempts, "_proxy_addresses", lambda *_: {"testclient"})
+    first = {**HEADERS, "X-Rental-Client-IP": "192.0.2.1"}
+    second = {**HEADERS, "X-Rental-Client-IP": "192.0.2.2"}
+    assert post(client, "/register", CREDENTIALS).status_code == 201
+    for _ in range(10):
+        app.state.attempts.check("login", "192.0.2.1", 10)
+    assert post(client, "/login", CREDENTIALS, first).status_code == 429
+    assert post(client, "/login", CREDENTIALS, second).status_code == 200
+    monkeypatch.setattr(attempts, "_proxy_addresses", lambda *_: set())
+    for _ in range(10):
+        app.state.attempts.check("login", "testclient", 10)
+    assert post(client, "/login", CREDENTIALS, second).status_code == 429
+
+
+@pytest.mark.security
+def test_request_limits_before_parsing_and_with_streaming(setup):
+    from app.request_limits import DEFAULT_LIMIT, PHOTO_LIMIT
+    client, _ = setup
+    headers = {**HEADERS, "Content-Type": "application/json"}
+    path = AUTH + "/login"
+    assert client.post(path, content=b" " * DEFAULT_LIMIT, headers=headers).status_code == 422
+    response = client.post(path, content=b" " * (DEFAULT_LIMIT + 1), headers=headers)
+    assert response.status_code == 413
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["error_code"] == "request_too_large"
+    stream = iter([b" " * DEFAULT_LIMIT, b"x"])
+    assert client.post(path, content=stream, headers=headers).status_code == 413
+    assert client.post("/api/v1/equipment", content=b" " * (PHOTO_LIMIT + 1), headers=headers).status_code == 413

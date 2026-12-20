@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getSessionStatus, managementIdentity } from '../src/api/authApi.js';
+import { emailError, getSessionStatus, managementIdentity } from '../src/api/authApi.js';
 
 import { hasRentalPermission } from '../src/api/adminBookingsApi.js';
 import { hasEquipmentPermission } from '../src/api/equipmentUnitsApi.js';
@@ -72,5 +72,12 @@ test('missing, rejected, inactive and customer sessions cannot activate manageme
     assert.equal(active, null);
     assert.equal(hasRentalPermission(active, 'checkout_rentals'), false);
     assert.equal(hasEquipmentPermission(active, 'update_equipment'), false);
+  }
+});
+
+test('registration validates email structure before checking availability', () => {
+  assert.equal(emailError(' User+tag@Camera.Example.com '), '');
+  for (const value of ['a@b', 'a@bad domain.com', 'a..b@example.com', 'a@-test.com', 'a@@example.com']) {
+    assert.ok(emailError(value));
   }
 });

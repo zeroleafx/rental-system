@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app import security_audit
+from app.request_limits import RequestSizeLimit
 from app.auth.attempts import AttemptLimits
 
 from fastapi import FastAPI
@@ -94,6 +95,9 @@ app = FastAPI(
     title="Order and Inventory Anomaly Detection",
     lifespan=lifespan,
 )
+
+
+app.add_middleware(RequestSizeLimit)
 
 
 @app.middleware("http")

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import require_permission, require_roles
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
-from app.auth.attempts import attempt_limits
+from app.auth.attempts import attempt_limits, source_ip
 from app.services import support_service
 from app.services.rental_service import BookingServiceError
 
@@ -108,7 +108,7 @@ admin_router = APIRouter(prefix="/api/v1/admin/support", tags=["support"], route
 
 @router.post("/bot", response_model=BotAnswer, summary="詢問客服機器人（公開）")
 def ask_bot(payload: BotQuestion, request: Request):
-    attempt_limits(request).check("support_bot", request.client.host if request.client else "local", 30)
+    attempt_limits(request).check("support_bot", source_ip(request), 30)
     return support_service.answer(payload.message)
 
 

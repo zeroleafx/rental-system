@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import delete, select
 
 from app.auth import local
+from app.auth.email_address import normalize_email
 from app.database import SessionLocal
 from app.models import AuthSession, Booking, Payment, Role, User
 from app.services.payment_confirmation_service import confirm_booking_payment
@@ -19,9 +20,7 @@ from app.services.transaction_service import begin_write_transaction
 def create_account(username: str, email: str, password: str, role_name: str) -> int:
     if not re.fullmatch(r"[A-Za-z0-9_.-]{3,100}", username):
         raise ValueError("使用者名稱須為 3～100 個英數字或 ._-")
-    email = email.strip().casefold()
-    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(email) > 254:
-        raise ValueError("請輸入有效的 Email")
+    email = normalize_email(email)
     if not 8 <= len(password) <= 16:
         raise ValueError("密碼須為 8～16 字元")
     encoded = local.hash_password(password)

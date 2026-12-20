@@ -1,5 +1,9 @@
-"""Short per-account request windows for the single-process development server."""
+"""Short per-source and per-account request windows for the single-process development server."""
+import os
+import socket
 from collections import OrderedDict
+from functools import lru_cache
+from ipaddress import ip_address
 from threading import Lock
 from time import monotonic
 
@@ -31,3 +35,24 @@ _standalone_limits = AttemptLimits()
 
 def attempt_limits(request: Request):
     return getattr(request.app.state, "attempts", _standalone_limits)
+
+
+
+@lru_cache(maxsize=2)
+def _proxy_addresses(host, time_bucket):
+    try:
+        return {item[4][0] for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except OSError:
+        return set()
+
+
+def source_ip(request: Request) -> str:
+    peer = request.client.host if request.client else "local"
+    proxy = os.getenv("RENTAL_PROXY_HOST")
+    forwarded = request.headers.get("x-rental-client-ip")
+    if proxy and forwarded and peer in _proxy_addresses(proxy, int(monotonic() // 30)):
+        try:
+            return str(ip_address(forwarded))
+        except ValueError:
+            pass
+    return peer

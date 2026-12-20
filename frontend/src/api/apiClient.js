@@ -16,6 +16,7 @@ const knownRejections = new Map([
   [404, new Set(['equipment_not_found', 'admin_not_found', 'account_not_found'])],
   [409, new Set(['insufficient_inventory', 'user_identity_conflict', 'username_conflict', 'email_conflict',
     'account_status_changed', 'account_target_changed', 'account_has_history'])],
+  [413, new Set(['request_too_large'])],
   [422, new Set(['validation_error', 'invalid_password_length', 'password_reuse', 'invalid_quantity', 'invalid_rental_period',
     'rental_start_in_past', 'rental_hour_required', 'timezone_required', 'booking_amount_too_large'])],
   [429, new Set(['too_many_attempts'])],

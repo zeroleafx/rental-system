@@ -17,6 +17,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
+      RENTAL_PROXY_HOST: frontend
       SECURITY_AUDIT_FILE: /data/security.log
       DATABASE_URL: sqlite:////data/orders.db
       WATCHFILES_FORCE_POLLING: "true"

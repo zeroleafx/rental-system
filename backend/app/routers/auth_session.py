@@ -15,7 +15,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth import local, reset_mailbox
-from app.auth.attempts import attempt_limits
+from app.auth.email_address import normalize_email
+from app.auth.attempts import attempt_limits, source_ip
 from app.auth.dependencies import auth_error, get_current_user
 from app.auth.schemas import AuthenticatedUser, UserRole
 from app.database import get_db
@@ -123,10 +124,10 @@ class EmailCheck(BaseModel):
 
 
 def validated_email(value: str) -> str:
-    email = value.strip().casefold()
-    if "@" not in email or len(email) > 254:
-        raise auth_error(422, "validation_error", "請輸入有效的 Email")
-    return email
+    try:
+        return normalize_email(value)
+    except ValueError as exc:
+        raise auth_error(422, "validation_error", "請輸入有效的 Email") from exc
 
 
 def email_taken(db: Session, email: str) -> bool:
@@ -135,7 +136,7 @@ def email_taken(db: Session, email: str) -> bool:
 
 @router.post("/check-email", dependencies=[Depends(require_local_write)])
 def check_email(request: Request, data: EmailCheck, db: Session = Depends(get_db)):
-    attempt_limits(request).check("check_email", request.client.host if request.client else "local", 30)
+    attempt_limits(request).check("check_email", source_ip(request), 30)
     # Display names may repeat, so only the email has to be unique.
     return {"available": not email_taken(db, validated_email(data.email))}
 
@@ -143,7 +144,7 @@ def check_email(request: Request, data: EmailCheck, db: Session = Depends(get_db
 @router.post("/register", response_model=AccountRead, status_code=201,
              dependencies=[Depends(require_local_write)])
 def register(request: Request, data: Registration, db: Session = Depends(get_db)):
-    attempt_limits(request).check("register", request.client.host if request.client else "local", 8)
+    attempt_limits(request).check("register", source_ip(request), 8)
     username = validated_username(data.username)
     email = validated_email(data.email)
     if not 8 <= len(data.password) <= 16:
@@ -172,7 +173,7 @@ def register(request: Request, data: Registration, db: Session = Depends(get_db)
 @router.post("/login", response_model=AccountRead)
 def login(data: Credentials, request: Request, response: Response,
           origin: str = Depends(require_local_write), db: Session = Depends(get_db)):
-    attempt_limits(request).check("login", data.email, 10)
+    attempt_limits(request).check("login", source_ip(request), 10)
     row = db.execute(select(User, Role.name).join(Role, Role.id == User.role_id)
                      .where(func.lower(User.email) == data.email.strip().casefold())).one_or_none()
     user, role_name = row if row else (None, None)

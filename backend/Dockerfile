@@ -11,4 +11,4 @@ RUN groupadd --gid 10001 rental && useradd --uid 10001 --gid rental --no-create-
 USER rental
 ENV PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8000
-CMD ["sh", "-c", "umask 077 && alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+CMD ["sh", "-c", "umask 077 && alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-proxy-headers --reload"]

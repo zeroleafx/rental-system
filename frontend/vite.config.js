@@ -13,7 +13,17 @@ export default defineConfig({
     strictPort: true,
     watch: { usePolling: true },
     proxy: {
-      '/api': { target: 'http://backend:8000', changeOrigin: true },
+      '/api': {
+        target: 'http://backend:8000',
+        changeOrigin: true,
+        configure(proxy) {
+          proxy.on('proxyReq', (outgoing, incoming) => {
+            outgoing.removeHeader('X-Rental-Client-IP');
+            const address = incoming.socket.remoteAddress;
+            if (address) outgoing.setHeader('X-Rental-Client-IP', address);
+          });
+        },
+      },
     },
   },
 });
