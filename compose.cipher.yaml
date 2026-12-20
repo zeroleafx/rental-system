@@ -1,26 +1,2 @@
-# Optional local overlay. Compose replaces mounts by container target.
-services:
-  sqlite-init:
-    image: ${COMPOSE_PROJECT_NAME}-cipher-init:local
-    build:
-      args:
-        SQLITE_ENCRYPTION: "true"
-    environment:
-      SQLITE_ENCRYPTION: "true"
-    volumes:
-      - sqlite_data:/source:ro
-      - sqlite_encrypted:/data
-      - sqlite_keys:/keys
-  backend:
-    image: ${COMPOSE_PROJECT_NAME}-cipher-backend:local
-    build:
-      args:
-        SQLITE_ENCRYPTION: "true"
-    environment:
-      SQLITE_ENCRYPTION: "true"
-    volumes:
-      - sqlite_encrypted:/data
-      - sqlite_keys:/keys:ro
-volumes:
-  sqlite_encrypted:
-  sqlite_keys:
+# Compatibility for existing COMPOSE_FILE settings. Encryption is now in compose.yaml.
+services: {}
