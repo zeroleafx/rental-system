@@ -31,6 +31,7 @@ services:
       # Optional public URL (e.g. a tunnel) so ECPay can POST the server notification.
       RENTAL_PUBLIC_BASE_URL: "${RENTAL_PUBLIC_BASE_URL:-}"
       RISK_SCAN_INTERVAL_SECONDS: "${RISK_SCAN_INTERVAL_SECONDS:-300}"
+      PAYMENT_SWEEP_INTERVAL_SECONDS: "${PAYMENT_SWEEP_INTERVAL_SECONDS:-60}"
     volumes:
       - ./backend/app:/app/app:ro
       - ./backend/alembic.ini:/app/alembic.ini:ro

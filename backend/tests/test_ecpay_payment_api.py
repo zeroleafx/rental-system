@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.schemas import UserRole
 from app.models import Booking, EquipmentUnit, Payment, Rental
-from app.services import availability_service, ecpay
+from app.services import availability_service, ecpay, ecpay_payment_service
 
 from test_bookings_api import (  # noqa: F401
     BASE_URL, NOW, api, assert_error, create_booking, make_identity,
@@ -468,3 +468,64 @@ def test_late_payment_refund_failure_needs_review(api, monkeypatch):
 
     assert notify(client, result_params(fields)).text == "1|OK"
     assert state(engine, booking["booking_id"]) == ("pending_payment", [("refund_failed", "2412131234567890")])
+
+
+def sweep(engine, monkeypatch, minutes):
+    monkeypatch.setattr(availability_service, "utc_now", lambda: NOW + timedelta(minutes=minutes))
+    with Session(engine) as db:
+        return ecpay_payment_service.release_stale_checkouts(db)
+
+
+def test_sweep_frees_unpaid_checkouts_after_the_deadline(api, monkeypatch):
+    client, provider, engine = api
+    booking = create_booking(client, quantity=3)
+    fields = start(client, booking["booking_id"]).json()["fields"]
+    calls = fake_query(monkeypatch, status="0")
+
+    # Still within the deadline: the customer may be typing a card number.
+    assert sweep(engine, monkeypatch, 14) == {"paid": 0, "released": 0}
+    assert calls == []
+    assert sweep(engine, monkeypatch, 16) == {"paid": 0, "released": 1}
+    assert calls == [fields["MerchantTradeNo"]]
+    assert state(engine, booking["booking_id"]) == ("pending_payment", [("failed", None)])
+    assert client.get(f"{BASE_URL}/{booking['booking_id']}").json()["status"] == "expired"
+
+    # Every unit can be booked again, and a second run has nothing to do.
+    provider.identity = make_identity(number=2)
+    create_booking(client, quantity=3)
+    assert sweep(engine, monkeypatch, 17) == {"paid": 0, "released": 0}
+
+
+def test_sweep_gives_a_late_checkout_ten_minutes(api, monkeypatch):
+    client, _, engine = api
+    booking = create_booking(client)
+    monkeypatch.setattr(availability_service, "utc_now", lambda: NOW + timedelta(minutes=14))
+    assert start(client, booking["booking_id"]).status_code == 200
+    fake_query(monkeypatch, status="0")
+    assert sweep(engine, monkeypatch, 23)["released"] == 0
+    assert sweep(engine, monkeypatch, 24)["released"] == 1
+
+
+def test_sweep_confirms_a_payment_that_went_through(api, monkeypatch):
+    client, _, engine = api
+    booking, fields = started(client)
+    fake_query(monkeypatch, status="1", amount=fields["TotalAmount"])
+    assert sweep(engine, monkeypatch, 16) == {"paid": 1, "released": 0}
+    assert state(engine, booking["booking_id"]) == ("confirmed", [("paid", "Q1234567890")])
+
+
+def test_sweep_keeps_the_booking_when_ecpay_cannot_answer(api, monkeypatch):
+    client, _, engine = api
+    booking, _ = started(client)
+    fake_query(monkeypatch, status="0", **{"raise": ecpay.ECPayQueryError("down")})
+    assert sweep(engine, monkeypatch, 16) == {"paid": 0, "released": 0}
+    assert state(engine, booking["booking_id"]) == ("payment_verifying", [("pending", None)])
+
+
+def test_sweep_does_nothing_when_ecpay_is_off(api, monkeypatch):
+    client, _, engine = api
+    started(client)
+    calls = fake_query(monkeypatch, status="0")
+    monkeypatch.setenv("RENTAL_PAYMENT_MODE", "mock")
+    assert sweep(engine, monkeypatch, 16) == {"paid": 0, "released": 0}
+    assert calls == []

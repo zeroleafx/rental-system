@@ -132,7 +132,7 @@ def set_account_status(data: AccountStatusChange, user_id: AccountId, request: R
 
 
 @router.delete("/{user_id}", status_code=204,
-               dependencies=[Depends(require_local_write), Depends(require_permission("view_users"))])
+               dependencies=[Depends(require_local_write), Depends(require_roles(UserRole.OWNER))])
 def delete_account(data: AccountDeletion, user_id: AccountId, request: Request, db: Database):
     user, _ = writable_account(db, request, user_id)
     if user.username != data.expected_username:

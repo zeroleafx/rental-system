@@ -19,6 +19,7 @@ export default function AdminAccountsPage({ identity, initialRole = '' }) {
   const mounted = useRef(false);
   const owner = identity.role === 'Owner';
   const canEdit = owner || identity.permissions.includes('toggle_user_active');
+  const canForceLogout = owner || identity.permissions.includes('force_logout');
 
   useEffect(() => {
     mounted.current = true;
@@ -125,7 +126,8 @@ export default function AdminAccountsPage({ identity, initialRole = '' }) {
         <thead><tr><th scope="col">使用者名稱</th><th scope="col">Email</th><th scope="col">角色</th><th scope="col">狀態</th>
           <th scope="col">操作</th></tr></thead>
         <tbody>{page.items.map(account => {
-          const writable = account.role === 'Customer' || (owner && account.role === 'Admin');
+          const writable = owner ? account.role !== 'Owner'
+            : account.role === 'Customer' && (canEdit || (canForceLogout && account.is_active));
           return <React.Fragment key={account.user_id}>
             <tr>
               <td>{owner && account.role === 'Admin'
@@ -147,12 +149,12 @@ export default function AdminAccountsPage({ identity, initialRole = '' }) {
                     <option value={account.role}>{accountRoles[account.role]}</option>
                     <option value={account.role === 'Admin' ? 'Customer' : 'Admin'}>{accountRoles[account.role === 'Admin' ? 'Customer' : 'Admin']}</option>
                   </select>}
-                  {(owner || identity.permissions.includes('force_logout')) && account.is_active && <button className="booking-secondary" type="button" disabled={busy}
+                  {canForceLogout && account.is_active && <button className="booking-secondary" type="button" disabled={busy}
                     onClick={() => ask({ account, action: 'force-logout' })}>強制登出</button>}
-                  <button className="booking-danger" type="button" disabled={busy}
+                  {owner && <button className="booking-danger" type="button" disabled={busy}
                     onClick={() => ask({ account, action: 'delete' })}>
                     刪除
-                  </button>
+                  </button>}
                 </div> : '—'}
               </td>
             </tr>

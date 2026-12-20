@@ -357,6 +357,7 @@ Body：`{"outcome": "success" | "failure"}`，不接受其他欄位。
 核准綠界付款的取消申請（`POST /api/v1/admin/bookings/{booking_id}/cancellation`，`approve`）會直接向綠界退刷：先把 Booking 與 Payment 標為 `refunding` 並提交，再呼叫綠界，避免連線等待時鎖住資料庫，也防止重複退款。退款成功後改為 canceled / refunded 並釋放器材；綠界明確拒絕時回到 cancel_requested / paid，回 409 `refund_failed`（message 帶綠界原因）；結果不明時維持 refunding，回 503 `refund_uncertain`，可再次核准重試（此時不能駁回）。
 
 4. `POST /api/v1/bookings/{booking_id}/payments/ecpay/abandon`（本人 Customer）：顧客放棄進行中的付款（例如關掉付款頁）。先向綠界查詢：已付款就直接確認；否則 Payment 改 failed、Booking 立即回到 pending_payment，可重新付款或取消。查詢失敗為 503 `payment_query_unavailable`，不會盲目釋放；沒有進行中的付款為 409 `payment_not_in_progress`。
+5. 背景排程依 `PAYMENT_SWEEP_INTERVAL_SECONDS`（預設 60 秒，0 為停用）處理顧客離開付款頁後留下的付款：超過付款期限且建立滿 10 分鐘時向綠界查詢，已付款就確認，否則 Payment 改 failed、訂單逾期並釋放器材。查詢失敗時保留訂單，下一輪再試。
 
 已放棄或已釋放的付款若之後仍在舊付款頁完成，會先記錄綠界交易編號（防止重送通知時重複退款），再自動向綠界退款；退款失敗時 Payment 標為 `refund_failed`，需人工處理。
 

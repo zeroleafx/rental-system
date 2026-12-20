@@ -12,7 +12,10 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.database import SessionLocal, engine
-from app.services.risk_scheduler import RiskScanScheduler, configured_interval
+from app.services.ecpay_payment_service import release_stale_checkouts
+from app.services.risk_scheduler import (
+    DEFAULT_PAYMENT_INTERVAL_SECONDS, PAYMENT_INTERVAL_ENV, RiskScanScheduler, configured_interval,
+)
 
 from app.routers import (
     admin_accounts,
@@ -60,9 +63,14 @@ async def lifespan(app):
         await asyncio.to_thread(check_sqlite_integrity)
         integrity_task = asyncio.create_task(daily_integrity_check())
 
-    scheduler = RiskScanScheduler(SessionLocal, configured_interval())
+    schedulers = [
+        RiskScanScheduler(SessionLocal, configured_interval()),
+        RiskScanScheduler(SessionLocal, configured_interval(PAYMENT_INTERVAL_ENV, DEFAULT_PAYMENT_INTERVAL_SECONDS),
+                          scan=release_stale_checkouts, name="payment sweep"),
+    ]
     audit_handler = security_audit.open_audit_log()
-    scheduler.start()
+    for scheduler in schedulers:
+        scheduler.start()
 
     try:
         with TemporaryDirectory(prefix="rental-reset-") as directory:
@@ -77,7 +85,8 @@ async def lifespan(app):
         if audit_handler:
             security_audit.logger.removeHandler(audit_handler)
             audit_handler.close()
-        scheduler.stop()
+        for scheduler in schedulers:
+            scheduler.stop()
         engine.dispose()
 
 

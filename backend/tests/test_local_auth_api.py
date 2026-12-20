@@ -637,17 +637,20 @@ def test_admin_needs_view_users_to_delete_customers_and_history_is_preserved(set
     assert remove(operator, 12).status_code == 403
     assert client.get(endpoint).status_code == 403
     with Session(engine) as db:
-        db.add(AdminPermission(user_id=11, permission_key="view_users"))
+        db.add_all(AdminPermission(user_id=11, permission_key=key)
+                   for key in ("view_users", "toggle_user_active", "force_logout"))
         db.commit()
     assert {row["role"] for row in client.get(endpoint).json()["items"]} == {"Customer"}
+    # Permanent deletion is the Owner's alone, whatever an admin was granted.
+    assert remove(operator, 12).json()["error_code"] == "permission_denied"
     assert remove(owner, 12, headers={}).status_code == 403
     assert remove(owner, 10).status_code == 403
     assert remove(owner, 12, expected_username="a_previous_account").json()["error_code"] == "account_target_changed"
-    fail = remove(operator, 13)
+    fail = remove(owner, 13)
     assert fail.status_code == 409 and fail.json()["error_code"] == "account_has_history"
 
     assert remove(operator, 11).status_code == 403
-    assert remove(operator, 12).status_code == 204
+    assert remove(owner, 12).status_code == 204
     client.cookies.set(local.COOKIE_NAME, customer)
     assert client.get(AUTH + "/me").status_code == 401
     assert remove(owner, 12).status_code == 404
