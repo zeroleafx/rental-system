@@ -24,6 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -37,6 +38,11 @@ jobs:
         run: |
           python -m pip install -r backend/requirements.txt -r backend/requirements-ci.txt
           python -m pip check
+
+      - name: 1 - Protect migration history and verify database upgrades
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash .github/scripts/check_migrations.sh "$BASE_SHA"
 
       - name: Install frontend dependencies
         working-directory: frontend

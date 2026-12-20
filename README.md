@@ -368,6 +368,12 @@ docker compose run --rm --no-deps -v "${PWD}/backend/tests:/tests:ro" backend py
 | 改了套件卻沒有生效 | 套件清單沒有掛載，需要重建對應映像 |
 | 改了模型卻沒有新欄位 | 需要建立、審查並套用 migration，不能只改 models.py |
 | 多人 migration 產生多個 head | 交給資料庫統整者處理版本分支，不要刪掉別人的 migration |
+
+### CI 如何檢查資料庫升級
+
+送往 `main` 的 PR 和推送到 `main` 的提交都會執行四層 CI。已合併的 `backend/migrations/versions/` 檔案請保留原名和內容。需要調整結構時，請新增 migration。若兩個分支各自新增版本，請先確認兩邊的變更相容，再新增合併版本。
+
+CI 會檢查版本編號重複、缺少前一版及多個最新版本（head）。接著用更新前的版本建立暫存 SQLite 資料庫，加入測試帳號和訂單，連續執行兩次升級，確認資料與外鍵關聯仍在。手動執行若沒有可比對的提交，這一步只檢查版本鏈和全新建庫。
 | Git pull 被拒絕或有衝突 | 先看 `git status`，保留自己的修改，再與組員一起處理；不要直接 reset 或強推 |
 
 ## 10. 專案結構
