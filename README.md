@@ -419,3 +419,18 @@ docker compose exec backend python -m app.auth.reset_mailbox
 - 查看本機最近 20 筆稽核紀錄可執行 `docker compose exec backend tail -n 20 /data/security.log`。每檔 5 MiB，保留 4 份輪替檔。記錄 API 寫入請求及權限拒絕等事件，時間使用 UTC，actor_id 為已確認的帳號 ID。未驗證的請求可能沒有 ID。紀錄只供本機管理員查閱。
 
 一般請求的內容上限為 256 KiB。新增器材時，含 Base64 照片的整份請求上限為 3 MiB，照片本身仍限 2 MiB。超過請求上限會收到 HTTP 413。
+
+### 選用 SQLCipher（每台電腦獨立）
+
+一般開發沿用 `compose.yaml` 和 SQLite。要啟用加密，先停止本機後端寫入並備份原始資料，再於專案根目錄的本機 `.env` 加入下列設定。請保留檔案內其他設定。
+
+```dotenv
+COMPOSE_FILE=compose.yaml:compose.cipher.yaml
+```
+
+Windows 的 Compose 路徑分隔符號預設為分號。存檔後執行 `docker compose up -d --build`。加密版使用 Python 3.12 的 sqlcipher3 驅動，無須將金鑰寫進程式碼或 .env。
+
+- 第一次啟動時，初始化容器會在 `sqlite_keys` 產生 32 位元組隨機金鑰，唯讀開啟 `sqlite_data` 原始卷，將資料匯入 `sqlite_encrypted`。完成完整性、外鍵、各表內容核對後才啟用新檔。沒有舊資料時會初始化空資料庫並執行 Alembic。
+- 之後重建會沿用加密資料與金鑰。遇到金鑰遺失、資料庫無法開啟或已完成初始化但缺少資料庫時，請停止服務並還原匹配的備份。
+- 原始卷和轉換前備份仍是明文，請限制存取。兩個版本的資料各自獨立，日後新增的資料不會同步。若要切回舊分支，請先在原分支執行 `docker compose down`，暫時移除本機的 COMPOSE_FILE 設定；回到支援加密的分支再恢復設定。
+- 備份時先停止後端，將加密資料卷與金鑰卷分開備份，金鑰備份放在受保護的位置。持有這兩者即可讀取資料。請勿提交金鑰、刪除 volume 或執行 `docker compose down -v`。若兩個卷一起遺失，重新初始化僅能取得原始卷的舊資料。

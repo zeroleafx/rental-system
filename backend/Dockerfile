@@ -2,6 +2,8 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+ARG SQLITE_ENCRYPTION=false
+RUN if [ "$SQLITE_ENCRYPTION" = "true" ]; then pip install --no-cache-dir --only-binary=:all: sqlcipher3==0.7.0; fi
 COPY app ./app
 COPY alembic.ini ./
 COPY migrations ./migrations
